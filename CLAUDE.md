@@ -1,0 +1,32 @@
+# Read this first (for an AI working on R-Type Leo Saturn)
+
+This repository brings Irem's arcade game R-Type Leo (1992, the M92 board) to the Sega Saturn, as software. There is no
+FPGA here; the Saturn runs it.
+
+The owner's other port of the same game, R-Type Leo 32X MD+FX, runs MiSTer's M92 core in the Mega EverDrive PRO's FPGA
+(MicroNut99/RType_Leo_MD-FX). It is background only. Its notes on what the game does (the RAM addresses, the cheats,
+the sound commands, MAME as the reference) are useful; its code is not used.
+
+## Rules
+1. **No game data in any repository, ever.** No ROM sets, discs, BIOS files, recordings, RAM or VRAM dumps, and no
+   graphics or sound converted from the game. They live in the work folder; `.gitignore` keeps them out.
+2. **MAME is the reference** for what the game does (0.264, `rtypeleo`, the owner's ROM set). Measure before building
+   on an estimate. A doc that states an estimate as fact gets corrected.
+3. **The PC proves the code, the emulator filters it, the console decides.** The translated game must match MAME frame
+   for frame on the PC before any Saturn build of it. A green emulator run is never a console pass.
+4. **The console:** the owner's Saturn with a **Fenrir** (optical drive emulator) and the **4 MB RAM cart**.
+5. **Libraries:** libyaul (yaul-org/libyaul) and Jo Engine (johannes-fetz/joengine), both allowed (the owner, 3 Dec 2026).
+   The SH-2 compiler is the owner's sh-elf gcc.
+6. **The work folder** is the owner's `S:\!\Saturn`: `rtypeleo\` (the ROM set), `libyaul-develop\`,
+   `joengine-master\`, `music\`, `Art\`. Stay within it.
+7. **The emulator is Ymir** (github.com/ymir-emu/Ymir; the owner, 3 Dec 2026), for every emulator run.
+8. Every round gets notes (`docs/`) and a row in the README.
+
+## The plan (docs/01)
+
+1. **Step 1 - measure in MAME** whether the Saturn can keep up: the CPU's time per frame, the tiles and sprites on
+   screen, what changes each frame. Done 3 Dec 2026: docs/02.
+2. Translate the game's V33 program to SH-2 on the PC, checked against MAME frame for frame.
+3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
+4. The first Saturn build: Ymir, then the console.
+5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

@@ -1,0 +1,14 @@
+# no game data in this repository, ever: ROM sets, discs, BIOS files, recordings, dumps, converted graphics or sound
+roms/
+work/
+build/
+disc/
+dumps/
+*.bin
+*.iso
+*.cue
+*.wav
+*.mp3
+*.zip
+*.png
+*.ppm
