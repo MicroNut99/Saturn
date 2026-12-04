@@ -82,3 +82,21 @@ With 2-cycle memory, a cache miss costs more than it saves, so caches off comes 
    then fits in RAM-H.
 3. Keep cutting instructions (docs/04 section 5).
 4. The console decides: a Saturn build that boots (the BIOS, libyaul) and times a window with the FRT.
+
+## 5. Tried: page E in RAM-H (`-DV33_EPAGE`)
+
+Page E (0xE0000-0xEFFFF, where SS points) was moved into an array of its own in RAM-H, with the rest of the V33's 1 MB
+in the cart (`rt.h V33_EPAGE`, `sh_build.sh` links it at 0x060F0000).
+- It is still equal to the PC in all 13 windows.
+- It runs slower in Ymir: the worst frame went from 460,061 to 481,156 cycles with the default table, and from 701,147
+  to 759,882 with the slower one (the checker's count taken off as measured in the plain build).
+
+Ymir's tables do not tell RAM-H from the cart:
+- the default gives both 2 cycles;
+- the slower one makes RAM-H (8) slower than the cart (4).
+
+What is left is the cost of the extra test on every access that does not use SS. On the console the cart is the slow
+one, so this question goes to the console. `V33_EPAGE` stays as an option, off.
+
+Ymir decides whether the code is correct on a real SH-2 and how its caches behave. Where code and data should sit
+needs the console.

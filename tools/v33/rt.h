@@ -50,6 +50,32 @@ void v33_ss_bad(void);                         /* the boot set SS to another val
 extern uint8_t v33_mem[0x100000];             /* (an array at a fixed address: the linker's; not the state, so gcc knows a
                                                   write to it leaves the state alone) */
 void v33_wb_slow(uint32_t a, uint8_t d);
+#ifdef V33_EPAGE
+/* page E (0xE0000-0xEFFFF: the work RAM, where SS points) in an array of its own in RAM-H; the rest of the 1 MB in the
+   cart (docs/07). An SS-relative address is 0xE0000 + a 16-bit offset (V33_SSB a constant), so gcc drops the test. */
+extern uint8_t v33_e[0x10000];
+#define V33_INE(a) ((uint32_t)(a) - 0xe0000u < 0x10000u)
+#define V33_E(a) (v33_e + ((uint32_t)(a) - 0xe0000u))
+static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) {
+	return V33_INE(a) ? v33_e[(a - 0xe0000u) ^ 1] : v33_mem[a ^ 1];
+}
+static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
+	if (V33_INE(a)) v33_e[(a - 0xe0000u) ^ 1] = d;
+	else if (__builtin_expect(a - 0xd0000 < 0x10000, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
+}
+#define V33_WRAP(a) (a)
+static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
+	if (__builtin_expect(!(a & 1), 1)) return V33_INE(a) ? *(const uint16_t *)V33_E(a) : *(const uint16_t *)(v33_mem + a);
+	return (uint16_t)(rb(a) | (rb(a + 1) << 8));
+}
+static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
+	if (__builtin_expect(!(a & 1), 1)) {
+		if (V33_INE(a)) { *(uint16_t *)V33_E(a) = d; return; }
+		if (a - 0xd0000 < 0x10000) { *(uint16_t *)(v33_mem + a) = d; return; }
+	}
+	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
+}
+#else
 static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) { return v33_mem[a ^ 1]; }
 static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
 	if (__builtin_expect(a - 0xd0000 < 0x20000, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
@@ -66,6 +92,7 @@ static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 	if (__builtin_expect(!(a & 1) && a - 0xd0000 < 0x20000, 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
 	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
 }
+#endif
 #else
 #define V33_WRAP(a) ((a) & 0xfffff)
 uint8_t rb(uint32_t a);

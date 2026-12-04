@@ -152,23 +152,32 @@ static const uint32_t V33_AT = getenv("XCHECK_V33_AT") ? (uint32_t)strtoul(geten
 #endif
 static std::map<std::string, uint32_t> shsym;
 static uint32_t sh_v33, sh_page;
-static bool ymir_dirty;            // (Ymir: the host wrote its memory - the caches are purged before it runs on)
+static bool ymir_dirty;
+static uint32_t v33_e_at;           // (rt.h V33_EPAGE: page E's array in the SH-2's RAM, the build's _v33_e; 0: none)
+static uint32_t v33_sh(uint32_t lin) {   // a V33 address -> the SH-2's address of that byte (the bytes of each word swapped)
+	lin &= 0xfffff;
+	if (v33_e_at && lin - 0xe0000 < 0x10000) return v33_e_at + ((lin - 0xe0000) ^ 1);
+	return V33_AT + (lin ^ 1);
+}            // (Ymir: the host wrote its memory - the caches are purged before it runs on)
 static uint64_t sh_ins_blocks = 0, sh_mem_blocks = 0;
 #ifdef XCHECK_YMIR
 static uint8_t sh_rd8(uint32_t a) { return sh.peek8(a); }
 static void sh_wr8(uint32_t a, uint8_t v) {
 	if (a - V33_AT < 0x110000) bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v);
+	if (v33_e_at && a - v33_e_at < 0x10000) bus.write_byte(0xe0000 + ((a - v33_e_at) ^ 1), v);
 	sh.poke8(a, v);
 	if (a - V33_AT < 0x10000) sh.poke8(a + 0x100000, v);     // (the first 64 KB again after 1 MB)
 	ymir_dirty = true;
 }
 #else
 static uint8_t sh_rd8(uint32_t a) {
+	if (v33_e_at && a - v33_e_at < 0x10000) return bus.mem[0xe0000 + ((a - v33_e_at) ^ 1)];
 	if (a - SH_BASE < SH_SIZE) return shmem[a - SH_BASE];
 	if (a - V33_AT < 0x110000) return bus.mem[((a - V33_AT) ^ 1) & 0xfffff];    // (rt.h: the bytes of each word swapped; the first 64 KB again after 1 MB)
 	fprintf(stderr, "xcheck: the SH-2 read %08x (PC %08x)\n", a, sh.PC); exit(3);
 }
 static void sh_wr8(uint32_t a, uint8_t v) {
+	if (v33_e_at && a - v33_e_at < 0x10000) { bus.write_byte(0xe0000 + ((a - v33_e_at) ^ 1), v); return; }
 	if (a - SH_BASE < SH_SIZE) { shmem[a - SH_BASE] = v; return; }
 	if (a - V33_AT < 0x110000) { bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v); return; }
 	fprintf(stderr, "xcheck: the SH-2 wrote %08x (PC %08x)\n", a, sh.PC); exit(3);
@@ -242,7 +251,7 @@ static void sh_func_irq() {
 static void sh_func_idle() {
 	v33_icount = get32(sym("_v33_icount")); state_from_sh();
 #ifdef XCHECK_YMIR
-	for (uint32_t a = ((uint32_t)v33.s[SS] << 4) + 0x32, i = 0; i < 2; i++) bus.mem[a + i] = sh_rd8(V33_AT + ((a + i) ^ 1));
+	for (uint32_t a = ((uint32_t)v33.s[SS] << 4) + 0x32, i = 0; i < 2; i++) bus.mem[a + i] = sh_rd8(v33_sh(a + i));
 #endif
 	v33_idle();
 	put32(sym("_v33_icount"), (uint32_t)v33_icount);
@@ -278,7 +287,7 @@ static void sh_func_run(const char *d) {
 	}
 	state_from_sh(); v33_icount = get32(sym("_v33_icount"));
 #ifdef XCHECK_YMIR
-	for (uint32_t i = 0; i < 0x100000; i++) bus.mem[i] = sh_rd8(V33_AT + (i ^ 1));
+	for (uint32_t i = 0; i < 0x100000; i++) bus.mem[i] = sh_rd8(v33_sh(i));
 	printf("xcheck SHF (Ymir): %llu SH-2 instructions, %llu cycles, the caches purged %llu times\n", (unsigned long long)sh.n_steps, (unsigned long long)sh.n_ins, (unsigned long long)sh.n_purge);
 #endif
 	if (shlog) { fprintf(shlog, "end %llu %llu\n", (unsigned long long)(v33_icount - shf_last_icount), (unsigned long long)(sh.n_ins - shf_last_ins)); fclose(shlog); }
@@ -292,15 +301,17 @@ static bool sh_load(const std::string &d) {
 		std::vector<uint8_t> ipl; if (getenv("YMIR_IPL")) ipl = load(getenv("YMIR_IPL"));
 		sh.init(ipl.size() == 512 * 1024 ? ipl.data() : nullptr, !getenv("YMIR_NOCACHE"), getenv("YMIR_SLOW") != nullptr);
 		for (size_t i = 0; i < bin.size(); i++) sh.poke8(SH_BASE + 0x4000 + i, bin[i]);
-		for (uint32_t i = 0; i < 0x110000; i++) sh.poke8(V33_AT + i, bus.mem[(i ^ 1) & 0xfffff]);
 		FILE *f = fopen((d + "/gen_sh.sym").c_str(), "r"); char line[256];
 		while (fgets(line, sizeof line, f)) { unsigned a; char t, nm[200]; if (sscanf(line, "%x %c %199s", &a, &t, nm) == 3) shsym[nm] = a; }
 		fclose(f);
+		v33_e_at = shsym.count("_v33_e") ? shsym["_v33_e"] : 0;
+		for (uint32_t i = 0; i < 0x110000; i++) sh.poke8(V33_AT + i, bus.mem[(i ^ 1) & 0xfffff]);
+		if (v33_e_at) for (uint32_t i = 0; i < 0x10000; i++) sh.poke8(v33_e_at + i, bus.mem[0xe0000 + (i ^ 1)]);
 		// the .bss: zero (Ymir's RAM starts zeroed? make sure)
 		if (shsym.count("__bss_start") && shsym.count("_end")) for (uint32_t a = shsym["__bss_start"]; a < shsym["_end"]; a++) sh.poke8(a, 0);
 		sh_v33 = shsym["_v33"]; sh_page = shsym["_v33_mem"];
 		if (sh_page != V33_AT) { fprintf(stderr, "xcheck: the build's V33 memory is at %08x, not %08x\n", sh_page, V33_AT); exit(2); }
-		sh.trap = sh_trap; sh.dirty = &ymir_dirty; sh.R[15] = SH_BASE + SH_SIZE - 16;
+		sh.trap = sh_trap; sh.dirty = &ymir_dirty; sh.R[15] = (v33_e_at ? v33_e_at : SH_BASE + SH_SIZE) - 16;   // (below page E's array)
 		return sh_v33 && sh_page;
 	}
 #else
@@ -310,9 +321,10 @@ static bool sh_load(const std::string &d) {
 	while (fgets(line, sizeof line, f)) { unsigned a; char t, nm[200]; if (sscanf(line, "%x %c %199s", &a, &t, nm) == 3) shsym[nm] = a; }
 	fclose(f);
 	sh_v33 = shsym["_v33"]; sh_page = shsym["_v33_mem"];      // (the V33's memory: linked at V33_AT, sh_build.sh)
+	v33_e_at = shsym.count("_v33_e") ? shsym["_v33_e"] : 0;
 	if (sh_page != V33_AT) { fprintf(stderr, "xcheck: the build's V33 memory is at %08x, not %08x\n", sh_page, V33_AT); exit(2); }
 	sh.rd8 = sh_rd8; sh.wr8 = sh_wr8; sh.trap = sh_trap;
-	memset(sh.R, 0, sizeof sh.R); sh.R[15] = SH_BASE + SH_SIZE - 16; sh.SR = 0xf0; sh.GBR = sh.VBR = sh.MACH = sh.MACL = 0;
+	memset(sh.R, 0, sizeof sh.R); sh.R[15] = getenv("SH_STACK") ? (uint32_t)strtoul(getenv("SH_STACK"), 0, 0) : SH_BASE + SH_SIZE - 16; sh.SR = 0xf0; sh.GBR = sh.VBR = sh.MACH = sh.MACL = 0;
 	return sh_v33 && sh_page;
 #endif
 }
