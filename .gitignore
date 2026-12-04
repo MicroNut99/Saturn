@@ -12,3 +12,4 @@ dumps/
 *.zip
 *.png
 *.ppm
+__pycache__/
