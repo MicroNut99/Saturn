@@ -16,5 +16,6 @@ struct v33_state {
 	uint32_t AuxVal, OverVal, ZeroVal, CarryVal, ParityVal;
 	uint8_t TF, IF, DF, MF, no_int;
 	uint32_t sb[4];                /* (shgen.py's code: each segment's base, s[i] << 4, kept beside it - docs/12) */
+	uint32_t icount, stop_at, irq_at, icount2, stop_at2;   /* (shgen.py's build: the checker's count here, near GBR - docs/12) */
 };
 #endif

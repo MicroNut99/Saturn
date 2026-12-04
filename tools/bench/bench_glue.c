@@ -16,7 +16,10 @@ const uint8_t v33_parity[256] = {
 #define P6(n) P4(n), P4(n ^ 1), P4(n ^ 1), P4(n)
 	P6(1), P6(0), P6(0), P6(1)
 };
+#ifndef V33_CSTATE                    /* (shgen.py's code keeps them in the state struct: the makefile's --defsym) */
 v33_count_t v33_icount, v33_stop_at, v33_irq_at = 0xffffffffu;
+uint32_t v33_icount2, v33_stop_at2 = 0xffffffffu;   /* (shgen --count2: a second count, its cost measured) */
+#endif
 extern uint16_t v33_idle_ps, v33_idle_ip;
 void v33_tables(void);
 void v33_run(int (*stop)(void));

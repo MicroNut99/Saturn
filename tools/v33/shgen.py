@@ -29,7 +29,7 @@ VR = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r7']     # AW CW DW BW SP 
 AW, CW, DW, BW, SP, BP, IX, IY = range(8)
 MEMSS, MEM = 'r5', 'r6'
 SEGN = ['DS1', 'PS', 'SS', 'DS0']
-O = dict(w=0, s=32, ip=48, S=52, A=56, O=60, Z=64, C=68, P=72, TF=76, IF=77, DF=78, MF=79, NI=80, sb=84)
+O = dict(w=0, s=32, ip=48, S=52, A=56, O=60, Z=64, C=68, P=72, TF=76, IF=77, DF=78, MF=79, NI=80, sb=84, IC=100, ST=104, IA=108, IC2=112, ST2=116)
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 
 def s8(v): return v - 256 if v & 0x80 else v
@@ -156,6 +156,7 @@ class Ins:
             return ('mov', w, d, Imm(self.fetchw() if w else self.fetch()))
         if op == 0xc9: return ('leave',)
         if op in (0xca, 0xcb): return ('retf', self.fetchw() if op == 0xca else 0)
+        if op == 0xcf: return ('iret',)
         if op in (0xe0, 0xe1, 0xe2, 0xe3):
             d = s8(self.fetch()); return ('loop', op, (self.ip + d) & 0xffff)
         if op in (0xe4, 0xe5, 0xe6, 0xe7):
@@ -169,12 +170,16 @@ class Ins:
             off = self.fetchw(); seg = self.fetchw(); return ('jmpfar', seg, off)
         if op == 0xeb:
             d = s8(self.fetch()); return ('jmp', (self.ip + d) & 0xffff)
-        if op == 0xf3:
+        if op in (0xf2, 0xf3):
             nxt = self.fetch()
             while nxt in (0x26, 0x2e, 0x36, 0x3e):
                 self.prefix = {0x26: 0, 0x2e: 1, 0x36: 2, 0x3e: 3}[nxt]; nxt = self.fetch()
-            if nxt in (0xa4, 0xa5, 0xaa, 0xab): return ('str', nxt, 'rep')
+            if nxt in (0xa4, 0xa5, 0xaa, 0xab) and op == 0xf3: return ('str', nxt, 'rep')
+            if nxt in (0xa6, 0xa7, 0xae, 0xaf): return ('strcmp', nxt, 'repne' if op == 0xf2 else 'repe')
             raise Unsupported('rep %02x' % nxt)
+        if op in (0xa6, 0xa7, 0xae, 0xaf): return ('strcmp', op, None)
+        if op == 0x9c: return ('pushf',)
+        if op == 0x9d: return ('popf',)
         if op == 0xf5: return ('cmc',)
         if op == 0xf8: return ('clc',)
         if op == 0xf9: return ('stc',)
@@ -197,6 +202,7 @@ class Ins:
             m = self.fetch(); i = (m >> 3) & 7
             if i in (0, 1): return ('incdec', 'inc' if i == 0 else 'dec', 1, self.ea(m, 1))
             if i == 2: return ('callind', self.ea(m, 1))
+            if i == 3 and m < 0xc0: return ('callfarind', self.ea(m, 1))
             if i == 4: return ('jmpind', self.ea(m, 1))
             if i == 6: return ('push', self.ea(m, 1))
             raise Unsupported('ff /%d' % i)
@@ -301,7 +307,7 @@ def layout(items, name):
 # ------------------------------------------------------------------------------------------- the code generator
 class Gen:
     def __init__(self, an, args):
-        self.an = an; self.count = args.get('count'); self.dec = an['dec']; self.use = an['use']
+        self.an = an; self.count = args.get('count'); self.dec = an['dec']; self.use = an['use']; self.count2 = args.get('count2')
         self.stubs = {}          # linear -> (ps, ip, next ip, body) : an instruction done in C
     # ---- helpers on the current function's Asm (self.a)
     def ld_g(self, f, reg, sz='l'):      # a state field into reg (through r0)
@@ -602,17 +608,53 @@ class Gen:
             else: self.light_in()
             return None
         if kind == 'str': return self.string(ir, d)
+        if kind == 'strcmp': return self.strcmp(ir, d, fl)
+        if kind == 'pushf':
+            a.lit('r1', '_gen_psw'); a.I('jsr\t@r1', 'nop', 'mov\tr0,r2'); self.push('r2'); return None
+        if kind == 'popf':
+            self.pop('r4'); a.lit('r1', '_gen_setpsw'); a.I('jsr\t@r1', 'nop'); return None
         raise Unsupported(kind)
+    def strcmp(self, ir, d, fl):
+        """CMPS / SCAS, REPE / REPNE: MAME's SUBW / SUBB of each pair, the flags from the last (none if CW is 0)"""
+        a = self.a; op, rep = ir[1], ir[2]; w = op & 1
+        seg0 = d.prefix if d.prefix is not None else 3
+        self.clean_all()
+        a.I('mov.b\t@(%d,gbr),r0' % O['DF'], 'extu.b\tr0,r0', 'shll\tr0', 'mov\t#1,r4', 'sub\tr0,r4')
+        if w: a.I('shll\tr4')
+        top = a.new('s'); end = a.new('e'); out = a.new('z')
+        if rep: a.I('tst\tr9,r9'); a.br('bt', out)
+        a.lab(top)
+        # src: ES (DS1):IY; dst: AW / AL (SCAS) or DS0:IX (CMPS)
+        a.I('mov.l\t@(%d,gbr),r0' % O['sb'], 'add\tr7,r0'); self.rd_mem(MEMSS, w, 'r3')
+        if op in (0xa6, 0xa7):
+            b = self.str_src(seg0); self.rd_mem(b, w, 'r2')
+            a.I('add\tr4,r14', 'extu.w\tr14,r14')
+        else:
+            a.I('mov\tr8,r2' if w else 'extu.b\tr8,r2')
+            if w: a.I('extu.w\tr2,r2')
+        a.I('add\tr4,r7', 'extu.w\tr7,r7')
+        if rep:
+            a.I('add\t#-1,r9', 'extu.w\tr9,r9', 'cmp/eq\tr3,r2')        # T = ZF
+            a.br('bt' if rep == 'repne' else 'bf', end)
+            a.I('tst\tr9,r9'); a.br('bf', top)
+        a.lab(end)
+        if fl:
+            a.I('mov\tr2,r1', 'sub\tr3,r1', 'mov\tr1,r4')     # r4: the untruncated result (r1 free for the flags)
+            self.flags_arith(fl, 'sub', w, 'r2', 'r3', 'r4')
+        a.lab(out)
+        return None
 
     def push(self, v):
         a = self.a
         self.dirty.discard('r12')        # (SP: add and extu below)
         if v in ('r0', 'r1'): a.I('mov\t%s,r2' % v); v = 'r2'
-        a.I('add\t#-2,r12', 'extu.w\tr12,r12', 'mov\tr12,r0'); self.wr_mem(MEMSS, 1, v)
+        # (SP is always even: no push or pop at an odd SP in the 12 windows, docs/12 - the word written as one)
+        a.I('add\t#-2,r12', 'extu.w\tr12,r12', 'mov\tr12,r0', 'mov.w\t%s,@(r0,%s)' % (v, MEMSS))
     def pop(self, dst):
         a = self.a
         self.clean('r12')
-        a.I('mov\tr12,r0'); self.rd_mem(MEMSS, 1, dst); a.I('add\t#2,r12', 'extu.w\tr12,r12')
+        a.I('mov\tr12,r0', 'mov.w\t@(r0,%s),%s' % (MEMSS, dst), 'add\t#2,r12', 'extu.w\t%s,%s' % (dst, dst), 'extu.w\tr12,r12')
+        self.dirty.discard(dst)
     def set_seg(self, i, v):
         a = self.a
         if i == 2: raise Unsupported('SS written')
@@ -853,12 +895,13 @@ class Gen:
         # the entries: A_<name> (V33 registers in SH-2 registers), RS_<name> (resume: IP in the struct)
         ep = []
         a.lab('A_%s' % name)
-        a.I('sts.l\tpr,@-r15')          # (always: the exits return through the epilogue)
-        a.bra(lab(f))
-        a.pool()
+        a.I('sts.l\tpr,@-r15')          # (always: the exits return through the epilogue; the entry block follows)
         self.uses_irq = self.uses_nest = False
         exits = []      # the shared tails
-        for b in sorted(region):
+        order = [f] + sorted(x for x in region if x != f)
+        for bi, b in enumerate(order):
+            self.next_block = order[bi + 1] if bi + 1 < len(order) else None
+            self.fell = False
             seq, succ, known = blocks[b]
             last = dec[seq[-1]][0]; lk = seq[-1]
             # the flags live after each instruction (backwards from the block's end)
@@ -888,7 +931,7 @@ class Gen:
                 if ent[0] == 'stub':
                     a.cat('stub'); self.stub(k); continue
                 ir, di = ent
-                if k == lk and ir[0] in ('jcc', 'loop', 'jmp', 'call', 'callind', 'jmpind', 'ret', 'retf', 'callfar', 'jmpfar'): break
+                if k == lk and ir[0] in ('jcc', 'loop', 'jmp', 'call', 'callind', 'callfarind', 'jmpind', 'ret', 'retf', 'iret', 'callfar', 'jmpfar'): break
                 rd, wr = self.use[k]
                 fl = (wr & set(FLAGS)) & la[k]
                 # a compare or test before the block's Jcc: one SH-2 compare and branch, if the Jcc reads only its
@@ -913,12 +956,13 @@ class Gen:
             # the block's end (every register clean: the next block, a call, a return expect them so)
             self.clean_all()
             ent = irs[lk]
-            if ent[0] in ('fallback', 'stub') or ent[0][0] not in ('jcc', 'loop', 'jmp', 'call', 'callind', 'jmpind', 'ret', 'retf', 'callfar', 'jmpfar'):
+            if ent[0] in ('fallback', 'stub') or ent[0][0] not in ('jcc', 'loop', 'jmp', 'call', 'callind', 'callfarind', 'jmpind', 'ret', 'retf', 'iret', 'callfar', 'jmpfar'):
                 fall = (lk[0], last.ip)
                 if ent[0] == 'fallback': self.exit_to(None)
                 elif last.kind == 'seq': self.go(fall, inreg, fentry, nm_f, lab)
                 else: raise Unsupported('end %s' % last.kind)
-                a.pool(); self.flush_cold(); continue
+                if not self.fell: a.pool(); self.flush_cold()
+                continue
             ir, di = ent
             fall = (lk[0], last.ip)
             kind = ir[0]
@@ -960,6 +1004,34 @@ class Gen:
                 ts = [t for t in sorted(ind_t.get(lk, ())) if t in fentry]
                 self.call_ind(ts, lk, fall, inreg, fentry, nm_f, lab)
                 self.go(fall, inreg, fentry, nm_f, lab)
+            elif kind == 'callfarind':
+                # CALL FAR [m]: the offset, then the segment at m + 2; PS and IP pushed (MAME: the new PS read first)
+                b = self.ea(ir[1]); self.rd_mem(b, 1, 'r2')
+                a.I('add\t#2,r0'); self.rd_mem(b, 1, 'r3')
+                a.I('mov.l\tr2,@-r15', 'mov.l\tr3,@-r15')
+                self.ld_g(O['s'] + 4, 'r2'); self.push('r2')
+                a.I('mov.l\t@r15+,r3'); self.set_seg(1, 'r3')
+                self.imm('r2', fall[1]); self.push('r2')
+                a.I('mov.l\t@r15+,r4', 'mov\tr4,r0'); self.st_g('ip', 'w')
+                a.I('mov.l\tr12,@-r15')
+                done = a.new('d')
+                for t in sorted(ind_t.get(lk, ())):
+                    if t not in fentry: continue
+                    nx = a.new('x')
+                    self.imm('r1', t[1]); a.I('cmp/eq\tr1,r4'); a.br('bf', nx)
+                    self.imm('r1', t[0]); a.I('cmp/eq\tr1,r3'); a.br('bf', nx)
+                    a.lit('r1', 'A_' + nm_f(t)); a.I('jsr\t@r1', 'nop'); a.bra(done); a.lab(nx)
+                self.ccall('_v33_call_any'); self.c_after()
+                a.lab(done)
+                self.ps_check = True
+                self.after_call(fall, 4, inreg, fentry, nm_f, lab)
+                self.go(fall, inreg, fentry, nm_f, lab)
+            elif kind == 'iret':
+                self.pop('r2'); a.I('mov.l\tr2,@-r15')
+                self.pop('r2'); self.set_seg(1, 'r2')
+                self.pop('r4'); a.lit('r1', '_gen_setpsw'); a.I('jsr\t@r1', 'nop')
+                a.I('mov.l\t@r15+,r0'); self.st_g('ip', 'w')
+                self.ret()
             elif kind == 'jmpind':
                 v, _ = self.get(ir[1], 'r2')
                 if v != 'r2': a.I('mov\t%s,r2' % v)
@@ -970,12 +1042,12 @@ class Gen:
                     self.imm('r1', t[1]); a.I('cmp/eq\tr1,r2'); a.br('bf', nx); a.bra(lab(t)); a.lab(nx)
                 a.I('mov\tr2,r0'); self.st_g('ip', 'w'); self.exit_all()
             elif kind == 'ret':
-                self.pop('r2')
+                self.pop('r0')
                 if ir[1]:
                     if ir[1] <= 127: a.I('add\t#%d,r12' % ir[1])
                     else: a.lit('r1', ir[1]); a.I('add\tr1,r12')
                     a.I('extu.w\tr12,r12')
-                a.I('mov\tr2,r0'); self.st_g('ip', 'w')
+                self.st_g('ip', 'w')
                 self.ret()
             elif kind == 'retf':
                 self.pop('r2'); a.I('mov\tr2,r0'); self.st_g('ip', 'w')
@@ -983,8 +1055,11 @@ class Gen:
                 if ir[1]: a.lit('r1', ir[1]); a.I('add\tr1,r12', 'extu.w\tr12,r12')
                 a.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r0')
                 self.ret()
-            a.pool(); self.flush_cold()
+            if not self.fell: a.pool(); self.flush_cold()
         # the shared tails
+        self.next_block = None
+        if self.fell: a.bra('.ex%s' % self.cur)       # (never: the last block cannot fall through)
+        a.pool(); self.flush_cold()
         self.dirty = set()
         self.exit_tail()
         if self.uses_irq: self.irq_tail()
@@ -1023,6 +1098,7 @@ class Gen:
         self.exit_all()
     def go(self, t, inreg, fentry, nm_f, lab):
         a = self.a
+        if t in inreg and t == self.next_block: self.fell = True; return      # (the next block: no jump)
         if t in inreg: a.bra(lab(t)); return
         if t in fentry:     # a tail call: its return is this function's
             a.I('lds.l\t@r15+,pr'); a.lit('r0', 'A_' + nm_f(t)); a.I('jmp\t@r0', 'nop'); return
@@ -1055,7 +1131,7 @@ class Gen:
         ni = a.new('n'); irq = a.new('i'); back = a.new('k')
         a.I('mov.b\t@(%d,gbr),r0' % O['NI'], 'tst\tr0,r0'); a.br('bf', ni)
         if self.count:
-            a.lit('r1', '_v33_icount'); a.lit('r2', '_v33_irq_at'); a.I('mov.l\t@r1,r1', 'mov.l\t@r2,r2', 'cmp/hs\tr2,r1')
+            a.I('mov.l\t@(%d,gbr),r0' % O['IA'], 'mov\tr0,r1', 'mov.l\t@(%d,gbr),r0' % O['IC'], 'cmp/hs\tr1,r0')   # (icount >= irq_at)
             a.br('bt', irq)
         else:
             a.lit('r1', '_v33_irq_flag'); a.I('mov.b\t@r1,r1', 'tst\tr1,r1'); a.br('bf', irq)
@@ -1084,12 +1160,18 @@ class Gen:
         """V33_COUNT (the checker's build): past the window's end, stop (IP and the registers to the struct)"""
         a = self.a
         st = a.new('t')
-        a.lit('r1', '_v33_icount'); a.lit('r2', '_v33_stop_at'); a.I('mov.l\t@r1,r0', 'mov.l\t@r2,r2', 'cmp/hs\tr2,r0')
+        a.I('mov.l\t@(%d,gbr),r0' % O['ST'], 'mov\tr0,r1', 'mov.l\t@(%d,gbr),r0' % O['IC'], 'cmp/hs\tr1,r0')
         a.br('bt', st)
-        a.I('add\t#%d,r0' % n, 'mov.l\tr0,@r1')
+        a.I('add\t#%d,r0' % n, 'mov.l\tr0,@(%d,gbr)' % O['IC'])
         t = self.coldasm()
         t.lab(st); self.imm('r0', b[1]); self.st_g('ip', 'w'); self.exit_all()
         self.coldend()
+        if self.count2:      # (--count2: the same count again on v33_icount2: its cost measured as the difference)
+            st2 = a.new('t')
+            a.I('mov.l\t@(%d,gbr),r0' % O['ST2'], 'mov\tr0,r1', 'mov.l\t@(%d,gbr),r0' % O['IC2'], 'cmp/hs\tr1,r0')
+            a.br('bt', st2)
+            a.I('add\t#%d,r0' % n, 'mov.l\tr0,@(%d,gbr)' % O['IC2'])
+            t = self.coldasm(); t.lab(st2); self.imm('r0', b[1]); self.st_g('ip', 'w'); self.exit_all(); self.coldend()
     def c_after(self):
         """after a C call that may run V33 code: T = v33_unwind, r0 = the IP (as a generated function returns)"""
         a = self.a
@@ -1097,6 +1179,7 @@ class Gen:
     def call(self, t, fall, nb, inreg, fentry, nm_f, lab):
         """V33_CALL_T: SP after the push (the level, less nb) on the C stack, the call; back: T = unwinding, r0 = IP"""
         a = self.a
+        self.ps_check = not (t in fentry and t in self.ps_safe)
         if t in fentry:
             a.lit('r1', 'A_' + nm_f(t)); a.I('jsr\t@r1', 'mov.l\tr12,@-r15')
         else:
@@ -1107,6 +1190,7 @@ class Gen:
     def call_ind(self, ts, lk, fall, inreg, fentry, nm_f, lab):
         """an indirect call (the target in r4): the targets the traces saw, by binary search; else v33_call_any"""
         a = self.a
+        self.ps_check = True
         a.I('mov.l\tr12,@-r15')
         done = a.new('d'); other = a.new('y')
         ts = sorted(t[1] for t in ts if t[0] == lk[0])
@@ -1121,7 +1205,10 @@ class Gen:
             m = (lo + hi) // 2; right = a.new('h')
             self.imm('r1', ts[m]); a.I('cmp/hs\tr1,r4'); a.br('bt', right)       # (r4 >= ts[m]: the upper half)
             tree(lo, m); a.lab(right); tree(m, hi)
-        if ts: tree(0, len(ts))
+        if len(ts) > 3:      # (many: the global table of the functions, gen_find - r4 IP, r3 PS -> r1)
+            self.imm('r3', lk[0]); a.lit('r1', '_gen_find'); a.I('jsr\t@r1', 'nop', 'tst\tr1,r1'); a.br('bt', other)
+            a.I('jsr\t@r1', 'nop'); a.bra(done)
+        elif ts: tree(0, len(ts))
         a.lab(other)
         self.ccall('_v33_call_any'); self.c_after()
         a.lab(done)
@@ -1134,7 +1221,8 @@ class Gen:
         bad = a.new('w'); ok = a.new('g'); unw = a.new('u')
         a.br('bt', unw)
         self.imm('r1', fall[1]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
-        a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 4)); self.imm('r1', fall[0]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
+        if self.ps_check:
+            a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 4)); self.imm('r1', fall[0]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
         a.I('add\t#4,r15')
         a.lab(ok)
         t = self.coldasm()
@@ -1169,11 +1257,34 @@ def main():
     an = xlat.ANALYSIS[0]
     ctext = open(out + '_x.c').read()
     rom = xlat.Rom(rom_dir)
-    g = Gen(an, dict(count=count)); g.rom = rom; g.fi_alt = an['fi']['alt_ret']
+    g = Gen(an, dict(count=count, count2='--count2' in a)); g.rom = rom; g.fi_alt = an['fi']['alt_ret']
     fi = an['fi']
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return '.L%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     info = dict(nm_f=nm_f, lab=lab)
+    # (a function returns with PS as it was unless it, or a function it jumps on to, has a far jump or return, or an
+    # instruction in C: then its callers check PS after it, as xlat's do)
+    dec = an['dec']; blocks = an['blocks']
+    bad = set(); jumps = {}
+    for f in sorted(fi['fentry']) + fi['pseudo']:
+        for b in fi['regions'][f]:
+            seq = blocks[b][0]
+            for k in seq:
+                ir = decode(rom, k[0], k[1])[0]
+                if dec[k][1] is None or ir is None or ir[0] in ('jmpfar', 'retf', 'iret', 'movtoseg', 'popseg') and (ir[0] not in ('movtoseg', 'popseg') or ir[1] == 1):
+                    bad.add(f)
+            last = dec[seq[-1]][0]
+            nx = list(last.targets) if last.kind in ('jcc', 'jmp') else []
+            if last.kind == 'seq' or last.kind == 'jcc': nx.append((seq[-1][0], last.ip))
+            if last.kind == 'ind' and not getattr(last, 'indcall', False): bad.add(f)
+            for t in nx:
+                if t in fi['fentry'] and t not in fi['regions'][f]: jumps.setdefault(f, set()).add(t)
+    ch = True
+    while ch:
+        ch = False
+        for f, ts in jumps.items():
+            if f not in bad and ts & bad: bad.add(f); ch = True
+    g.ps_safe = set(fi['fentry']) - bad
     asm = ['! generated by tools/v33/shgen.py from R-Type Leo\'s program ROM: do not commit (game data)', '\t.text', '\t.align\t2']
     done = []; left = []; why = {}
     for f in sorted(fi['fentry']) + fi['pseudo']:
@@ -1195,6 +1306,17 @@ def main():
     res_of = {}
     for f in sorted(fi['fentry']) + fi['pseudo']:
         for b in fi['regions'][f]: res_of.setdefault(b, f)
+    # the functions by PS:IP for indirect calls (shgen_rt.s gen_find): open addressing, no wrap (spare slots after)
+    HB = 11; tab = [None] * ((1 << HB) + 64)
+    for f in sorted(fi['fentry']):
+        if nm_f(f) not in asmset and f not in left: pass
+        h = ((f[1] >> 1) ^ (f[0] >> 8)) & ((1 << HB) - 1)
+        while tab[h] is not None: h += 1
+        tab[h] = f
+    asm += ['\t.section\t.rodata', '\t.align\t2', '\t.global\t_gen_ftab', '_gen_ftab:']
+    for e in tab:
+        asm.append('\t.long\t0xffffffff, 0' if e is None else '\t.long\t0x%04x%04x, A_%s' % (e[0], e[1], nm_f(e)))
+    asm.append('\t.text')
     asm.append('\t.section\t.text.res,"ax",@progbits')
     nres = 0
     for b, f in sorted(res_of.items()):

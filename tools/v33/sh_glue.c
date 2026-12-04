@@ -11,9 +11,13 @@ const uint8_t v33_parity[256] = {
 
 #ifdef V33_ICOUNT
 /* the function mode's SH-2 run (xcheck SHF=1): the count, the interrupt's count and the end set by the host */
+#ifndef V33_CSTATE                    /* (shgen.py's build: in the state struct - shgen_build.sh's --defsym) */
 v33_count_t v33_icount, v33_stop_at, v33_irq_at = 0xffffffffu;
+#endif
 #ifdef V33_COUNT2
+#ifndef V33_CSTATE
 v33_count_t v33_icount2, v33_stop_at2 = 0xffffffffu;
+#endif
 #endif
 void v33_tables(void);
 void v33_run(int (*stop)(void));

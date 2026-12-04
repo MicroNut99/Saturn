@@ -316,7 +316,13 @@ void v33_nest(uint16_t sp_level);
 #endif
 #define NAT_BUSY(n) (m_no_interrupt || v33_irq_pending() || NAT_NEAR_STOP(n))
 
-#define PUSH(v) { m_w[SP] = (uint16_t)(m_w[SP] - 2); ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
-#define POPV(var) { m_w[SP] = (uint16_t)(m_w[SP] + 2); var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }
+#ifdef V33_STATS
+extern unsigned long v33_st_sp_odd;
+#define V33_SPCHK() do { if (m_w[SP] & 1) v33_st_sp_odd++; } while (0)
+#else
+#define V33_SPCHK() ((void)0)
+#endif
+#define PUSH(v) { m_w[SP] = (uint16_t)(m_w[SP] - 2); V33_SPCHK(); ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
+#define POPV(var) { V33_SPCHK();  m_w[SP] = (uint16_t)(m_w[SP] + 2); var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }
 
 #endif
