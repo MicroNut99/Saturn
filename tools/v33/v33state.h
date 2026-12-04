@@ -4,8 +4,13 @@
 #define V33STATE_H
 #include <stdint.h>
 struct v33_state {
+#ifdef V33_W16
 	uint16_t w[8];                 /* AW CW DW BW SP BP IX IY */
 	uint16_t s[4];                 /* DS1 PS SS DS0 */
+#else                                  /* (the default: 32 bits each, always below 0x10000 - one SH-2 load, any register) */
+	uint32_t w[8];                 /* AW CW DW BW SP BP IX IY */
+	uint32_t s[4];                 /* DS1 PS SS DS0 */
+#endif
 	uint16_t ip;
 	int32_t SignVal;
 	uint32_t AuxVal, OverVal, ZeroVal, CarryVal, ParityVal;

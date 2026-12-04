@@ -29,7 +29,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 2. Translate the game's V33 program to SH-2 on the PC, checked against MAME frame for frame. Begun 3 Dec: docs/03
    (tools/v33: the translator, xcheck against MAME captures, the SH-2 build on sh2sim). docs/04: each subroutine as
    a C function (`xlat.py --blocks --idle 3000:078c --ss e000`, `rt_run.c`; `xcheck FUNC=1 IDLE=1`, `SHF=<dir>`):
-   464 k SH-2 instructions in the worst frame.
+   345 k SH-2 instructions in the worst frame.
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

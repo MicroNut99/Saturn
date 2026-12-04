@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <cstdlib>
 #include <map>
+#include <cstddef>
 #include <algorithm>
 #include "sh2sim.h"
 
@@ -156,19 +157,27 @@ static uint16_t get16(uint32_t a) { return (uint16_t)(sh_rd8(a) << 8 | sh_rd8(a 
 static uint32_t get32(uint32_t a) { return (uint32_t)get16(a) << 16 | get16(a + 2); }
 static void state_to_sh() {          // the host's struct -> the SH-2's (big-endian, the same layout: v33state.h)
 	uint32_t b = sh_v33;
-	for (int i = 0; i < 8; i++) put16(b + 2 * i, v33.w[i]);
-	for (int i = 0; i < 4; i++) put16(b + 16 + 2 * i, v33.s[i]);
-	put16(b + 24, v33.ip); put32(b + 28, (uint32_t)v33.SignVal); put32(b + 32, v33.AuxVal); put32(b + 36, v33.OverVal);
-	put32(b + 40, v33.ZeroVal); put32(b + 44, v33.CarryVal); put32(b + 48, v33.ParityVal);
-	sh_wr8(b + 52, v33.TF); sh_wr8(b + 53, v33.IF); sh_wr8(b + 54, v33.DF); sh_wr8(b + 55, v33.MF); sh_wr8(b + 56, v33.no_int);
+	auto putw = [](uint32_t a, uint32_t v, size_t n) { if (n == 2) put16(a, (uint16_t)v); else put32(a, v); };
+	for (int i = 0; i < 8; i++) putw(b + offsetof(v33_state, w) + sizeof v33.w[0] * i, v33.w[i], sizeof v33.w[0]);
+	for (int i = 0; i < 4; i++) putw(b + offsetof(v33_state, s) + sizeof v33.s[0] * i, v33.s[i], sizeof v33.s[0]);
+	put16(b + offsetof(v33_state, ip), v33.ip);
+	put32(b + offsetof(v33_state, SignVal), (uint32_t)v33.SignVal); put32(b + offsetof(v33_state, AuxVal), v33.AuxVal);
+	put32(b + offsetof(v33_state, OverVal), v33.OverVal); put32(b + offsetof(v33_state, ZeroVal), v33.ZeroVal);
+	put32(b + offsetof(v33_state, CarryVal), v33.CarryVal); put32(b + offsetof(v33_state, ParityVal), v33.ParityVal);
+	sh_wr8(b + offsetof(v33_state, TF), v33.TF); sh_wr8(b + offsetof(v33_state, IF), v33.IF); sh_wr8(b + offsetof(v33_state, DF), v33.DF);
+	sh_wr8(b + offsetof(v33_state, MF), v33.MF); sh_wr8(b + offsetof(v33_state, no_int), v33.no_int);
 }
 static void state_from_sh() {
 	uint32_t b = sh_v33;
-	for (int i = 0; i < 8; i++) v33.w[i] = get16(b + 2 * i);
-	for (int i = 0; i < 4; i++) v33.s[i] = get16(b + 16 + 2 * i);
-	v33.ip = get16(b + 24); v33.SignVal = (int32_t)get32(b + 28); v33.AuxVal = get32(b + 32); v33.OverVal = get32(b + 36);
-	v33.ZeroVal = get32(b + 40); v33.CarryVal = get32(b + 44); v33.ParityVal = get32(b + 48);
-	v33.TF = sh_rd8(b + 52); v33.IF = sh_rd8(b + 53); v33.DF = sh_rd8(b + 54); v33.MF = sh_rd8(b + 55); v33.no_int = sh_rd8(b + 56);
+	auto getw = [](uint32_t a, size_t n) -> uint32_t { return n == 2 ? get16(a) : get32(a); };
+	for (int i = 0; i < 8; i++) v33.w[i] = getw(b + offsetof(v33_state, w) + sizeof v33.w[0] * i, sizeof v33.w[0]);
+	for (int i = 0; i < 4; i++) v33.s[i] = getw(b + offsetof(v33_state, s) + sizeof v33.s[0] * i, sizeof v33.s[0]);
+	v33.ip = get16(b + offsetof(v33_state, ip));
+	v33.SignVal = (int32_t)get32(b + offsetof(v33_state, SignVal)); v33.AuxVal = get32(b + offsetof(v33_state, AuxVal));
+	v33.OverVal = get32(b + offsetof(v33_state, OverVal)); v33.ZeroVal = get32(b + offsetof(v33_state, ZeroVal));
+	v33.CarryVal = get32(b + offsetof(v33_state, CarryVal)); v33.ParityVal = get32(b + offsetof(v33_state, ParityVal));
+	v33.TF = sh_rd8(b + offsetof(v33_state, TF)); v33.IF = sh_rd8(b + offsetof(v33_state, IF)); v33.DF = sh_rd8(b + offsetof(v33_state, DF));
+	v33.MF = sh_rd8(b + offsetof(v33_state, MF)); v33.no_int = sh_rd8(b + offsetof(v33_state, no_int));
 }
 static void sh_func_irq();
 static void sh_func_idle();

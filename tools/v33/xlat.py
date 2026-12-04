@@ -15,7 +15,7 @@ the traces entered an instruction other than by running on from the one before i
 interrupt) or where a jump in the list leads, and ends at a jump, a call, a return or the next block's start. A block
 works on local copies of the state (rt.h's BLOCK_ENTER), in the table v33_blk.
 """
-import sys
+import sys, re
 
 WN = ['AW', 'CW', 'DW', 'BW', 'SP', 'BP', 'IX', 'IY']
 BREG = [0, 2, 4, 6, 1, 3, 5, 7]          # ModRM's byte register field -> AL AH CL CH DL DH BL BH index (AL CL DL BL AH CH DH BH)
@@ -405,11 +405,18 @@ class Dec:
             return
         raise Untranslated('f6/f7 /1')
 
+def keep16(body):
+    """a register's value stays below 0x10000 (v33state.h keeps them in 32 bits): += -= -- written out with a cast"""
+    body = re.sub(r'(m_[ws]\[[A-Za-z0-9]+\]) ([-+])= ([^;]+);', r'\1 = (uint16_t)(\1 \2 (\3));', body)
+    body = re.sub(r'(m_[ws]\[[A-Za-z0-9]+\])--;', r'\1 = (uint16_t)(\1 - 1);', body)
+    body = re.sub(r'(m_[ws]\[[A-Za-z0-9]+\])\+\+;', r'\1 = (uint16_t)(\1 + 1);', body)
+    return body
+
 def translate(rom, ps, ip):
     d = Dec(rom, ps, ip)
     try:
         d.decode()
-        body = ' '.join(d.code)
+        body = keep16(' '.join(d.code))
     except Untranslated as u:
         d.kind = 'fallback'; body = None; d.why = str(u)
     return d, body
@@ -419,6 +426,8 @@ def main():
     rom = Rom(a[0]); out = a[1]; pre = a[2]; blocks = '--blocks' in a
     global IDLE
     IDLE = None
+    RET_ALL[0] = '--ret-all' in a     # every flag live after a return (docs/03-04's rule)
+    IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
     if '--idle' in a: ps, ip = a[a.index('--idle') + 1].split(':'); IDLE = (int(ps, 16), int(ip, 16))   # the game's wait loop: V33_IDLE() there
     pcs = []
@@ -459,6 +468,8 @@ VARS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 's0', 's1', 's2', 's3', 
         'C', 'O', 'A', 'S', 'Z', 'P', 'TF', 'IF', 'DF', 'MF', 'NI']
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 SSCONST = [None]
+IRQ_ALL = [False]
+RET_ALL = [False]
 CNAME = {'C': r'v33\.CarryVal', 'O': r'v33\.OverVal', 'A': r'v33\.AuxVal', 'S': r'v33\.SignVal', 'Z': r'v33\.ZeroVal', 'P': r'v33\.ParityVal',
          'TF': r'v33\.TF', 'IF': r'v33\.IF', 'DF': r'v33\.DF', 'MF': r'v33\.MF', 'NI': r'v33\.no_int', 'ip': r'v33\.ip'}   # (rt.h's names, expanded)
 def expand(bodies):
@@ -547,14 +558,80 @@ def write_blocks(o, rom, pcs, pre):
             g |= (rd & set(FLAGS)) - kl
             kl |= (wr - rd) & set(FLAGS)
         gen[b], kill[b] = g, kl
+    # a return: the flags live where it can go - where the traces saw it go, and after every call to a subroutine
+    # whose region holds it (a subroutine entered other than by a call, or a place not in the list: all live)
+    FI[0] = fi = func_info(dec, blocks, pre)
+    rt = {}
+    if not RET_ALL[0]:
+        obs = {}
+        for a, b2 in fi['flow']:
+            if a in ('irq', 'start'): continue
+            ka = fi['key'](a); d = dec.get(ka)
+            if d is not None and d[0].kind == 'ret': obs.setdefault(ka, set()).add(fi['key'](b2))
+        callers = {}            # a subroutine -> the places its calls return to (None: unknown)
+        for b, (seq, succ, known) in blocks.items():
+            last = dec[seq[-1]][0]; fall = (seq[-1][0], last.ip)
+            if last.kind == 'call': tg = [t for t in last.targets]
+            elif getattr(last, 'indcall', False): tg = sorted(fi['ind_t'].get(seq[-1], ()))
+            else: continue
+            for t in tg: callers.setdefault(t, set()).update([fall] + fi['alt_ret'](fall))
+        for a, b2 in fi['flow']:
+            if a in ('irq', 'start'): callers.setdefault(fi['key'](b2), set()).add(None)
+        # a subroutine jumped to (a tail call, or an indirect jump that is not a call) returns where its jumper does
+        jumped = {}
+        for f, r in fi['regions'].items():
+            for b in r:
+                seq = blocks[b][0]; last = dec[seq[-1]][0]
+                tg = list(last.targets) if last.kind in ('jcc', 'jmp') else (sorted(fi['ind_t'].get(seq[-1], ())) if last.kind == 'ind' and not getattr(last, 'indcall', False) else [])
+                for t in tg:
+                    if t in fi['fentry'] and t != f: jumped.setdefault(t, set()).add(f)
+        ret_to = {f: set(callers.get(f, {None})) for f in fi['fentry']}
+        for f in fi['pseudo']: ret_to[f] = {None}
+        ch = True
+        while ch:
+            ch = False
+            for t, js in jumped.items():
+                for g in js:
+                    if not ret_to[g] <= ret_to[t]: ret_to[t] |= ret_to[g]; ch = True
+        holders = {}
+        for f, r in fi['regions'].items():
+            for b in r: holders.setdefault(b, set()).add(f)
+        for b, (seq, succ, known) in blocks.items():
+            if dec[seq[-1]][0].kind != 'ret' or dec[seq[-1]][1] is None: continue
+            places = set(obs.get(seq[-1], ()))
+            for f in holders.get(b, ()): places |= ret_to[f]
+            if not holders.get(b) or None in places or any(p not in blocks for p in places): continue
+            rt[b] = sorted(places)
+    fi['rt'] = rt
     live_in = {b: set(FLAGS) for b in blocks}
     changed = True
     while changed:
         changed = False
         for b, (seq, succ, known) in blocks.items():
             out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
+            if b in rt: out = set().union(*[live_in[x] for x in rt[b]])
             li = gen[b] | (out - kill[b])
             if li != live_in[b]: live_in[b] = li; changed = True
+    # where an interrupt may be taken (also no flag live there): a subroutine's start (a call's target, an interrupt's,
+    # the start), a loop's head (a jump back to it), with --irq-all every block. The functions and the blocks take
+    # them at the same places, so the two are checked against each other.
+    heads = set(b for b in blocks if IRQ_ALL[0])
+    for a in open(pre + '.flow'):
+        x, y = a.split()
+        if x in ('irq', 'start'): heads.add(tuple(int(v, 16) for v in y.split(':')))
+    for b, (seq, succ, known) in blocks.items():
+        last = dec[seq[-1]][0]
+        if last.kind == 'call' or last.kind == 'ind': heads.update(t for t in last.targets if t in blocks)
+        if last.kind in ('jcc', 'jmp'):
+            for t in last.targets:
+                if t in blocks and t[0] == seq[-1][0] and t[1] <= seq[-1][1]: heads.add(t)
+    if not IRQ_ALL[0]:      # (an indirect call's targets: from the traces)
+        for a in open(pre + '.flow'):
+            x, y = a.split()
+            if x in ('irq', 'start'): continue
+            k = tuple(int(v, 16) for v in x.split(':')); d = dec.get(k)
+            if d is not None and d[0].kind == 'ind': heads.add(tuple(int(v, 16) for v in y.split(':')))
+    irqpt = set(b for b in blocks if b in heads and not (live_in[b] & set(FLAGS)))
     nb = ninsn = 0; o.write('\n/* the blocks */\n'); names = []; safe = 0
     for b, (seq, succ, known) in sorted(blocks.items()):
         ps, ip = b
@@ -579,7 +656,7 @@ def write_blocks(o, rom, pcs, pre):
         nm = 'B_%05x_%04x' % (lin, ps)
         o.write('static void %s(void) { BLOCK_DECL; %s\n  %s\n  %s }\n' % (nm, ' '.join(ld(v) for v in order if v in need),
                 '\n  '.join(parts), ' '.join(st(v) for v in order if v in store)))
-        ok = not (live_in[b] & set(FLAGS))
+        ok = b in irqpt
         safe += ok
         lm = sum({'C': 0x1, 'P': 0x4, 'A': 0x10, 'Z': 0x40, 'S': 0x80, 'O': 0x800}[f] for f in live_in[b] & set(FLAGS))
         names.append((ps, ip, len(seq), nm, ok, lm)); nb += 1; ninsn += len(seq)
@@ -587,25 +664,23 @@ def write_blocks(o, rom, pcs, pre):
     for ps, ip, n, nm, ok, lm in names: o.write('  {0x%04x, 0x%04x, %d, %d, 0x%04x, %s},\n' % (ps, ip, n, int(ok), lm, nm))
     o.write('};\nconst int v33_n_blk = %d;\n' % len(names))
     print('xlat: %d blocks, %d instructions in them (%.1f a block), %d with no flag live at the start (interrupts there)' % (nb, ninsn, ninsn / max(nb, 1), safe))
-    write_funcs(o, dec, blocks, entry, live_in, pre, use)
+    write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt)
 
 FIELD = {'C': 'CarryVal', 'O': 'OverVal', 'A': 'AuxVal', 'S': 'SignVal', 'Z': 'ZeroVal', 'P': 'ParityVal',
          'TF': 'TF', 'IF': 'IF', 'DF': 'DF', 'MF': 'MF', 'NI': 'no_int', 'ip': 'ip'}
 def ld(v):        # (rt.h LDW / LDS / STW / STS: nothing where the registers stay in the global struct, V33_HYBRID)
     if v[0] == 'w': return 'LDW(%s);' % v[1]
     if v[0] == 's': return 'LDS(%s);' % v[1]
+    if v in ('TF', 'IF', 'DF', 'MF', 'NI'): return 'LDX(%s);' % FIELD[v]
     return 'v33.%s = G->%s;' % (FIELD[v], FIELD[v])
 def st(v):
     if v[0] == 'w': return 'STW(%s);' % v[1]
     if v[0] == 's': return 'STS(%s);' % v[1]
+    if v in ('TF', 'IF', 'DF', 'MF', 'NI'): return 'STX(%s);' % FIELD[v]
     return 'G->%s = v33.%s;' % (FIELD[v], FIELD[v])
 
-def write_funcs(o, dec, blocks, entry, live_in, pre, use):
-    """each V33 subroutine as one C function F_<linear>_<ps>(): its blocks as labels, jumps inside it as gotos, a call as
-    a C call (the V33 stack still gets the return address; on return the popped address is checked), a return as a C
-    return. A jump to another subroutine's start is a tail call. An interrupt is taken (rt.h V33_IRQ_POINT) at a block
-    with no live flag. Anything unexpected (a return to another place, an indirect jump to code not in the function)
-    sets v33_unwind and returns; every caller then returns too, up to v33_run(), which goes on from the state's PS:IP."""
+def func_info(dec, blocks, pre):
+    """the subroutines: their starts, their regions of blocks, the indirect jumps' targets, where returns went"""
     flow = []
     for l in open(pre + '.flow'):
         a, b = l.split(); flow.append((a, b))
@@ -639,10 +714,6 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use):
         if d is not None and d[0].kind == 'ret': ret_t.add(key(b))
     def alt_ret(fall):
         return sorted(t for t in ret_t if t[0] == fall[0] and fall[1] < t[1] <= fall[1] + 16 and t in blocks)
-    def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
-    def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
-    o.write('\n/* the subroutines */\n')
-    for f in sorted(fentry): o.write('static void %s(void);\n' % nm_f(f))    # (the pseudo-regions: below)
     def region_of(f):
         # the region: the blocks reached from f without a call and without entering another subroutine's start
         region = []; seen = {f}; todo = [f]
@@ -668,6 +739,22 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use):
     for b in sorted(blocks):
         if b in covered: continue
         r = region_of(b); regions[b] = r; covered |= set(r); pseudo.append(b)
+    return dict(fentry=fentry, ind_t=ind_t, ret_t=ret_t, alt_ret=alt_ret, regions=regions, pseudo=pseudo, key=key, flow=flow)
+
+FI = [None]
+
+def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
+    """each V33 subroutine as one C function F_<linear>_<ps>(): its blocks as labels, jumps inside it as gotos, a call as
+    a C call (the V33 stack still gets the return address; on return the popped address is checked), a return as a C
+    return. A jump to another subroutine's start is a tail call. An interrupt is taken (rt.h V33_IRQ_POINT) at a block
+    with no live flag. Anything unexpected (a return to another place, an indirect jump to code not in the function)
+    sets v33_unwind and returns; every caller then returns too, up to v33_run(), which goes on from the state's PS:IP."""
+    fi = FI[0]
+    fentry, ind_t, alt_ret, regions, pseudo = fi['fentry'], fi['ind_t'], fi['alt_ret'], fi['regions'], fi['pseudo']
+    def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
+    def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
+    o.write('\n/* the subroutines */\n')
+    for f in sorted(fentry): o.write('static void %s(void);\n' % nm_f(f))    # (the pseudo-regions: below)
     nf = 0; nblk = 0; res = {}
     for f in sorted(fentry) + pseudo:
         region = regions[f]
@@ -697,7 +784,9 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use):
             return 'V33_CALL_T(%s, 0x%04x, 0x%04x, %d, %s, %s);' % (fn, fall[0], fall[1], nb, sts or '(void)0;', lds or '(void)0;')
         out_pre = ['#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)', '#undef BLOCK_LOAD', '#undef BLOCK_STORE',
                    '#define BLOCK_LOAD do { %s } while (0)' % ' '.join(ld(v) for v in order),
-                   '#define BLOCK_STORE do { %s } while (0)' % ' '.join(st(v) for v in order if v in written), '#endif']
+                   '#define BLOCK_STORE do { %s } while (0)' % ' '.join(st(v) for v in order if v in written),
+                   '#undef BLOCK_STORE_IRQ',     # (at an interrupt point no flag is live: the flags are not stored)
+                   '#define BLOCK_STORE_IRQ do { %s } while (0)' % ' '.join(st(v) for v in order if v in written and v not in FLAGS), '#endif']
         # entered at any of its blocks when v33_resume is set (rt_run.c: the dispatcher going on inside a subroutine
         # whose C caller is gone - after an unwind, or the code a top-level call returned to)
         cases = ' '.join('case 0x%08xu: goto %s;' % ((b[0] << 16) | b[1], lab(b)) for b in sorted(region))
@@ -707,7 +796,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use):
         for b in region: res.setdefault(b, f)
         for b in sorted(region):
             seq, succ, known = blocks[b]
-            ok = not (live_in[b] & set(FLAGS))
+            ok = b in irqpt
             out.append('%s:%s%s V33_COUNT(%d);' % (lab(b), ' V33_IDLE();' if b == IDLE else '', (' V33_IRQ_POINT(0x%04x, 0x%04x);' % b) if ok else '', len(seq)))
             for k in seq:
                 d, body = dec[k]
@@ -737,12 +826,16 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use):
                 ts = [t for t in sorted(ind_t.get(lk, ())) if t in inreg]
                 cases = ' '.join('case 0x%08x: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in ts)
                 out.append('  switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); }' % cases)
-            elif last.kind == 'ret': out.append('  BLOCK_STORE; return;')
+            elif last.kind == 'ret':
+                if b in FI[0]['rt']:      # (the flags live where it can return to)
+                    fl = set().union(*[live_in[x] for x in FI[0]['rt'][b]])
+                    out.append('  RET_STORE(%s); return;' % (' '.join(st(v) for v in order if v in written and (v not in FLAGS or v in fl)) or '(void)0;'))
+                else: out.append('  BLOCK_STORE; return;')
             else: out.append('  V33_EXIT();')
         out.append('}')
         o.write('\n'.join(out) + '\n')
         nf += 1; nblk += len(region)
-    o.write('#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)\n#undef BLOCK_LOAD\n#undef BLOCK_STORE\n#define BLOCK_LOAD do { v33 = *G; } while (0)\n#define BLOCK_STORE do { *G = v33; } while (0)\n#endif\n')
+    o.write('#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)\n#undef BLOCK_LOAD\n#undef BLOCK_STORE\n#undef BLOCK_STORE_IRQ\n#define BLOCK_LOAD do { v33 = *G; } while (0)\n#define BLOCK_STORE do { *G = v33; } while (0)\n#define BLOCK_STORE_IRQ BLOCK_STORE\n#endif\n')
     o.write('\nconst struct v33_fn { uint16_t ps, ip; void (*f)(void); } v33_fn[] = {\n')
     for f in sorted(fentry): o.write('  {0x%04x, 0x%04x, %s},\n' % (f[0], f[1], nm_f(f)))
     o.write('};\nconst int v33_n_fn = %d;\n' % len(fentry))

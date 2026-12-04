@@ -148,7 +148,22 @@ static struct v33_state *const G = &v33;
 #define LDS(i) do { } while (0)
 #define STW(i) do { } while (0)
 #define STS(i) do { } while (0)
+/* (the mode flags and the interrupt hold stay in the global struct too: rarely written, read at interrupt points) */
+#undef m_TF
+#undef m_IF
+#undef m_DF
+#undef m_MF
+#undef m_no_interrupt
+#define m_TF (G->TF)
+#define m_IF (G->IF)
+#define m_DF (G->DF)
+#define m_MF (G->MF)
+#define m_no_interrupt (G->no_int)
+#define LDX(f) do { } while (0)
+#define STX(f) do { } while (0)
 #else
+#define LDX(f) (v33.f = G->f)
+#define STX(f) (G->f = v33.f)
 #define LDW(i) (v33.w[i] = G->w[i])
 #define LDS(i) (v33.s[i] = G->s[i])
 #define STW(i) (G->w[i] = v33.w[i])
@@ -175,11 +190,13 @@ int v33_irq_due(void);
 extern v33_count_t v33_icount, v33_stop_at;
 #ifdef V33_COUNT2                              /* (the count's own cost: the same work twice, the difference measured) */
 extern v33_count_t v33_icount2, v33_stop_at2;
-#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_EXIT(); v33_icount += (n); \
-	if (v33_icount2 >= v33_stop_at2) V33_EXIT(); v33_icount2 += (n); } while (0)
+#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_STOP(); v33_icount += (n); \
+	if (v33_icount2 >= v33_stop_at2) V33_STOP(); v33_icount2 += (n); } while (0)
 #else
-#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_EXIT(); v33_icount += (n); } while (0)
+#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_STOP(); v33_icount += (n); } while (0)
 #endif
+/* the end of the PC checker's window: the flags are not stored (not compared), so the count keeps none of them live */
+#define V33_STOP() do { BLOCK_STORE_IRQ; v33_unwind = 1; return; } while (0)
 #else
 extern volatile uint8_t v33_irq_flag;
 #define v33_irq_pending() (v33_irq_flag && m_IF)     /* (m_IF: the block's copy where there is one) */
@@ -193,6 +210,12 @@ extern int v33_exit_line;                      /* (the PC checker: the generated
 #define V33_EXIT() do { BLOCK_STORE; v33_unwind = 1; v33_exit_line = __LINE__; return; } while (0)
 #else
 #define V33_EXIT() do { BLOCK_STORE; v33_unwind = 1; return; } while (0)
+#endif
+/* a return that stores only the fields given (xlat.py: the flags live where it can return to) */
+#if defined(V33_FULLCOPY) || defined(V33_GLOBAL)
+#define RET_STORE(sts) BLOCK_STORE
+#else
+#define RET_STORE(sts) do { sts } while (0)
 #endif
 #define V33_TAIL(fn) do { BLOCK_STORE; fn(); return; } while (0)
 #define V33_CALL(fn, rps, rip) do { BLOCK_STORE; fn(); if (v33_unwind) return; BLOCK_LOAD; \
@@ -214,10 +237,13 @@ void v33_nest(uint16_t sp_level);
 #endif
 /* (MOV to a segment register / POP SS keep the interrupt off until after the next instruction: in a block they set
    no_int only as its last instruction, and the next interrupt point uses it up) */
+#ifndef BLOCK_STORE_IRQ
+#define BLOCK_STORE_IRQ BLOCK_STORE            /* (xlat.py's functions: all but the flags, dead at an interrupt point) */
+#endif
 #define V33_IRQ_POINT(ps, ip) do { if (m_no_interrupt) m_no_interrupt = 0; \
-	else if (v33_irq_pending()) { BLOCK_STORE; v33_irq(); if (v33_unwind) return; BLOCK_LOAD; } } while (0)
+	else if (v33_irq_pending()) { m_ip = (ip); BLOCK_STORE_IRQ; v33_irq(); if (v33_unwind) return; BLOCK_LOAD; } } while (0)
 
-#define PUSH(v) { m_w[SP] -= 2; ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
-#define POPV(var) { m_w[SP] += 2; var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }
+#define PUSH(v) { m_w[SP] = (uint16_t)(m_w[SP] - 2); ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
+#define POPV(var) { m_w[SP] = (uint16_t)(m_w[SP] + 2); var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }
 
 #endif
