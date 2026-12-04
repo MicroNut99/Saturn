@@ -51,5 +51,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    ROMs extracted to the work folder; `M92_STATS=1` what the game uses; the plan for NBG0-3 and VDP1).
    docs/15: `satconv.c` (M92 state -> VDP1 / VDP2 data) + a VDP model in `m92ref M92_SAT=1`: 0 pixels off in all 12
    windows. Build: `gcc -c satconv.c; g++ m92ref.cpp satconv.o`.
+   docs/16: the replay disc `tools/pictest` (`pack.py` -> G.BIN / W*.BIN, kit only; `build.sh`, `picrun.sh`,
+   `piccmp.py`): in Ymir 0 pixels off in all 12 windows. Next: the game build (V33 on the master, the picture on the slave).
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.
