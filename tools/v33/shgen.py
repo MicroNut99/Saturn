@@ -306,9 +306,11 @@ def layout(items, name):
 
 # ------------------------------------------------------------------------------------------- the code generator
 class Gen:
+    nic = 0; icdata = []
     def __init__(self, an, args):
         self.an = an; self.count = args.get('count'); self.dec = an['dec']; self.use = an['use']; self.count2 = args.get('count2')
         self.stubs = {}          # linear -> (ps, ip, next ip, body) : an instruction done in C
+        self.ea_par = None       # (the parity of the address in r0 from ea(), when known: rd_mem / wr_mem skip the test)
         self.nowrap = not args.get('wrap')   # (a register + a small displacement never past 64 KB: docs/13; --wrap: cleaned)
     # ---- helpers on the current function's Asm (self.a)
     def ld_g(self, f, reg, sz='l'):      # a state field into reg (through r0)
@@ -350,6 +352,7 @@ class Gen:
         DS1 / PS: r0 = sb[seg] + offset (sb = seg << 4 - 0xE0000), base r5"""
         a = self.a
         d = m.disp
+        self.ea_par = d & 1 if not m.regs else None     # (r0's parity, when known: the bases are even)
         if m.seg in (2, 3):
             base = MEMSS if m.seg == 2 else MEM
             if not m.regs:
@@ -386,12 +389,19 @@ class Gen:
             a.I('xor\t#1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst))
             if keep: a.I('xor\t#1,r0')
             a.I('extu.b\t%s,%s' % (dst, dst)); return
+        par = self.ea_par; self.ea_par = None
+        if par == 1:      # (odd for sure: the two bytes, inline)
+            a.I('add\t#-1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'extu.b\t%s,%s' % (dst, dst), 'add\t#3,r0',
+                'mov.l\tr1,@-r15', 'mov.b\t@(r0,%s),r1' % base, 'shll8\tr1', 'or\tr1,%s' % dst, '%s\t%s,%s' % ('exts.w' if sx else 'extu.w', dst, dst),
+                'mov.l\t@r15+,r1', 'add\t#-2,r0'); self.dirty.discard(dst); self.ea_par = 1; return
         odd = a.new('o'); back = a.new('b')
-        a.I('tst\t#1,r0'); a.br('bf', odd)
+        if par is None: a.I('tst\t#1,r0'); a.br('bf', odd)
         a.I('mov.w\t@(r0,%s),%s' % (base, dst))
         if sx: pass
         elif lazy: self.dirty.add(dst)
         else: a.I('extu.w\t%s,%s' % (dst, dst)); self.dirty.discard(dst)
+        self.ea_par = par
+        if par == 0: return
         a.lab(back)
         self.cold.append([('lab', odd)] + [('i', t) for t in (
             'add\t#-1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'extu.b\t%s,%s' % (dst, dst), 'add\t#3,r0',
@@ -403,6 +413,11 @@ class Gen:
         a = self.a
         if not w:
             a.I('xor\t#1,r0', 'mov.b\t%s,@(r0,%s)' % (src, base), 'xor\t#1,r0'); return
+        par = self.ea_par
+        if par == 1:
+            a.I('add\t#-1,r0', 'mov.b\t%s,@(r0,%s)' % (src, base), 'add\t#3,r0', 'mov.l\tr1,@-r15', 'mov\t%s,r1' % src,
+                'shlr8\tr1', 'mov.b\tr1,@(r0,%s)' % base, 'mov.l\t@r15+,r1', 'add\t#-2,r0'); return
+        if par == 0: a.I('mov.w\t%s,@(r0,%s)' % (src, base)); return
         odd = a.new('o'); back = a.new('b')
         a.I('tst\t#1,r0'); a.br('bf', odd)
         a.I('mov.w\t%s,@(r0,%s)' % (src, base))
@@ -494,7 +509,7 @@ class Gen:
     def insn(self, k, ir, d, fl, fuse):
         """fl: the flags live after it that it writes (to go into the struct); fuse: the Jcc that follows reads its
         flags from a compare here - returns the branch to take ('bt'/'bf') then, else None"""
-        a = self.a; kind = ir[0]
+        a = self.a; kind = ir[0]; self.ea_par = None
         if kind == 'nop': return None
         if kind == 'mov':
             w, dst, src = ir[1], ir[2], ir[3]
@@ -1284,9 +1299,16 @@ class Gen:
             m = (lo + hi) // 2; right = a.new('h')
             self.imm('r1', ts[m]); a.I('cmp/hs\tr1,r4'); a.br('bt', right)       # (r4 >= ts[m]: the upper half)
             tree(lo, m); a.lab(right); tree(m, hi)
-        if len(ts) > 3:      # (many: the global table of the functions, gen_find - r4 IP, r3 PS -> r1)
-            self.imm('r3', lk[0]); a.lit('r1', '_gen_find'); a.I('jsr\t@r1', 'nop', 'tst\tr1,r1'); a.br('bt', other)
-            a.I('jsr\t@r1', 'nop'); a.bra(done)
+        if len(ts) > 3:
+            # (many: the last target this call went to, kept beside it - a hit calls it straight; else the global table
+            # of the functions, gen_find - r4 IP, r3 PS -> r1 - and the slot remembers it)
+            Gen.nic += 1; ic = '_gen_ic%d' % Gen.nic; Gen.icdata.append(ic); miss = a.new('m')
+            a.lit('r1', ic); a.I('mov.l\t@r1,r0', 'cmp/eq\tr0,r4'); a.br('bf', miss)
+            a.I('mov.l\t@(4,r1),r1', 'jsr\t@r1', 'nop'); a.bra(done)
+            t = self.coldasm(); t.lab(miss)
+            self.imm('r3', lk[0]); t.lit('r1', '_gen_find'); t.I('jsr\t@r1', 'nop', 'tst\tr1,r1'); t.br('bt', other)
+            t.lit('r2', ic); t.I('mov.l\tr4,@r2', 'mov.l\tr1,@(4,r2)', 'jsr\t@r1', 'nop'); t.bra(done)
+            self.coldend()
         elif ts: tree(0, len(ts))
         a.lab(other)
         self.ccall('_v33_call_any'); self.c_after()
@@ -1396,6 +1418,8 @@ def main():
     asm += ['\t.section\t.rodata', '\t.align\t2', '\t.global\t_gen_ftab', '_gen_ftab:']
     for e in tab:
         asm.append('\t.long\t0xffffffff, 0' if e is None else '\t.long\t0x%04x%04x, A_%s' % (e[0], e[1], nm_f(e)))
+    asm += ['\t.data', '\t.align\t2']      # (the indirect calls' last targets: IP, A_ entry)
+    for ic in Gen.icdata: asm.append('%s:\t.long\t0xffffffff, 0' % ic)
     asm.append('\t.text')
     asm.append('\t.section\t.text.res,"ax",@progbits')
     nres = 0
