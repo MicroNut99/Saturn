@@ -34,12 +34,24 @@ void v33_dispatch_note(uint16_t ps, uint16_t ip, int line);   /* (the PC checker
 #define V33_HBITS 15
 #endif
 #define HBITS V33_HBITS
-static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS], h_res[1 << HBITS];
+static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS];
+/* (the resume entries - a block where a function goes on - can be many more than the functions: shgen.py's whole game
+   has ~18,000. V33_HRES_AT: their table, 2^V33_HRES_BITS entries, at a fixed address - the Saturn's build: the cart) */
+#ifndef V33_HRES_BITS
+#define V33_HRES_BITS HBITS
+#endif
+#ifdef V33_HRES_AT
+#define h_res ((int16_t *)(V33_HRES_AT))
+#else
+static int16_t h_res[1 << V33_HRES_BITS];
+#endif
 static unsigned hash(uint32_t k) { return (k * 2654435761u) >> (32 - HBITS); }
+static unsigned hash_res(uint32_t k) { return (k * 2654435761u) >> (32 - V33_HRES_BITS); }
 void v33_tables(void)
 {
-	for (int i = 0; i < (1 << HBITS); i++) h_fn[i] = h_blk[i] = h_res[i] = -1;
-	for (int i = 0; i < v33_n_res; i++) { unsigned h = hash((uint32_t)v33_res[i].ps << 16 | v33_res[i].ip); while (h_res[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_res[h] = (int16_t)i; }
+	for (int i = 0; i < (1 << HBITS); i++) h_fn[i] = h_blk[i] = -1;
+	for (int i = 0; i < (1 << V33_HRES_BITS); i++) h_res[i] = -1;
+	for (int i = 0; i < v33_n_res; i++) { unsigned h = hash_res((uint32_t)v33_res[i].ps << 16 | v33_res[i].ip); while (h_res[h] >= 0) h = (h + 1) & ((1 << V33_HRES_BITS) - 1); h_res[h] = (int16_t)i; }
 	for (int i = 0; i < v33_n_fn; i++) { unsigned h = hash((uint32_t)v33_fn[i].ps << 16 | v33_fn[i].ip); while (h_fn[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_fn[h] = (int16_t)i; }
 	for (int i = 0; i < v33_n_blk; i++) { unsigned h = hash((uint32_t)v33_blk[i].ps << 16 | v33_blk[i].ip); while (h_blk[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_blk[h] = (int16_t)i; }
 }
@@ -51,8 +63,8 @@ static void (*find_fn(uint16_t ps, uint16_t ip))(void)
 }
 static void (*find_res(uint16_t ps, uint16_t ip))(void)
 {
-	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash(k);
-	while (h_res[h] >= 0) { const struct v33_fn *f = &v33_res[h_res[h]]; if (f->ps == ps && f->ip == ip) return f->f; h = (h + 1) & ((1 << HBITS) - 1); }
+	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash_res(k);
+	while (h_res[h] >= 0) { const struct v33_fn *f = &v33_res[h_res[h]]; if (f->ps == ps && f->ip == ip) return f->f; h = (h + 1) & ((1 << V33_HRES_BITS) - 1); }
 	return 0;
 }
 static const struct v33_blk *find_blk(uint16_t ps, uint16_t ip)

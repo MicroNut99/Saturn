@@ -1,6 +1,6 @@
 /* main.c - R-Type Leo Saturn, the picture replay disc (docs/16): the captured windows' video state (W*.BIN, from
    tools/pic/capture.lua through pack.py) replayed frame by frame, each frame turned into VDP1 / VDP2 data by
-   tools/pic/satconv.c and shown. No V33 code: this checks the picture's code on the Saturn's own video chips. Each frame
+   tools/pic/satconv.c (which writes the cells and the maps in VRAM itself) and shown. No V33 code: this checks the picture's code on the Saturn's own video chips. Each frame
    is held, and the longword pic_snap says which one is on screen (Ymir's runner writes a picture each time it changes).
    Jo Engine for the boot and the CD; the video chips are then programmed here. The files are game data: kit only. */
 #include <jo/jo.h>
@@ -211,14 +211,7 @@ static void upload(void)
 	struct sc_out *o = SC;
 	for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = o->cram[i];
 	*(volatile uint16_t *)(VDP2_VRAM + BACKC) = o->back;
-	volatile uint32_t *v = (volatile uint32_t *)VDP2_VRAM;
-	const uint32_t *t = (const uint32_t *)o->tcell;
-	for (int i = 0; i < SC_TCELLS * 8; i++) v[i] = t[i];
-	for (int n = 0; n < 4; n++)
-		for (int m = 0; m < SC_MAPS; m++) {
-			volatile uint32_t *d = (volatile uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
-			for (int i = 0; i < 64 * 64; i++) d[i] = o->nbg[n].name[m][i];
-		}
+	/* (the cells and the maps: satconv wrote them in VRAM itself) */
 	/* NBG0 / NBG1: a line table each (X, Y + 512 for the second map); NBG2 / NBG3: scroll registers */
 	for (int n = 0; n < 2; n++) {
 		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
@@ -240,10 +233,7 @@ static void upload(void)
 		VDP2_REG(0x094) = (uint16_t)(l3->line[0].x & 511); VDP2_REG(0x096) = (uint16_t)((l3->line[0].y) & 511);
 		VDP2_REG(0x04C) = MP4(MAP_INDEX(3, l3->line[0].map)); VDP2_REG(0x04E) = MP4(MAP_INDEX(3, l3->line[0].map));
 	}
-	/* VDP1: the sprite cells, then the commands after the three set-up ones */
-	volatile uint32_t *sv = (volatile uint32_t *)(VDP1_VRAM + SCELL);
-	const uint32_t *s = (const uint32_t *)o->scell;
-	for (int i = 0; i < SC_SCELLS * 32; i++) sv[i] = s[i];
+	/* VDP1: the commands after the three set-up ones (the cells: in VRAM already) */
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
 	for (int i = 0; i < o->ncmd; i++, c += 16) {
 		const struct sc_cmd *k = &o->cmd[i];
@@ -253,8 +243,6 @@ static void upload(void)
 		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
 	}
 	c[0] = 0x8000;
-	{ uint32_t bad = 0, first = 0xffffffffu; for (int i = 0; i < SC_TCELLS * 8; i++) if (v[i] != t[i]) { if (!bad) first = (uint32_t)i; bad++; }
-	  pic_stat[4] = bad; pic_stat[5] = first; pic_stat[6] = v[0]; pic_stat[7] = t[0]; }
 	pic_stat[0] = (uint32_t)o->ncmd; pic_stat[1] = (uint32_t)o->tnew; pic_stat[2] = (uint32_t)o->snew; pic_stat[3] = (uint32_t)o->warn;
 }
 
@@ -285,6 +273,8 @@ void jo_main(void)
 		pic_stat[13] = (uint32_t)k;
 		int nf = load_window(k);
 		pic_stat[15] = 4; pic_stat[12] = (uint32_t)nf;
+		SC->tcell = (uint8_t *)VDP2_VRAM; SC->scell = (uint8_t *)(VDP1_VRAM + SCELL);
+		for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC->nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
 		sc_init(SC);
 		pic_stat[15] = 5;
 		wpos = 0;

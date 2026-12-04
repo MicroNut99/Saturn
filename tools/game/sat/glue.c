@@ -1,0 +1,153 @@
+/* glue.c - R-Type Leo Saturn, the game build (docs/18): the translated V33 program's surroundings on the master SH-2 -
+   the state, the board (m92m.c), the pads, the real time (the Saturn's VBLANK gives the M92's), MAME's core in C for
+   code the translation lacks (v33c.c, nec_c.py), and the frame handed to the slave for the picture. */
+#include "rt.h"
+#include "m92m.h"
+#include "game.h"
+
+struct v33_state v33;
+uint8_t v33_e[V33_HWSIZE] __attribute__((aligned(16)));      /* (page E: the stack and the work RAM, in RAM-H) */
+const uint8_t v33_parity[256] = {
+#define P2(n) n, n ^ 1, n ^ 1, n
+#define P4(n) P2(n), P2(n ^ 1), P2(n ^ 1), P2(n)
+#define P6(n) P4(n), P4(n ^ 1), P4(n ^ 1), P4(n)
+	P6(1), P6(0), P6(0), P6(1)
+};
+struct m92m board;
+extern uint16_t v33_idle_ps, v33_idle_ip, v33_idle_ip2;
+void v33_tables(void);
+void v33_run(int (*stop)(void));
+
+/* ---- the V33's bus for MAME's core (rt.h's layout: the byte at a is at a ^ 1; page E in v33_e) */
+static uint8_t *mb(uint32_t a) { a &= 0xfffff; return V33_INE(a) ? &v33_e[(a - V33_HWLO) ^ 1] : &v33_mem[a ^ 1]; }
+uint8_t v33c_rb(uint32_t a) { return *mb(a); }
+uint16_t v33c_rw(uint32_t a) { return (uint16_t)(*mb(a) | *mb(a + 1) << 8); }
+void v33c_wb(uint32_t a, uint8_t d) { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; *mb(a) = d; }
+void v33c_ww(uint32_t a, uint16_t d) { v33c_wb(a, (uint8_t)d); v33c_wb(a + 1, (uint8_t)(d >> 8)); }
+void v33_wb_slow(uint32_t a, uint8_t d) { v33c_wb(a, d); }
+
+/* ---- the ports: the board's, the pads and switches (MAME's rtypeleo: P1 right 01, left 02, down 04, up 08, button 2
+   40h, button 1 80h, active low; COINS_DSW3: start 1 01, start 2 02, coin 1 04, bit 7 the sprite DMA done; DSW as
+   MAME's default, FFBFh) */
+volatile uint16_t gm_pad1 = 0xffff, gm_coins = 0xffff;       /* (main.c: from the Saturn's pad each frame) */
+static uint16_t in_port(uint32_t p)
+{
+	uint16_t d;
+	if (m92m_in(&board, p, &d)) return d;
+	switch (p & 0xfe) {
+	case 0x00: return gm_pad1;
+	case 0x02: return gm_coins | 0x0080;
+	case 0x04: return 0xffbf;
+	default: return 0xffff;
+	}
+}
+uint16_t io_rw(uint32_t p) { return in_port(p); }
+uint8_t io_rb(uint32_t p) { uint16_t d = in_port(p); return (uint8_t)((p & 1) ? d >> 8 : d); }
+void io_ww(uint32_t p, uint16_t d) { m92m_out(&board, p, d, 0xffff); }
+void io_wb(uint32_t p, uint8_t d) { if (p & 1) m92m_out(&board, p, (uint16_t)(d << 8), 0xff00); else m92m_out(&board, p, d, 0x00ff); }
+uint8_t v33c_io_rb(uint32_t p) { return io_rb(p); }
+uint16_t v33c_io_rw(uint32_t p) { return io_rw(p); }
+void v33c_io_wb(uint32_t p, uint8_t d) { io_wb(p, d); }
+void v33c_io_ww(uint32_t p, uint16_t d) { io_ww(p, d); }
+
+/* ---- code the translation lacks: MAME's core; a call it makes runs to its return there (the callee's translation
+   stores at its return only the flags its known callers read - docs/17) */
+void v33c_step(struct v33_state *st);
+volatile uint32_t gm_fallbacks;
+static int is_call(void)
+{
+	uint32_t a = ((uint32_t)v33.s[PS] << 4) + v33.ip;
+	for (int k = 0; k < 4; k++) {
+		uint8_t op = v33c_rb(a + k);
+		if (op == 0x26 || op == 0x2e || op == 0x36 || op == 0x3e) continue;
+		if (op == 0xe8 || op == 0x9a) return 1;
+		if (op == 0xff) { uint8_t m = v33c_rb(a + k + 1); return ((m >> 3) & 7) == 2 || ((m >> 3) & 7) == 3; }
+		return 0;
+	}
+	return 0;
+}
+void v33_fallback(uint32_t linear)
+{
+	(void)linear;
+	int call = is_call();
+	uint16_t sp0 = (uint16_t)v33.w[SP];
+	uint32_t n = 0;
+	do {
+		/* (on the core every instruction is an interrupt point, as on the V33: the wait loops and the interrupts here too) */
+		if (v33.s[PS] == 0x3000 && (v33.ip == 0x078c || v33.ip == 0x070c)) v33_idle();
+		if (v33.no_int) v33.no_int = 0;
+		else if (v33.irq_pend && v33.IF) { v33_irq(); if (v33_unwind) { v33_unwind = 0; } }
+		v33c_step(&v33); n++;
+	} while (call && (int16_t)((uint16_t)v33.w[SP] - sp0) < 0 && n < 2000000);
+	gm_fallbacks += n;
+	/* (the segment bases the generated code keeps beside the registers, v33state.h's sb[]: MAME's core does not keep
+	   them; v33_run's dispatcher sets them again when it enters generated code - gen_enter, gen_bases) */
+}
+
+/* ---- the interrupts in real time: the Saturn's VBLANK-IN (main.c) counts frames and asks for one; the program takes
+   it at its next interrupt point or at its wait loop. There the board gives the raster and sound interrupts first
+   (m92m_wait), and the vblank one when a Saturn frame has passed */
+volatile uint32_t gm_vbl;                                    /* (main.c's VBLANK-IN) */
+static uint32_t vbl_taken;
+volatile struct gm_frame gm_frames[2]; volatile uint32_t gm_frame_no;   /* (the picture's frames, to the slave) */
+static int vbl_due(void) { return gm_vbl != vbl_taken; }
+void gm_vblank(void)
+{
+	gm_vbl++;
+	if (board.pic_base && !(board.pic_mask & 1)) v33.irq_pend = 1;   /* (not before the program has set up its controller) */
+}
+void v33_idle(void)
+{
+	if (v33.irq_pend) return;
+	uint16_t w32 = *(const uint16_t *)(v33_e + 0x32);           /* (the word at E0032: an even word is one load) */
+	if (v33.ip == 0x078c ? w32 < 2 : v33.ip == 0x070c ? w32 == 0 : 1) return;
+	if (m92m_wait(&board) && board.pending != 0) { v33.irq_pend = 1; return; }   /* (a raster line ahead, a sound answer) */
+	board.pending = -1;
+	if (vbl_due()) { board.pending = 0; v33.irq_pend = 1; }
+}
+/* the frame just ended goes to the slave: its video ports as each raster interrupt left them (m92m's parts) */
+static void publish(void)
+{
+	uint32_t k = (gm_frame_no + 1) & 1;
+	volatile struct gm_frame *f = (volatile struct gm_frame *)((uint32_t)&gm_frames[k] | 0x20000000);   /* (cache-through) */
+	int n = board.nseg;
+	for (int i = 0; i < n; i++) {
+		f->seg[i].y0 = (int16_t)(i ? board.seg[i].y0 + 1 : 0);      /* (MAME: a raster line's own picture is the old part's) */
+		f->seg[i].y1 = (int16_t)(i + 1 < n ? board.seg[i + 1].y0 : 247);
+		for (int j = 0; j < 16; j++) f->seg[i].ports[j] = board.seg[i].ports[j];
+	}
+	f->nseg = n;
+	*(volatile uint32_t *)((uint32_t)&gm_frame_no | 0x20000000) = gm_frame_no + 1;
+}
+int v33_irq_vector(void)
+{
+	v33.irq_pend = 0;
+	if (board.pending < 0) { if (!m92m_wait(&board)) board.pending = 0; }
+	if (board.pending == 0) {
+		if (board.frames) publish();
+		vbl_taken = gm_vbl;
+		gm_frame_hook();
+	}
+	int vec = m92m_vector(&board);
+	if (vbl_due()) v33.irq_pend = 1;                               /* (a vblank still to give after a raster one) */
+	return vec;
+}
+
+uint32_t gm_diag(int k) { return k == 0 ? board.frames : (uint32_t)v33.s[PS] << 16 | v33.ip; }
+static int never(void) { return 0; }
+void gm_run(void)
+{
+	extern volatile uint32_t gm_stat[16];
+	m92m_reset(&board);
+	gm_stat[7] = 3;
+	v33_tables();
+	gm_stat[7] = 4;
+	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; v33_idle_ip2 = 0x070c;
+	/* the V33's reset: PS FFFF, IP 0, MAME's flags */
+	for (int i = 0; i < 8; i++) v33.w[i] = 0;
+	v33.s[DS1] = 0; v33.s[PS] = 0xffff; v33.s[SS] = 0; v33.s[DS0] = 0; v33.ip = 0;
+	v33.SignVal = 0; v33.AuxVal = 0; v33.OverVal = 0; v33.ZeroVal = 1; v33.CarryVal = 0; v33.ParityVal = 1;
+	v33.TF = 0; v33.IF = 0; v33.DF = 0; v33.MF = 1; v33.no_int = 0; v33.irq_pend = 0;
+	v33_unwind = 0; v33_resume = 0;
+	v33_run(never);
+}

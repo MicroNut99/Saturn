@@ -171,7 +171,7 @@ static void sat_draw(const sc_out *o)
 	memset(sat_fb, 0, sizeof sat_fb);
 	for (int i = 0; i < o->ncmd; i++) {          // VDP1: in order, the last pixel stays; pen 0 not drawn; clipped to 320 x 240
 		const sc_cmd &c = o->cmd[i];
-		const uint8_t *cell = o->scell[c.cell];
+		const uint8_t *cell = o->scell + (size_t)c.cell * 128;
 		for (int py = 0; py < 16; py++) {
 			int y = c.y + py; if (y < 0 || y >= SC_LINES) continue;
 			int gy = (c.flip & 2) ? 15 - py : py;
@@ -198,7 +198,7 @@ static void sat_draw(const sc_out *o)
 				int gx = mx & 7, gy = my & 7;
 				if (nm & (1u << 30)) gx = 7 - gx;
 				if (nm & (1u << 31)) gy = 7 - gy;
-				const uint8_t *cell = o->tcell[nm & 0x7fff];
+				const uint8_t *cell = o->tcell + (size_t)(nm & 0x7fff) * 32;
 				int pen = (cell[gy * 4 + gx / 2] >> ((gx & 1) ? 0 : 4)) & 15;
 				if (!pen && !ly.opaque) continue;
 				int pr = ly.prio;
@@ -220,7 +220,12 @@ int main(int argc, char **argv)
 	int bad_total = 0;
 	bool sat = getenv("M92_SAT") != nullptr; long sat_off = 0;
 	static sc_out *sc = nullptr;
-	if (sat) { pack(); sc = (sc_out *)calloc(1, sizeof(sc_out)); sc_init(sc); }
+	if (sat) {
+		pack(); sc = (sc_out *)calloc(1, sizeof(sc_out));
+		sc->tcell = (uint8_t *)calloc(SC_TCELLS, 32); sc->scell = (uint8_t *)calloc(SC_SCELLS, 128);
+		for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) sc->nbg[n].name[m] = (uint32_t *)calloc(64 * 64, 4);
+		sc_init(sc);
+	}
 	// MAME's picture at a frame's end (capture.lua's frame_<n>) is the one drawn during the frame before (its screen
 	// keeps two bitmaps), in pen numbers made colours with the palette as it is then: frame_<n> is compared with what
 	// the writes of frame n - 1 drew, coloured with the palette after frame n's writes
@@ -238,7 +243,23 @@ int main(int argc, char **argv)
 		}
 		if (sat) {
 			in.vram = st.vram; in.pal = st.pal; in.sbuf = st.sbuf; in.sprite_list = st.sprite_list;
-			in.tiles = ptiles.data(); in.sprs = psprs.data(); in.tidx = in.sidx = nullptr;
+			in.tiles = ptiles.data(); in.sprs = psprs.data(); in.tidx = in.sidx = nullptr; in.soff = nullptr;
+			if (const char *gp = getenv("M92_GPACK")) {   // (the game disc's G.BIN, tools/game/pack_game.py: what the Saturn has)
+				static std::vector<uint8_t> g; static std::vector<uint16_t> ti, si; static std::vector<uint32_t> so; static std::vector<uint8_t> sd;
+				if (g.empty()) {
+					FILE *f = fopen(gp, "rb"); uint8_t b[65536]; size_t k; while ((k = fread(b, 1, sizeof b, f)) > 0) g.insert(g.end(), b, b + k); fclose(f);
+					auto be32 = [&](size_t o) { return (uint32_t)g[o] << 24 | g[o + 1] << 16 | g[o + 2] << 8 | g[o + 3]; };
+					uint32_t nt = be32(4), ns = be32(8), nd = be32(12); size_t o = 16;
+					ti.resize(65536); si.resize(32768);
+					for (int i = 0; i < 65536; i++, o += 2) ti[i] = (uint16_t)(g[o] << 8 | g[o + 1]);
+					for (int i = 0; i < 32768; i++, o += 2) si[i] = (uint16_t)(g[o] << 8 | g[o + 1]);
+					size_t tiles_at = o; o += (size_t)nt * 32;
+					so.resize(ns); for (uint32_t i = 0; i < ns; i++, o += 4) so[i] = be32(o);
+					sd.assign(g.begin() + o, g.begin() + o + nd);
+					ptiles.assign(g.begin() + tiles_at, g.begin() + tiles_at + (size_t)nt * 32);
+				}
+				in.tiles = ptiles.data(); in.tidx = ti.data(); in.sidx = si.data(); in.soff = so.data(); in.sprs = sd.data();
+			}
 			sc_frame(sc, &in);
 			sat_draw(sc);
 			int off = 0;

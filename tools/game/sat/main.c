@@ -1,0 +1,214 @@
+/* main.c - R-Type Leo Saturn, the game build (docs/18). The master SH-2 runs the translated V33 program (glue.c,
+   shgen.py's code: hot functions in RAM-H, the rest in the cart), the slave SH-2 draws its picture: each frame the
+   master hands over at the vblank (the ports of each raster part) is turned into VDP1 / VDP2 data by
+   tools/pic/satconv.c, from the V33's own VRAM, palette and sprite RAM (docs/15-16).
+   Jo Engine boots and reads the files (PRG.BIN, COLD.BIN, G.BIN: game data, the kit only - tools/game/pack_game.py);
+   then the video chips and the interrupts are ours. */
+#include <jo/jo.h>
+#include "game.h"
+#include "satconv.h"
+
+#define VDP2_REG(o) (*(volatile uint16_t *)(0x25F80000 + (o)))
+#define VDP2_VRAM ((volatile uint8_t *)0x25E00000)
+#define VDP2_CRAM ((volatile uint16_t *)0x25F00000)
+#define VDP1_REG(o) (*(volatile uint16_t *)(0x25D00000 + (o)))
+#define VDP1_VRAM ((volatile uint8_t *)0x25C00000)
+#define SCU_T0C (*(volatile uint32_t *)0x25FE0090)
+#define SCU_T1MD (*(volatile uint32_t *)0x25FE0098)
+#define NC(p) ((uint32_t)(p) | 0x20000000u)            /* (an address without the cache) */
+
+/* VDP2 VRAM (docs/16): cells 0x00000-0x3FFFF, the maps 0x40000-0x5FFFF (layer n's map m at index 16 + 2n + m), line
+   scroll tables (NBG0 0x60000, NBG1 0x61000), the back colour 0x62000. VDP1 VRAM: commands at 0, sprite cells 0x20000 */
+#define MAP_INDEX(n, m) (16 + 2 * (n) + (m))
+#define LST0 0x60000
+#define LST1 0x61000
+#define BACKC 0x62000
+#define SCELL 0x20000
+#define SPLIT_ADJ 1
+
+volatile uint32_t gm_stat[16] __attribute__((used));    /* (figures for Ymir's runner and the screen) */
+
+/* ---- interrupts (the master's) */
+#define SCU_IMS_RESTORE() (*(volatile uint32_t *)0x25FE00A0 = *(volatile uint32_t *)0x06000348)
+static volatile uint16_t nbg2_x[2], nbg2_y[2], nbg2_mp[2]; static volatile int nbg2_split;
+void __jo_smpc_vblank_in(void);
+void jo_get_inputs_vblank(void);
+void __jo_input_frame_start(void);
+static void __attribute__((interrupt_handler)) vblank_out(void) { SCU_IMS_RESTORE(); }
+static void __attribute__((interrupt_handler)) vblank_in(void)
+{
+	gm_vblank();                              /* (glue.c: the M92's vblank, taken at the program's next interrupt point) */
+	gm_stat[8] = gm_vbl; gm_stat[9] = gm_diag(0); gm_stat[10] = gm_fallbacks; gm_stat[11] = gm_diag(1); gm_stat[12] = gm_frame_no;
+	VDP2_REG(0x090) = nbg2_x[0]; VDP2_REG(0x092) = nbg2_y[0]; VDP2_REG(0x048) = nbg2_mp[0]; VDP2_REG(0x04A) = nbg2_mp[0];
+	if (nbg2_split) { SCU_T0C = (uint32_t)(nbg2_split + SPLIT_ADJ); SCU_T1MD = 1; }
+	jo_get_inputs_vblank();
+	__jo_smpc_vblank_in();
+	SCU_IMS_RESTORE();
+}
+static void __attribute__((interrupt_handler)) timer0(void)
+{
+	VDP2_REG(0x090) = nbg2_x[1]; VDP2_REG(0x092) = nbg2_y[1]; VDP2_REG(0x048) = nbg2_mp[1]; VDP2_REG(0x04A) = nbg2_mp[1];
+	SCU_IMS_RESTORE();
+}
+void __jo_core_set_interrupt_handler(const unsigned int vector, void (*handler)(void));
+void __jo_core_enable_scu_interrupts(const unsigned int mask);
+
+static void vdp_init(void)
+{
+	VDP2_REG(0x000) = 0x8010;                 /* TVMD: display on, 320 x 240 */
+	VDP2_REG(0x00E) = 0x0300;                 /* RAMCTL: colour RAM mode 0, VRAM A and B in halves */
+	static const uint16_t cyc[8] = { 0x4567, 0xEEEE, 0x4567, 0xEEEE, 0x0123, 0xEEEE, 0xEEEE, 0xEEEE };
+	for (int i = 0; i < 8; i++) VDP2_REG(0x010 + 2 * i) = cyc[i];
+	VDP2_REG(0x020) = 0x080F;                 /* BGON: NBG0-3, NBG3 colour 0 drawn */
+	VDP2_REG(0x022) = 0; VDP2_REG(0x024) = 0; VDP2_REG(0x026) = 0x00F0;
+	VDP2_REG(0x028) = 0; VDP2_REG(0x02A) = 0;
+	for (int i = 0; i < 4; i++) VDP2_REG(0x030 + 2 * i) = 0;
+	VDP2_REG(0x03A) = 0; VDP2_REG(0x03C) = 0;
+	for (int n = 0; n < 2; n++) {
+		VDP2_REG(0x040 + 4 * n) = (uint16_t)(MAP_INDEX(n, 0) | MAP_INDEX(n, 0) << 8);
+		VDP2_REG(0x042 + 4 * n) = (uint16_t)(MAP_INDEX(n, 1) | MAP_INDEX(n, 1) << 8);
+	}
+	for (int o = 0x070; o <= 0x096; o += 2) VDP2_REG(o) = 0;
+	VDP2_REG(0x078) = 1; VDP2_REG(0x07C) = 1; VDP2_REG(0x088) = 1; VDP2_REG(0x08C) = 1;
+	VDP2_REG(0x098) = 0; VDP2_REG(0x09A) = 0x0606;
+	VDP2_REG(0x0A0) = (uint16_t)(LST0 >> 17); VDP2_REG(0x0A2) = (uint16_t)((LST0 >> 1) & 0xFFFE);
+	VDP2_REG(0x0A4) = (uint16_t)(LST1 >> 17); VDP2_REG(0x0A6) = (uint16_t)((LST1 >> 1) & 0xFFFE);
+	VDP2_REG(0x0AC) = (uint16_t)(BACKC >> 17); VDP2_REG(0x0AE) = (uint16_t)((BACKC >> 1) & 0xFFFF);
+	for (int o = 0x0C0; o <= 0x0DE; o += 2) VDP2_REG(o) = 0;
+	VDP2_REG(0x0E0) = 0; VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
+	VDP2_REG(0x0EA) = 0x0008; VDP2_REG(0x0EC) = 0; VDP2_REG(0x0EE) = 0;
+	VDP2_REG(0x0F0) = 0x0502; VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;
+	VDP2_REG(0x0F8) = 0x0202; VDP2_REG(0x0FA) = 0x0204; VDP2_REG(0x0FC) = 0;
+	for (int o = 0x100; o <= 0x11E; o += 2) VDP2_REG(o) = 0;
+	VDP1_REG(0x00) = 0; VDP1_REG(0x02) = 0; VDP1_REG(0x04) = 2;
+	VDP1_REG(0x06) = 0; VDP1_REG(0x08) = 0; VDP1_REG(0x0A) = (uint16_t)(40 << 9 | 240);
+	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM;
+	for (int i = 0; i < 16 * 4; i++) c[i] = 0;
+	c[0] = 0x0009; c[10] = 319; c[11] = 239;
+	c[16] = 0x0008; c[16 + 6] = 0; c[16 + 7] = 0; c[16 + 10] = 319; c[16 + 11] = 239;
+	c[32] = 0x000A; c[32 + 6] = 0; c[32 + 7] = 0;
+	c[48] = 0x8000;
+	for (int i = 0; i < 0x40000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;   /* (cell 0 blank, the maps empty) */
+	for (int i = 0x40000 / 4; i < 0x60000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;
+	__jo_core_set_interrupt_handler(0x40, vblank_in);
+	__jo_core_set_interrupt_handler(0x41, vblank_out);
+	__jo_core_set_interrupt_handler(0x43, timer0);
+	__jo_core_enable_scu_interrupts((1 << 0) | (1 << 1) | (1 << 3) | (1 << 7));
+}
+
+/* ---- the picture (the slave) */
+#define V33MEM ((const uint8_t *)NC(GM_V33))
+static struct sc_out SC;
+static struct sc_in IN;
+static void upload(void)
+{
+	struct sc_out *o = &SC;
+	for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = o->cram[i];
+	*(volatile uint16_t *)(VDP2_VRAM + BACKC) = o->back;
+	for (int n = 0; n < 2; n++) {
+		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
+		const struct sc_layer *ly = &o->nbg[n];
+		for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
+	}
+	{
+#define MP4(i) ((uint16_t)((i) | (i) << 8))
+		const struct sc_layer *ly = &o->nbg[2];
+		int k0 = 0; while (k0 < SC_LINES - 1 && !ly->line[k0].on) k0++;
+		uint16_t x0 = (uint16_t)(ly->line[k0].x & 511), y0 = (uint16_t)((ly->line[k0].y - k0) & 511), m0 = MP4(MAP_INDEX(2, ly->line[k0].map));
+		int split = 0; uint16_t x1 = 0, y1 = 0, m1 = 0;
+		for (int k = k0 + 1; k < SC_LINES; k++) {
+			uint16_t x = (uint16_t)(ly->line[k].x & 511), y = (uint16_t)((ly->line[k].y - k) & 511), mp = MP4(MAP_INDEX(2, ly->line[k].map));
+			if (x != x0 || y != y0 || mp != m0) { x1 = x; y1 = (uint16_t)(ly->line[k].y & 511); m1 = mp; split = k; break; }
+		}
+		*(volatile uint16_t *)NC(&nbg2_x[0]) = x0; *(volatile uint16_t *)NC(&nbg2_y[0]) = y0; *(volatile uint16_t *)NC(&nbg2_mp[0]) = m0;
+		*(volatile uint16_t *)NC(&nbg2_x[1]) = x1; *(volatile uint16_t *)NC(&nbg2_y[1]) = y1; *(volatile uint16_t *)NC(&nbg2_mp[1]) = m1;
+		*(volatile int *)NC(&nbg2_split) = split;
+		const struct sc_layer *l3 = &o->nbg[3];
+		VDP2_REG(0x094) = (uint16_t)(l3->line[0].x & 511); VDP2_REG(0x096) = (uint16_t)(l3->line[0].y & 511);
+		VDP2_REG(0x04C) = MP4(MAP_INDEX(3, l3->line[0].map)); VDP2_REG(0x04E) = MP4(MAP_INDEX(3, l3->line[0].map));
+	}
+	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
+	for (int i = 0; i < o->ncmd; i++, c += 16) {
+		const struct sc_cmd *k = &o->cmd[i];
+		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0)); c[1] = 0;
+		c[2] = 0x0080; c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3); c[5] = 0x0210;
+		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
+	}
+	c[0] = 0x8000;
+}
+static void slave_main(void)
+{
+	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); *(volatile uint32_t *)NC(&gm_stat[14]) = sp; }   /* (which CPU: its stack) */
+	const uint8_t *g = (const uint8_t *)GM_G_AT;
+	uint32_t nt = *(const uint32_t *)(g + 4), ns = *(const uint32_t *)(g + 8);
+	IN.tidx = (const uint16_t *)(g + 16); IN.sidx = IN.tidx + 65536;
+	IN.tiles = g + 16 + 2 * (65536 + 32768);
+	IN.soff = (const uint32_t *)(IN.tiles + nt * 32); IN.sprs = (const uint8_t *)(IN.soff + ns);
+	sc_tables((uint32_t *)NC(GM_HT_KEY), (uint16_t *)NC(GM_HT_CELL), (int16_t *)NC(GM_SCODE));
+	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
+	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
+	sc_init(&SC);
+	uint32_t done = 0;
+	for (;;) {
+		*(volatile uint32_t *)NC(&gm_stat[13]) += 1;            /* (the slave alive) */
+		uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
+		if (f == done) continue;
+		done = f;
+		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
+		IN.nseg = fr->nseg > 8 ? 8 : fr->nseg;
+		for (int i = 0; i < IN.nseg; i++) { IN.seg[i].y0 = fr->seg[i].y0; IN.seg[i].y1 = fr->seg[i].y1; for (int j = 0; j < 16; j++) IN.seg[i].ports[j] = fr->seg[i].ports[j]; }
+		IN.vram = (const uint16_t *)(V33MEM + 0xd0000); IN.pal = (const uint16_t *)(V33MEM + 0xf8800); IN.sbuf = (const uint16_t *)(V33MEM + 0xf8000);
+		const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
+		IN.sprite_list = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
+		sc_frame(&SC, &IN);
+		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
+		while (*(volatile uint32_t *)NC(&gm_vbl) == v) ;       /* (the upload in the vblank) */
+		upload();
+		gm_stat[1]++; gm_stat[6] = gm_stat[1] >> 6; gm_stat[2] = (uint32_t)SC.ncmd; gm_stat[3] = (uint32_t)SC.tnew; gm_stat[4] = (uint32_t)SC.snew;
+		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
+	}
+}
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void pads(void)
+{
+	__jo_input_frame_start();
+	uint16_t p = 0xffff, c = 0xffff;
+	if (jo_is_pad1_key_pressed(JO_KEY_RIGHT)) p &= ~0x01;
+	if (jo_is_pad1_key_pressed(JO_KEY_LEFT)) p &= ~0x02;
+	if (jo_is_pad1_key_pressed(JO_KEY_DOWN)) p &= ~0x04;
+	if (jo_is_pad1_key_pressed(JO_KEY_UP)) p &= ~0x08;
+	if (jo_is_pad1_key_pressed(JO_KEY_B)) p &= ~0x40;            /* (button 2: the force) */
+	if (jo_is_pad1_key_pressed(JO_KEY_A) || jo_is_pad1_key_pressed(JO_KEY_C)) p &= ~0x80;   /* (button 1: fire) */
+	if (jo_is_pad1_key_pressed(JO_KEY_START)) c &= ~0x01;
+	if (jo_is_pad1_key_pressed(JO_KEY_X) || jo_is_pad1_key_pressed(JO_KEY_Y) || jo_is_pad1_key_pressed(JO_KEY_Z)) c &= ~0x04;   /* (a coin) */
+	gm_pad1 = p; gm_coins = c;
+}
+/* (the pads: read on the master as each of the program's frames starts - glue.c) */
+void gm_frame_hook(void) { pads(); }
+
+void jo_main(void)
+{
+	jo_core_init(JO_COLOR_Black);
+	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
+	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
+	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V1");
+	int len = 0;
+	jo_printf(2, 3, "READING PRG.BIN");
+	uint8_t *v = (uint8_t *)NC(GM_V33);
+	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;
+	if (!jo_fs_read_file_ptr("PRG.BIN", v, &len) || len != 0xc0010) { jo_printf(2, 4, "NO PRG.BIN"); jo_core_run(); return; }
+	for (int i = 0; i < 16; i++) v[0xffff0 + i] = v[0xc0000 + i];   /* (the reset bytes after the ROM in the file) */
+	for (int i = 0; i < 16; i++) v[0xc0000 + i] = 0;
+	jo_printf(2, 3, "READING COLD.BIN");
+	if (!jo_fs_read_file_ptr("COLD.BIN", (void *)NC(0x02400000), &len) || (uint32_t)len > GM_G_AT - 0x02400000u) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
+	jo_printf(2, 3, "READING G.BIN   ");
+	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x5254475A || (uint32_t)len > 0x027F0000u - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
+	jo_printf(2, 4, "FILES READ");
+	vdp_init();
+	gm_stat[7] = 1;
+	jo_core_exec_on_slave(slave_main);
+	gm_stat[7] = 2;
+	gm_run();
+}

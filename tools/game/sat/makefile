@@ -1,0 +1,19 @@
+# The game build (docs/18): Jo Engine's makefile; the translated code (shgen.py's) and the runtime are built apart by
+# build.sh and linked in; the link script is Jo's with the cart section added (build.sh writes game.linker).
+JO_COMPILE_WITH_VIDEO_MODULE = 0
+JO_COMPILE_WITH_TGA_MODULE = 0
+JO_COMPILE_WITH_AUDIO_MODULE = 0
+JO_COMPILE_WITH_3D_MODULE = 0
+JO_COMPILE_WITH_EFFECTS_MODULE = 0
+JO_COMPILE_WITH_STORYBOARD_MODULE = 0
+JO_COMPILE_WITH_DUAL_CPU_MODULE = 1
+JO_COMPILE_WITH_RAM_CARD_MODULE = 0
+JO_DEBUG = 0
+JO_GAME_TITLE = RTYPE LEO SATURN
+JO_GAME_VERSION = V0.001
+SRCS = main.c glue.c m92m.c satconv.c
+CCFLAGS += -ffreestanding $(EXTRA) -I$(V33_DIR) -I$(PIC_DIR) -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DSC_NO_OWN_TABLES -Wno-error
+include $(COMPILER_DIR)/COMMON/jo_engine_makefile
+LIBS := gen_sat.o $(LIBS)
+comma := ,
+LDFLAGS += -Wl,--defsym,_v33_mem=0x00200000 -Wl,--defsym,_v33_irq_flag=_v33+81 -Wl,--defsym,_gen_ssb=_v33_e -Wl,--defsym,_gen_sbk=_v33_mem-_v33_e

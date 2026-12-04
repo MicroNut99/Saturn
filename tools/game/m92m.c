@@ -53,7 +53,7 @@ void m92m_out(struct m92m *m, uint32_t port, uint16_t data, uint16_t mask)
 		return;
 	}
 	if (port == 0x00 && (mask & 0xff)) {          /* the sound latch: command 20h is answered */
-		if ((data & 0xff) == 0x20) { m->sound_reply = 0; m->sound_irq = 1; }
+		if ((data & 0xff) == 0x20 && m->sound_reads >= 2) { m->sound_reply = 0; m->sound_irq = 1; }   /* (once it has said 13h) */
 		return;
 	}
 	if (port == 0x40 && (mask & 0xff)) {          /* ICW1 (bit 4) or an OCW2/3 */
@@ -74,7 +74,7 @@ int m92m_in(struct m92m *m, uint32_t port, uint16_t *data)
 {
 	port &= 0xfe;
 	if (port == 0x08) {
-		if (m->sound_reads < 2 && ++m->sound_reads == 2 && !m->sound_irq) m->sound_reply = 0x13;   /* (booted) */
+		if (m->sound_reads < 2 && ++m->sound_reads == 2) m->sound_reply = 0x13;   /* (its first answer 00h, then 13h) */
 		*data = m->sound_reads == 1 ? 0 : m->sound_reply;
 		return 1;
 	}

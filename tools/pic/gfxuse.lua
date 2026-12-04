@@ -1,6 +1,6 @@
--- R-Type Leo Saturn (docs/17): which tiles and sprites the whole game draws - step 1's run (play_inputs.lua, frames 1 to
--- GFX_END), every GFX_EVERY frames: the tile maps of the VRAM bases the three playfields show (all 64 x 64 entries)
--- and the sprite RAM's list. Writes GFX_OUT: "t <code> <first frame> <last frame>" / "s ..." for each code seen.
+-- R-Type Leo Saturn (docs/17-18): which tiles and sprites the whole game draws - step 1's run (play_inputs.lua, frames 1
+-- to GFX_END): every GFX_EVERY frames all four VRAM bases' tile maps (64 x 64 entries each), every frame the sprite
+-- RAM's list. Writes GFX_OUT: "t <code> <first frame> <last frame>" / "s ..." for each code seen.
 dofile(os.getenv("PLAY") or "play_inputs.lua")
 local EVERY = tonumber(os.getenv("GFX_EVERY") or "8")
 local LAST = tonumber(os.getenv("GFX_END") or "66700")
@@ -14,9 +14,9 @@ local function seen(f, l, c) if not f[c] then f[c] = fr end; l[c] = fr end
 _G.fg = emu.add_machine_frame_notifier(function()
   fr = fr + 1
   if fr % EVERY == 0 then
-    local bases = {}
-    for L = 1, 3 do if (master[L] & 0x10) == 0 then bases[(master[L] & 3)] = true end end
-    for b, _ in pairs(bases) do
+    -- (all four VRAM bases: a raster split shows another base for part of the frame, which the ports at the frame's
+    -- end do not tell)
+    for b = 0, 3 do
       local a0 = 0xD0000 + b * 0x4000
       for i = 0, 4095 do
         local attr = mem:read_u16(a0 + 4 * i + 2)
@@ -25,7 +25,7 @@ _G.fg = emu.add_machine_frame_notifier(function()
       end
     end
   end
-  if fr % 2 == 0 then
+  do
     local o = 0
     while o < 0x400 do
       local w0 = mem:read_u16(0xF8000 + 2 * o)

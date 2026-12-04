@@ -53,5 +53,9 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    windows. Build: `gcc -c satconv.c; g++ m92ref.cpp satconv.o`.
    docs/16: the replay disc `tools/pictest` (`pack.py` -> G.BIN / W*.BIN, kit only; `build.sh`, `picrun.sh`,
    `piccmp.py`): in Ymir 0 pixels off in all 12 windows. Next: the game build (V33 on the master, the picture on the slave).
-4. The first Saturn build: Ymir, then the console.
+4. The first Saturn build: Ymir, then the console. docs/17: the game build on the PC from the reset (`tools/game`:
+   `gamelog.lua` + `snaphash` log MAME's whole run, `ghost.cpp` checks the translation against it on `m92m.c`;
+   `COVOUT=` adds code the coverage missed; `nec_c.py` = MAME's core in C). docs/18: game build V1
+   (`tools/game/sat/build.sh <jo> <roms> <prefix> <data> <hot list>`, `pack_game.py` for PRG.BIN / G.BIN; `HEAP=8192`):
+   in Ymir boot, title, attract demo. Kit `work_claude\game_v1`. Next: the console; the picture every frame.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

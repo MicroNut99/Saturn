@@ -30,11 +30,15 @@ struct sc_in {
 	const uint8_t *sprs;            /* 32,768 sprites, 128 bytes each: 16 rows of 8 bytes */
 	const uint16_t *tidx, *sidx;    /* (a pack holding some of them: a code's place in tiles / sprs + 1, 0 if not
 	                                   there - drawn blank; NULL: all of them, in order) */
+	const uint32_t *soff;           /* (the game's pack, tools/game/pack_game.py: the sprites packed - sidx's place n at
+	                                   sprs + soff[n - 1], four quarters of a 32-bit mask of the non-zero bytes and those
+	                                   bytes, each padded to 4; NULL: plain 128-byte cells) */
 };
 
 struct sc_line { uint8_t on, map; int16_t x, y; };   /* x, y: the map's pixel at the line's left edge */
 struct sc_layer {
-	uint32_t name[SC_MAPS][64 * 64];   /* 2-word pattern names: VF 31, HF 30, special priority 29, palette 22-16, cell 14-0 */
+	uint32_t *name[SC_MAPS];           /* (the caller's: 64 x 64 2-word pattern names each - VDP2 VRAM on the Saturn):
+	                                      VF 31, HF 30, special priority 29, palette 22-16, cell 14-0 */
 	uint8_t base[SC_MAPS]; int nmap;   /* the VRAM base each map shows */
 	struct sc_line line[SC_LINES];
 	uint8_t prio, special, opaque;     /* priority number; special priority per dot (codes 8-15); colour 0 drawn */
@@ -46,15 +50,20 @@ struct sc_out {
 	uint16_t back;                     /* the back screen's colour (the M92's backdrop: colour 0) */
 	struct sc_cmd cmd[SC_MAXCMD]; int ncmd;
 	uint8_t sprio[2];                  /* priority number of a sprite: normal, over everything */
-	/* the caches: cell contents and what they hold */
-	/* (the cells 16-byte aligned: they are copied to VRAM by longwords - a misaligned longword is an address error) */
-	uint8_t tcell[SC_TCELLS][32] __attribute__((aligned(16))); uint32_t tkey[SC_TCELLS]; uint32_t tuse[SC_TCELLS];
-	uint8_t scell[SC_SCELLS][128] __attribute__((aligned(16))); uint32_t skey[SC_SCELLS]; uint32_t suse[SC_SCELLS];
-	uint32_t frame;
+	/* the caches: the cells are the caller's (VDP2 / VDP1 VRAM on the Saturn: written there by longwords, 4-byte
+	   aligned), what they hold is here */
+	uint8_t *tcell, *scell;            /* SC_TCELLS x 32 bytes, SC_SCELLS x 128 bytes */
+	uint32_t tkey[SC_TCELLS]; uint16_t tuse[SC_TCELLS];
+	uint32_t skey[SC_SCELLS]; uint16_t suse[SC_SCELLS];
+	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
 };
 
+/* sc_init: the caller sets tcell, scell and every layer's name[] after it (sc_init clears the rest) */
 void sc_init(struct sc_out *o);
+/* (optional, before sc_init: the tile cache's hash table - 16,384 keys and cells - and the sprite code -> cell table,
+   32,768 entries, in memory of the caller's; NULL: satconv's own arrays) */
+void sc_tables(uint32_t *key, uint16_t *cell, int16_t *scell);
 void sc_frame(struct sc_out *o, const struct sc_in *in);
 #endif

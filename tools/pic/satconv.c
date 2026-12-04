@@ -2,14 +2,31 @@
 #include "satconv.h"
 /* (no C library on the Saturn's side) */
 static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
-static void sc_cpy(void *d, const void *s, unsigned long n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; }
 
+/* (a word whose bytes, high first, are to be stored in memory order: as it is on the big-endian SH-2) */
+static uint32_t sc_be32(uint32_t v)
+{
+	const union { uint32_t w; uint8_t b[4]; } t = { 1 };
+	return t.b[0] ? (v >> 24 | (v >> 8 & 0xff00) | (v << 8 & 0xff0000) | v << 24) : v;
+}
 enum { P_BASE = 2 };                        /* every layer and the sprites; PF2's front dots +1, PF1's front +2 */
 enum { V_FULL = 0, V_LOW = 1, V_HIGH = 2, V_NONE = 3 };   /* a tile's cell: all pens, pens 1-7, pens 8-15, none */
 
 /* the tile cache: (code << 2 | variant) -> cell; open addressing, a cell's key kept beside it to remove it */
 #define HT 16384
-static uint32_t ht_key[HT]; static uint16_t ht_cell[HT];
+/* (the tables' places: the caller's, sc_tables(), else arrays here - the Saturn's build puts them in spare memory) */
+#ifndef SC_NO_OWN_TABLES
+static uint32_t ht_key_a[HT]; static uint16_t ht_cell_a[HT]; static int16_t scode_cell_a[32768];
+#else
+#define ht_key_a 0
+#define ht_cell_a 0
+#define scode_cell_a 0
+#endif
+static uint32_t *ht_key = ht_key_a; static uint16_t *ht_cell = ht_cell_a; static int16_t *scode_cell = scode_cell_a;
+void sc_tables(uint32_t *key, uint16_t *cell, int16_t *scell)
+{
+	ht_key = key ? key : ht_key_a; ht_cell = cell ? cell : ht_cell_a; scode_cell = scell ? scell : scode_cell_a;
+}
 static unsigned hsh(uint32_t k) { return (k * 2654435761u) >> 18; }
 static int ht_find(uint32_t k)
 {
@@ -56,19 +73,20 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
 	static const uint8_t blank[128];
 	const uint8_t *src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
-	uint8_t *d = o->tcell[c];
+	union { uint8_t b[32]; uint32_t w[8]; } t;
 	for (int i = 0; i < 32; i++) {
 		uint8_t b = src[i], hi = b >> 4, lo = b & 15;
 		if (var == V_LOW) { if (hi >= 8) hi = 0; if (lo >= 8) lo = 0; }
 		else if (var == V_HIGH) { if (hi < 8) hi = 0; if (lo < 8) lo = 0; }
-		d[i] = (uint8_t)(hi << 4 | lo);
+		t.b[i] = (uint8_t)(hi << 4 | lo);
 	}
+	volatile uint32_t *d = (volatile uint32_t *)(o->tcell + (unsigned long)c * 32);
+	for (int i = 0; i < 8; i++) d[i] = t.w[i];
 	o->tkey[c] = k; o->tuse[c] = o->frame; ht_put(k, c); o->tnew++;
 	return c;
 }
 
 /* the sprite cache: a direct table (32,768 codes) -> cell */
-static int16_t scode_cell[32768];
 static unsigned svict;
 static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 {
@@ -78,15 +96,39 @@ static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 	while (o->suse[svict] == o->frame) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; return -1; } }
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) scode_cell[o->skey[c]] = -1;
-	static const uint8_t blank[128];
-	sc_cpy(o->scell[c], !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : blank, 128);
+	static const uint32_t blank[32];
+	if (in->soff && in->sidx && in->sidx[code]) {
+		const uint32_t *z = (const uint32_t *)(in->sprs + in->soff[in->sidx[code] - 1]);
+		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
+		for (int q = 0; q < 4; q++) {
+			const uint8_t *zb = (const uint8_t *)z++;
+			uint32_t mk = (uint32_t)zb[0] << 24 | (uint32_t)zb[1] << 16 | (uint32_t)zb[2] << 8 | zb[3];   /* (big-endian) */
+			const uint8_t *b = (const uint8_t *)z; int n = 0;
+			for (int w = 0; w < 8; w++) {
+				uint32_t v = 0;
+				for (int k = 0; k < 4; k++) { v <<= 8; if (mk & 0x80000000u) v |= b[n++]; mk <<= 1; }
+				d[8 * q + w] = sc_be32(v);
+			}
+			z += (n + 3) >> 2;
+		}
+	} else {
+		const uint8_t *src = !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
+		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
+		for (int i = 0; i < 32; i++) d[i] = ((const uint32_t *)src)[i];   /* (the packs are 4-byte aligned) */
+	}
 	o->skey[c] = (uint32_t)code; o->suse[c] = o->frame; scode_cell[code] = (int16_t)c; o->snew++;
 	return c;
 }
 
 void sc_init(struct sc_out *o)
 {
+	uint8_t *tc = o->tcell, *scl = o->scell; uint32_t *nm[4][SC_MAPS];
+	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) nm[n][m] = o->nbg[n].name[m];
 	sc_set(o, 0, sizeof *o);
+	o->tcell = tc; o->scell = scl;
+	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) o->nbg[n].name[m] = nm[n][m];
+	/* (the blank cell 0) */
+	if (tc) for (int i = 0; i < 8; i++) ((volatile uint32_t *)tc)[i] = 0;
 	for (int i = 0; i < HT; i++) ht_key[i] = 0xffffffffu;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
@@ -159,7 +201,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 
 void sc_frame(struct sc_out *o, const struct sc_in *in)
 {
-	o->frame++; o->tnew = o->snew = o->tmiss_full = o->smiss_full = 0; o->warn = 0;
+	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->snew = o->tmiss_full = o->smiss_full = 0; o->warn = 0;
 	for (int i = 0; i < 1024; i++) o->cram[i] = in->pal[i] & 0x7fff;
 	o->back = o->cram[0];
 	for (int n = 0; n < 4; n++) layer(o, in, n);

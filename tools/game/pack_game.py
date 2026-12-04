@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""pack_game.py <rom folder> <gfxuse.txt> <out folder> - the game disc's data files, from the owner's ROM set (game
+data: they go to the work folder and the kit, never into the repository). R-Type Leo Saturn, docs/18.
+
+  PRG.BIN  the V33's program ROM as the Saturn keeps the V33's memory (rt.h V33_SAT: each 16-bit word's two bytes
+           swapped, so an even word is one big-endian load): 0x00000-0xBFFFF, then the 16 reset bytes (0xFFFF0) -
+           loaded to v33_mem (the low work RAM) at 0 and 0xFFFF0.
+  G.BIN    the graphics the whole game uses (gfxuse.txt, tools/pic/gfxuse.lua), satconv's pack (satconv.h):
+             "RTGZ", tiles n, sprites n, sprite data bytes;
+             tidx[65536] (u16: a tile code's place + 1, 0 = blank / not used), sidx[32768] (the same for sprites);
+             the tiles (32 bytes each, distinct ones once);
+             the sprites' offsets (u32 each, into the data), the data: each 16 x 16 cell as four 32-byte quarters, a
+             quarter = a 32-bit mask of its non-zero bytes, then those bytes (padded to 4).
+"""
+import os, struct, sys
+
+rom, use, out = sys.argv[1:4]
+def rd(n): return open(os.path.join(rom, n), 'rb').read()
+
+# PRG.BIN
+h0, l0, h1, l1 = rd('rtl_-h0-c.ic28'), rd('rtl_-l0-c.ic25'), rd('rtl_-h1-.ic27'), rd('rtl_-l1-.ic26')
+m = bytearray(b'\xff' * 0x100000)
+m[0:0x80000:2] = l0; m[1:0x80000:2] = h0; m[0x80000:0xc0000:2] = l1; m[0x80001:0xc0000:2] = h1
+m[0xffff0:0x100000] = m[0x7fff0:0x80000]
+sw = bytearray(len(m)); sw[0::2] = m[1::2]; sw[1::2] = m[0::2]      # (the byte at a is at a ^ 1)
+open(os.path.join(out, 'PRG.BIN'), 'wb').write(bytes(sw[:0xc0000]) + bytes(sw[0xffff0:0x100000]))
+
+# G.BIN
+T = [rd(n) for n in ('rtl_-c0-.ic9', 'rtl_-c1-.ic10', 'rtl_-c2-.ic11', 'rtl_-c3-.ic12')]
+S = [rd(n) for n in ('rtl_-000-.ic38', 'rtl_-010-.ic39', 'rtl_-020-.ic40', 'rtl_-030-.ic41')]
+def tile(c):          # 8 rows of 4 bytes, the left pixel the high nibble (m92ref's decode)
+    b = bytearray()
+    for y in range(8):
+        px = [sum(((T[p][c * 8 + y] >> (7 - x)) & 1) << p for p in range(4)) for x in range(8)]
+        b += bytes(px[i] << 4 | px[i + 1] for i in range(0, 8, 2))
+    return bytes(b)
+def spr(c):           # 16 rows of 8 bytes
+    b = bytearray()
+    for y in range(16):
+        px = []
+        for x in range(16):
+            byte = c * 32 + y + (16 if x >= 8 else 0); bit = 7 - (x & 7)
+            px.append(sum(((S[p][byte] >> bit) & 1) << p for p in range(4)))
+        b += bytes(px[i] << 4 | px[i + 1] for i in range(0, 16, 2))
+    return bytes(b)
+def zpack(x):
+    o = bytearray()
+    for q in range(0, 128, 32):
+        ch = x[q:q + 32]; mk = 0; nz = bytearray()
+        for i, v in enumerate(ch):
+            if v: mk |= 1 << (31 - i); nz.append(v)
+        while len(nz) % 4: nz.append(0)
+        o += struct.pack('>I', mk) + nz
+    return bytes(o)
+tc, sc = set(), set()
+for l in open(use):
+    k, c = l.split()[:2]; (tc if k == 't' else sc).add(int(c))
+tidx = [0] * 65536; tiles = []; tseen = {}
+for c in sorted(tc):
+    x = tile(c)
+    if not any(x): continue
+    if x not in tseen: tseen[x] = len(tiles); tiles.append(x)
+    tidx[c] = tseen[x] + 1
+sidx = [0] * 32768; soff = []; sdata = bytearray(); sseen = {}
+for c in sorted(sc):
+    x = spr(c)
+    if not any(x): continue
+    if x not in sseen: sseen[x] = len(soff); soff.append(len(sdata)); sdata += zpack(x)
+    sidx[c] = sseen[x] + 1
+g = bytearray(b'RTGZ') + struct.pack('>III', len(tiles), len(soff), len(sdata))
+g += struct.pack('>65536H', *tidx) + struct.pack('>32768H', *sidx)
+for x in tiles: g += x
+g += struct.pack('>%dI' % len(soff), *soff) + sdata
+open(os.path.join(out, 'G.BIN'), 'wb').write(g)
+print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprites in %d bytes)' % (0xc0010, len(g), len(tiles), len(soff), len(sdata)))

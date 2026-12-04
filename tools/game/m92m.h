@@ -25,8 +25,8 @@ struct m92m {
 	int nseg; struct m92m_seg seg[M92M_SEGS];
 	int pending;                 /* the IR line chosen for the interrupt asked for (m92m_wait), -1: none */
 	uint8_t sound_reply;         /* port 08h (the sound CPU's answer) */
-	uint8_t sound_reads, sound_irq;   /* (the sound CPU as the game sees it: its first answer 00h, then 13h; command 20h
-	                                     answered 00h with IR3 - all MAME's whole run shows) */
+	uint8_t sound_reads, sound_irq;   /* (the sound CPU as the game sees it: its first answer 00h, then 13h; command 20h, once
+	                                     13h was read, answered 00h with IR3 - all MAME's whole run shows) */
 };
 
 void m92m_reset(struct m92m *m);
