@@ -55,6 +55,10 @@ void v33c_io_ww(uint32_t p, uint16_t d) { io_ww(p, d); }
    stores at its return only the flags its known callers read - docs/17) */
 void v33c_step(struct v33_state *st);
 volatile uint32_t gm_fallbacks;
+/* where each CPU is (the stop report, docs/22): the master 1 the program, 2 the fallback, 3 a wait loop, 4 an interrupt's
+   vector, 5 the frame hook, 6 the save, 7 the menu; the last fallback's entry and its longest run */
+volatile uint32_t gm_where_m, gm_fb_from, gm_fb_long;
+#define WHERE(w) (*(volatile uint32_t *)((uint32_t)&gm_where_m | 0x20000000u) = (w))
 static int is_call(void)
 {
 	uint32_t a = ((uint32_t)v33.s[PS] << 4) + v33.ip;
@@ -67,9 +71,17 @@ static int is_call(void)
 	}
 	return 0;
 }
+#ifdef GM_FBLOG                               /* (a test: where the fallback is entered, how often and how long - docs/22) */
+struct fbl { uint32_t a, n, ins; } gm_fbl[1024];
+#endif
 void v33_fallback(uint32_t linear)
 {
 	(void)linear;
+#ifdef GM_FBLOG
+	uint32_t fa = (uint32_t)v33.s[PS] << 16 | v33.ip, f0 = gm_fallbacks; int fi = (int)((fa * 2654435761u) >> 22), fk = 0;
+	while (gm_fbl[fi].n && gm_fbl[fi].a != fa && ++fk < 1024) fi = (fi + 1) & 1023;
+#endif
+	WHERE(2); gm_fb_from = (uint32_t)v33.s[PS] << 16 | v33.ip;
 	int call = is_call();
 	uint16_t sp0 = (uint16_t)v33.w[SP];
 	uint32_t n = 0;
@@ -80,7 +92,11 @@ void v33_fallback(uint32_t linear)
 		else if (v33.irq_pend && v33.IF) { v33_irq(); if (v33_unwind) { v33_unwind = 0; } }
 		v33c_step(&v33); n++;
 	} while (call && (int16_t)((uint16_t)v33.w[SP] - sp0) < 0 && n < 2000000);
-	gm_fallbacks += n;
+	gm_fallbacks += n; if (n > gm_fb_long) gm_fb_long = n;
+	WHERE(1);
+#ifdef GM_FBLOG
+	gm_fbl[fi].a = fa; gm_fbl[fi].n++; gm_fbl[fi].ins += gm_fallbacks - f0;
+#endif
 	/* (the segment bases the generated code keeps beside the registers, v33state.h's sb[]: MAME's core does not keep
 	   them; v33_run's dispatcher sets them again when it enters generated code - gen_enter, gen_bases) */
 }
@@ -97,8 +113,16 @@ void gm_vblank(void)
 	gm_vbl++;
 	if (board.pic_base && !(board.pic_mask & 1)) v33.irq_pend = 1;   /* (not before the program has set up its controller) */
 }
+/* (the master's spare time: the clock ticks spent in the wait loops - its FRT at clock / 128, gm_run) */
+#ifndef GM_SPARE_FROM
+#define GM_SPARE_FROM 1300                         /* (counted from this vblank: in the Ymir play test, play) */
+#endif
+volatile uint32_t gm_spare; static uint16_t sp_last; static int sp_in;
+static uint16_t mfrt(void) { uint8_t h = *(volatile uint8_t *)0xfffffe12; return (uint16_t)(h << 8 | *(volatile uint8_t *)0xfffffe13); }
 void v33_idle(void)
 {
+	{ uint16_t t = mfrt(); if (sp_in && gm_vbl >= GM_SPARE_FROM) gm_spare += (uint16_t)(t - sp_last); sp_last = t; sp_in = 1; }
+	WHERE(3);
 	if (v33.irq_pend) return;
 	uint16_t w32 = *(const uint16_t *)(v33_e + 0x32);           /* (the word at E0032: an even word is one load) */
 	if (v33.ip == 0x078c ? w32 < 2 : v33.ip == 0x070c ? w32 == 0 : 1) return;
@@ -122,7 +146,8 @@ static void publish(void)
 }
 int v33_irq_vector(void)
 {
-	v33.irq_pend = 0;
+	WHERE(4);
+	v33.irq_pend = 0; sp_in = 0;
 	if (board.pending < 0) { if (!m92m_wait(&board)) board.pending = 0; }
 	if (board.pending == 0) {
 		if (board.frames) publish();
@@ -131,15 +156,19 @@ int v33_irq_vector(void)
 	}
 	int vec = m92m_vector(&board);
 	if (vbl_due()) v33.irq_pend = 1;                               /* (a vblank still to give after a raster one) */
+	WHERE(1);
 	return vec;
 }
 
+uint32_t gm_v33_psip(void) { return (uint32_t)v33.s[PS] << 16 | v33.ip; }
+uint32_t gm_v33_sp(void) { return (uint32_t)v33.s[SS] << 16 | (uint16_t)v33.w[SP]; }
 uint32_t gm_diag(int k) { return k == 0 ? board.frames : (uint32_t)v33.s[PS] << 16 | v33.ip; }
 static int never(void) { return 0; }
 void gm_run(void)
 {
 	extern volatile uint32_t gm_stat[16];
 	m92m_reset(&board);
+	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);   /* (the master's FRT at clock / 128: gm_spare) */
 	gm_stat[7] = 3;
 	v33_tables();
 	gm_stat[7] = 4;

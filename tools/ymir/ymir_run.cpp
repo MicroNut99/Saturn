@@ -14,6 +14,8 @@
 #include <vector>
 #include <string>
 #include <set>
+#include <unordered_map>
+#include <ymir/debug/sh2_tracer_base.hpp>
 
 static std::vector<uint32_t> last; static uint32_t lw, lh; static uint64_t nframes;
 // YMIR_PAD="<from>-<to>:<keys>,...": pad 1's keys held over those frames (S start, A B C X Y Z, U D L R) - the tests
@@ -25,6 +27,13 @@ static void pad_report(ymir::peripheral::PeripheralReport &r, void *) {
     for (auto &s : pad_spans) if (cur_frame >= s.a && cur_frame <= s.b) down |= s.k;
     if (r.type == ymir::peripheral::PeripheralType::ControlPad) r.report.controlPad.buttons = (B)((uint16_t)B::All & ~down);
 }
+// YMIR_PROF=<file>,<from frame>[,<to frame>]: the master SH-2's instructions counted by address from that frame (the
+// profile of the game build, docs/22; the picture: tools/ymir/prof.py)
+struct Prof : ymir::debug::ISH2Tracer {
+    std::unordered_map<uint32_t, uint64_t> n; bool on = false;
+    void ExecuteInstruction(uint32 pc, uint16, bool) override { if (on) n[pc]++; }
+};
+static Prof prof; static long prof_from = -1, prof_to = 1L << 60; static std::string prof_file;
 static FILE *wav; static uint64_t wav_n;
 static void sample_out(sint16 l, sint16 r, void *) { if (wav) { int16_t s[2] = {l, r}; fwrite(s, 2, 2, wav); wav_n++; } }
 static void frame_done(uint32_t *fb, uint32_t w, uint32_t h, void *) {
@@ -80,6 +89,11 @@ int main(int argc, char **argv) {
         sat->SMPC.GetPeripheralPort1().ConnectControlPad();
         sat->SMPC.GetPeripheralPort1().SetPeripheralReportCallback({nullptr, pad_report});
     }
+    if (const char *t = getenv("YMIR_PROF")) {
+        std::string s(t); size_t k = s.find(','); prof_file = s.substr(0, k);
+        if (k != std::string::npos) { prof_from = atol(s.c_str() + k + 1); size_t k2 = s.find(',', k + 1); if (k2 != std::string::npos) prof_to = atol(s.c_str() + k2 + 1); }
+        sat->EnableDebugTracing(true); sat->masterSH2.UseTracer(&prof);
+    }
     sat->Reset(true);
     // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory
     // (docs/10: calibrated with the timing disc's own memory test against the console's photos)
@@ -102,6 +116,7 @@ int main(int argc, char **argv) {
     if (const char *t = getenv("YMIR_SNAP")) { const char *c = strchr(t, ','); snap_at = strtoul(t, 0, 0); snap_pre = c ? c + 1 : "snap"; }
     for (long i = 0; i < frames; i++) {
         cur_frame = i;
+        if (!prof_file.empty()) prof.on = i >= prof_from && i < prof_to;
         sat->RunFrame();
         if (!shots.empty() && shots.count(i) && !last.empty()) {   // (YMIR_SHOT=<frame>,...: the picture at those frames)
             char nm[512]; snprintf(nm, sizeof nm, "shot_%ld.ppm", i);
@@ -131,6 +146,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; i++) fprintf(o, "%08x %08x\n", ad + 4 * i, sat->mainBus.Peek<uint32>(ad + 4 * i));
         fclose(o);
     }
+    if (!prof_file.empty()) { FILE *o = fopen(prof_file.c_str(), "w"); for (auto &e : prof.n) fprintf(o, "%08x %llu\n", e.first, (unsigned long long)e.second); fclose(o); }
     if (wav) {
         uint32_t d = (uint32_t)(wav_n * 4); fseek(wav, 0, SEEK_SET);
         uint32_t h[11] = {0x46464952, 36 + d, 0x45564157, 0x20746d66, 16, 0x00020001, 44100, 44100 * 4, 0x00100004, 0x61746164, d};

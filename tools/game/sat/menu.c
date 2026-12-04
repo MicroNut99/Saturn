@@ -232,7 +232,7 @@ void gm_pad_frame(void)
 	if ((keys & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x80;   /* (button 1: fire; AUTOFIRE: 7.5 a second) */
 	if (keys & (K_X | K_Y | K_Z)) c &= ~0x04;       /* (a coin) */
 	if (keys & K_START) {
-		if (++st_held == 30) { menu_run(); st_held = -1000000; keys_was = 0; return; }
+		if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
 	} else {
 		if (st_held > 0 && st_held < 30) st_send = 6;  /* (a tap: player 1's start, six frames) */
 		st_held = 0;
@@ -247,4 +247,27 @@ void gm_pad_frame(void)
 	if (st != 1 || !real_game) return;
 	for (int k = 0; k < N_CHEAT; k++) if ((gm_opt[O_CHEATS] >> k) & 1)
 		for (int j = 0; j < 2; j++) if (cheats[k].p[j].a) gm_poke(cheats[k].p[j].a, cheats[k].p[j].v);
+}
+
+/* ---- the stop report (docs/22): drawn when the master or the slave has stood 3 s - by the other one, or by the
+   master's blank interrupt (crash.c in main.c / glue.c). A photograph of it says where the console stopped. */
+COLD static char *hx(char *p, uint32_t v, int n) { for (int i = n - 1; i >= 0; i--) *p++ = "0123456789ABCDEF"[(v >> (4 * i)) & 15]; *p = 0; return p; }
+COLD void gm_report(int who, const uint32_t *v, int n)
+{
+	static const char *const nm[] = { "V33 PS:IP", "MASTER AT", "SLAVE AT", "M92 FRAMES", "PICTURES", "VBLANKS",
+	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG" };
+	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;
+	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
+	cmd = (volatile uint16_t *)VDP1_VRAM + 48;
+	put_box(16, 16, 304, 224);
+	put_text(32, 28, who ? "STOPPED - THE SLAVE CPU" : "STOPPED - THE MASTER CPU", BANK_Y);
+	char b[48];
+	for (int i = 0; i < n && i < 12; i++) {
+		char *p = cat(b, nm[i]);
+		while (p - b < 15) *p++ = ' ';
+		hx(p, v[i], 8);
+		put_text(32, 48 + 12 * i, b, BANK_W);
+	}
+	put_text(32, 204, "R-TYPE LEO V5 - PHOTOGRAPH THIS", BANK_G);
+	cmd[0] = 0x8000;
 }

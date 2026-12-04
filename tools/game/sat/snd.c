@@ -78,7 +78,8 @@ static void song_start(const struct song *s)
 }
 static void song_stop(void) { if (cur) __jo_cd_pause(); cur = 0; fade_at = 0; }
 
-/* ---- the effects: SND.BIN's table, the samples in the SCSP's RAM from 0 */
+/* ---- the effects: SND.BIN's table, the samples in the SCSP's RAM from FX_BASE (the 68000's loop below it) */
+#define FX_BASE 0x1000
 struct fx { uint8_t cmd, rate; uint16_t pad; uint32_t off, len; };
 static struct fx fxt[128]; static int nfx;
 static int16_t fx_of[256];                  /* command -> its entry, -1 none */
@@ -117,7 +118,13 @@ static void fx_stop_all(void)
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 int gm_snd_init(const uint8_t *buf, int len)
 {
+	/* the 68000 in a loop of its own (Jo Engine's way, known to play on the console: stopped only while its program is
+	   loaded - V4 left it stopped, and the console played nothing, docs/22): reset vectors, then bra.s * */
 	__jo_smpc_command(DisableSoundCPU);
+	for (int i = 0; i < FX_BASE; i += 4) *(volatile uint32_t *)(JO_SOUND_RAM + i) = 0;
+	{ static const uint8_t idle[10] = { 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x08, 0x60, 0xFE };
+	  for (int i = 0; i < 10; i += 2) *(volatile uint16_t *)(JO_SOUND_RAM + i) = (uint16_t)(idle[i] << 8 | idle[i + 1]); }
+	__jo_smpc_command(EnableSoundCPU);
 	*(volatile uint8_t *)0x25B00400 = 0x02;                /* (the 4 Mbit sound RAM; then the master volume, 15) */
 	*(volatile uint8_t *)0x25B00401 = 0x0F;
 	for (int i = 0; i < JO_SCSP_DSP_AREA_SIZE; i += 2) *(volatile uint16_t *)(JO_SCSP_DSP_AREA + i) = 0;   /* (the BIOS's echo off) */
@@ -135,11 +142,12 @@ int gm_snd_init(const uint8_t *buf, int len)
 		const uint8_t *t = buf + 8, *d = t + 12 * n;
 		for (int i = 0; i < n && i < 128; i++, t += 12) {
 			fxt[i].cmd = t[0]; fxt[i].rate = t[1]; fxt[i].off = be32(t + 4); fxt[i].len = be32(t + 8);
-			if (fxt[i].off + fxt[i].len > 0x80000 || d + fxt[i].off + fxt[i].len > buf + len) break;
+			fxt[i].off += FX_BASE;
+			if (fxt[i].off + fxt[i].len > 0x80000 || d + fxt[i].off - FX_BASE + fxt[i].len > buf + len) break;
 			fx_of[t[0]] = (int16_t)i; nfx = i + 1;
 		}
-		uint32_t dl = (uint32_t)(buf + len - d); if (dl > 0x80000) dl = 0x80000;
-		for (uint32_t i = 0; i < dl; i += 2) *(volatile uint16_t *)(JO_SOUND_RAM + i) = (uint16_t)(d[i] << 8 | d[i + 1]);
+		uint32_t dl = (uint32_t)(buf + len - d); if (dl > 0x80000 - FX_BASE) dl = 0x80000 - FX_BASE;
+		for (uint32_t i = 0; i < dl; i += 2) *(volatile uint16_t *)(JO_SOUND_RAM + FX_BASE + i) = (uint16_t)(d[i] << 8 | d[i + 1]);
 	}
 	cd_toc();
 	return nfx;

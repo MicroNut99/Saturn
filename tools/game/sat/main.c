@@ -23,6 +23,8 @@
 #define LST0 0x60000
 #define LST1 0x61000
 #define BACKC 0x62000
+#define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
+#define LWT1 0x64000
 #define SCELL 0x20000
 #define SPLIT_ADJ 1
 
@@ -35,8 +37,16 @@ void __jo_smpc_vblank_in(void);
 void jo_get_inputs_vblank(void);
 void __jo_input_frame_start(void);
 static void __attribute__((interrupt_handler)) vblank_out(void) { SCU_IMS_RESTORE(); }
+static void report(int who);
 static void __attribute__((interrupt_handler)) vblank_in(void)
 {
+	{ /* the slave stood 3 s (its pictures stand while the program's frames go on) or the master did: the report */
+	  static uint32_t pic, pic_v, fr, fr_v, rep_v; uint32_t p = gm_stat[1], f = gm_frame_no, w = gm_where_m;
+	  if (p != pic) { pic = p; pic_v = gm_vbl; }
+	  if (f != fr) { fr = f; fr_v = gm_vbl; }
+	  if (f > 600 && p && w != 7 && gm_vbl - rep_v > 60) {
+	    if (gm_vbl - pic_v > 180 && gm_vbl - fr_v < 60) { rep_v = gm_vbl; report(1); }
+	    else if (gm_vbl - fr_v > 180) { rep_v = gm_vbl; report(0); } } }
 	gm_vblank();                              /* (glue.c: the M92's vblank, taken at the program's next interrupt point) */
 	gm_stat[8] = gm_vbl; gm_stat[9] = gm_diag(0); gm_stat[10] = gm_fallbacks; gm_stat[11] = gm_diag(1); gm_stat[12] = gm_frame_no;
 	VDP2_REG(0x090) = nbg2_x[0]; VDP2_REG(0x092) = nbg2_y[0]; VDP2_REG(0x048) = nbg2_mp[0]; VDP2_REG(0x04A) = nbg2_mp[0];
@@ -75,6 +85,11 @@ static void vdp_init(void)
 	VDP2_REG(0x0A4) = (uint16_t)(LST1 >> 17); VDP2_REG(0x0A6) = (uint16_t)((LST1 >> 1) & 0xFFFE);
 	VDP2_REG(0x0AC) = (uint16_t)(BACKC >> 17); VDP2_REG(0x0AE) = (uint16_t)((BACKC >> 1) & 0xFFFF);
 	for (int o = 0x0C0; o <= 0x0DE; o += 2) VDP2_REG(o) = 0;
+	/* the line windows (upload()): both over every line, their tables at LWT0 / LWT1 */
+	VDP2_REG(0x0C0) = 0; VDP2_REG(0x0C2) = 0; VDP2_REG(0x0C4) = 0x27F; VDP2_REG(0x0C6) = 239;
+	VDP2_REG(0x0C8) = 0; VDP2_REG(0x0CA) = 0; VDP2_REG(0x0CC) = 0x27F; VDP2_REG(0x0CE) = 239;
+	VDP2_REG(0x0D8) = (uint16_t)(0x8000 | (LWT0 >> 17)); VDP2_REG(0x0DA) = (uint16_t)((LWT0 >> 1) & 0xFFFE);
+	VDP2_REG(0x0DC) = (uint16_t)(0x8000 | (LWT1 >> 17)); VDP2_REG(0x0DE) = (uint16_t)((LWT1 >> 1) & 0xFFFE);
 	VDP2_REG(0x0E0) = 0; VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
 	VDP2_REG(0x0EA) = 0x0008; VDP2_REG(0x0EC) = 0; VDP2_REG(0x0EE) = 0;
 	VDP2_REG(0x0F0) = 0x0502; VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;
@@ -104,8 +119,12 @@ static struct sc_in IN;
 static void upload(void)
 {
 	struct sc_out *o = &SC;
-	for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = o->cram[i];
-	*(volatile uint16_t *)(VDP2_VRAM + BACKC) = o->back;
+	/* the colours as they are now, at the blank after the next frame: MAME shows a frame's pens with the palette after
+	   the frame that follows (tools/pic/m92ref.cpp's rule - the intro's glow, written black and bright in turn each
+	   frame, stays black; the title's colour cycle in step) */
+	{ const volatile uint16_t *pal = (const volatile uint16_t *)(V33MEM + 0xf8800);
+	  for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = (uint16_t)(pal[i] & 0x7fff);
+	  *(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] & 0x7fff); }
 	for (int n = 0; n < 2; n++) {
 		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
 		const struct sc_layer *ly = &o->nbg[n];
@@ -125,8 +144,36 @@ static void upload(void)
 		*(volatile uint16_t *)NC(&nbg2_x[1]) = x1; *(volatile uint16_t *)NC(&nbg2_y[1]) = y1; *(volatile uint16_t *)NC(&nbg2_mp[1]) = m1;
 		*(volatile int *)NC(&nbg2_split) = split;
 		const struct sc_layer *l3 = &o->nbg[3];
-		VDP2_REG(0x094) = (uint16_t)(l3->line[0].x & 511); VDP2_REG(0x096) = (uint16_t)(l3->line[0].y & 511);
-		VDP2_REG(0x04C) = MP4(MAP_INDEX(3, l3->line[0].map)); VDP2_REG(0x04E) = MP4(MAP_INDEX(3, l3->line[0].map));
+		int k3 = 0; while (k3 < SC_LINES - 1 && !l3->line[k3].on) k3++;
+		VDP2_REG(0x094) = (uint16_t)(l3->line[k3].x & 511); VDP2_REG(0x096) = (uint16_t)((l3->line[k3].y - k3) & 511);
+		VDP2_REG(0x04C) = MP4(MAP_INDEX(3, l3->line[k3].map)); VDP2_REG(0x04E) = MP4(MAP_INDEX(3, l3->line[k3].map));
+	}
+	/* the layers' lines the M92 had off (a playfield disabled for a raster part or a whole frame - the title's PF2):
+	   a layer with none on is switched off (BGON); one with some off is hidden on those lines by a line window (two
+	   windows: up to two such patterns a picture) */
+	{
+		static uint8_t wpat[2][SC_LINES], wvalid[2];
+		uint16_t bgon = 0x0800, wctl[4] = { 0, 0, 0, 0 }; int used = 0, wl[2] = { -1, -1 };
+		for (int n = 0; n < 4; n++) {
+			const struct sc_layer *ly = &o->nbg[n];
+			int non = 0; for (int k = 0; k < SC_LINES; k++) non += ly->line[k].on;
+			if (!non) continue;
+			bgon |= (uint16_t)(1 << n);
+			if (non == SC_LINES) continue;
+			int w = -1;
+			for (int j = 0; j < used; j++) { int s = 1; for (int k = 0; k < SC_LINES && s; k++) s = o->nbg[wl[j]].line[k].on == ly->line[k].on; if (s) w = j; }
+			if (w < 0 && used < 2) { w = used; wl[used++] = n; }
+			if (w < 0) continue;                       /* (a third pattern: shown on all lines) */
+			wctl[n] = w ? 0x08 : 0x02;
+			int same = wvalid[w]; for (int k = 0; k < SC_LINES && same; k++) same = wpat[w][k] == ly->line[k].on;
+			if (!same) {
+				volatile uint32_t *t = (volatile uint32_t *)(VDP2_VRAM + (w ? LWT1 : LWT0));
+				for (int k = 0; k < 240; k++) t[k] = k < SC_LINES && !ly->line[k].on ? 0x0000027Fu : 0x0000FFFEu;   /* (start 0, end 639 / empty) */
+				for (int k = 0; k < SC_LINES; k++) wpat[w][k] = ly->line[k].on;
+				wvalid[w] = 1;
+			}
+		}
+		VDP2_REG(0x020) = bgon; VDP2_REG(0x0D0) = (uint16_t)(wctl[0] | wctl[1] << 8); VDP2_REG(0x0D2) = (uint16_t)(wctl[2] | wctl[3] << 8);
 	}
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
 	for (int i = 0; i < o->ncmd; i++, c += 16) {
@@ -141,6 +188,19 @@ static void upload(void)
 static uint16_t frt(void) { uint8_t h = *(volatile uint8_t *)0xfffffe12; return (uint16_t)(h << 8 | *(volatile uint8_t *)0xfffffe13); }
 uint32_t sc_prof_clock(void) { return frt(); }
 extern uint32_t sc_prof[8];
+/* ---- the stop report (docs/22): the values of menu.c's gm_report */
+volatile uint32_t gm_where_s;                 /* the slave: 1 waiting for a frame, 2 converting, 3 waiting for the blank, 4 the upload, 5 the sound */
+void gm_report(int who, const uint32_t *v, int n);
+static void report(int who)
+{
+	extern uint32_t gm_v33_psip(void), gm_v33_sp(void);
+	uint32_t v[12] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m), *(volatile uint32_t *)NC(&gm_where_s),
+	                   *(volatile uint32_t *)NC(&gm_frame_no), *(volatile uint32_t *)NC(&gm_stat[1]), *(volatile uint32_t *)NC(&gm_vbl),
+	                   *(volatile uint32_t *)NC(&gm_fallbacks), *(volatile uint32_t *)NC(&gm_fb_from), gm_snd_stat[3],
+	                   *(volatile uint32_t *)NC(&gm_save_stat), gm_v33_sp(), *(volatile uint32_t *)NC(&gm_fb_long) };
+	gm_report(who, v, 12);
+}
+#define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static void slave_main(void)
 {
 	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);
@@ -157,10 +217,18 @@ static void slave_main(void)
 	   its cache; its purge each frame is for the V33's VRAM, these are written through) */
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].src[m] = (uint32_t *)GM_SRC(n, m);
 	sc_init(&SC);
-	uint32_t done = 0;
+	uint32_t done = 0, seen_f = 0, f_vbl = 0, last_v = 0, v_t = 0, rep_t = 0; uint16_t t_last = frt();
 	for (;;) {
+		SWHERE(5);
 		gm_snd_service();                                     /* (the sound board's commands: snd.c) */
+		SWHERE(1);
 		uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
+		/* the master stood 3 s (no frame while the blanks go on, or no blank in 3 s of the slave's own clock): the report */
+		{ uint16_t t = frt(); uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); v_t += (uint16_t)(t - t_last); t_last = t;
+		  if (vb != last_v) { last_v = vb; v_t = 0; }
+		  if (f != seen_f) { seen_f = f; f_vbl = vb; }
+		  int menu = *(volatile uint32_t *)NC(&gm_where_m) == 7;
+		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; if (v_t > 3u * 223000u) v_t = 0; report(0); } }
 		if (f == done) continue;
 		done = f;
 		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
@@ -171,11 +239,14 @@ static void slave_main(void)
 		const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
 		IN.sprite_list = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
 		uint16_t t0 = frt();
+		SWHERE(2);
 		sc_frame(&SC, &IN);
 		uint16_t t1 = frt();
+		SWHERE(3);
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
 		while (*(volatile uint32_t *)NC(&gm_vbl) == v) ;       /* (the upload in the vblank) */
 		uint16_t t2 = frt();
+		SWHERE(4);
 		upload();
 		uint16_t t3 = frt();
 		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
@@ -183,14 +254,18 @@ static void slave_main(void)
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
 		gm_stat[5] = (uint32_t)(uint16_t)(t1 - t0) * 128; gm_stat[15] = (uint32_t)(uint16_t)(t3 - t2) * 128;   /* (cycles: convert, upload) */
-		gm_stat[1]++; gm_stat[6] = (gm_snd_stat[0] & 0xfff) << 20 | (gm_snd_stat[2] & 0xff) << 12 | (gm_snd_stat[1] & 0xfff);   /* (the sound: commands, songs, effects) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
+		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = gm_spare; }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
 }
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 /* (the pad and the menu, the high scores: as each of the program's frames starts - glue.c; menu.c, save.c) */
-void gm_frame_hook(void) { static uint32_t n; gm_pad_frame(); gm_save_step(++n); }   /* (and the high scores' save: save.c) */
+void gm_frame_hook(void) { static uint32_t n;
+#ifdef STALL_TEST                                 /* (a test of the stop report: the master stands at its frame 800) */
+	if (n == 800) for (;;) { }
+#endif
+	gm_where_m = 5; gm_pad_frame(); gm_where_m = 6; gm_save_step(++n); gm_where_m = 4; }   /* (and the high scores' save: save.c) */
 
 void jo_main(void)
 {

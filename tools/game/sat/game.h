@@ -12,6 +12,7 @@ extern volatile uint32_t gm_frame_no;
 extern volatile uint32_t gm_vbl;                   /* the Saturn's VBLANK-INs (main.c) */
 extern volatile uint16_t gm_pad1, gm_coins;         /* the ports 00h and 02h as the pad makes them */
 extern volatile uint32_t gm_fallbacks;             /* V33 instructions run on MAME's core */
+extern volatile uint32_t gm_where_m, gm_where_s, gm_fb_from, gm_fb_long;   /* (the stop report: glue.c, main.c) */
 void gm_run(void);                                 /* the V33 from its reset, for ever (glue.c) */
 void gm_vblank(void);                              /* the Saturn's VBLANK-IN (glue.c, from main.c's interrupt) */
 void gm_frame_hook(void);
