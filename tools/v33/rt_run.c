@@ -3,6 +3,13 @@
 #include "rt.h"
 
 volatile uint8_t v33_unwind;
+#if defined(V33_ICOUNT) && !defined(V33_SAT)
+#include <stdio.h>
+#include <stdlib.h>
+void v33_ss_bad(void) { fprintf(stderr, "v33: SS set to %04x, not xlat.py --ss's constant\n", (unsigned)m_s[SS]); exit(3); }
+#else
+void v33_ss_bad(void) { for (;;) ; }           /* (xlat.py --ss: never - the game sets SS once, to the constant) */
+#endif
 uint8_t v33_resume;
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
 int v33_exit_line;

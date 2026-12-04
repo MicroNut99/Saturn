@@ -12,6 +12,8 @@
 | `rt_run.c` | the dispatcher, the interrupt entry, the nested dispatcher (functions, docs/04) |
 | `sh2sim.h` | a small SH-2 interpreter (counts instructions exactly) |
 | `sh_build.sh`, `sh_glue.c`, `sh_stubs.s` | the SH-2 build for `xcheck SH=1`; `FUNC=1` for `SHF=1` (`COUNT2=1`: the count's own cost) |
+| `covpcs.py` | the whole game's instructions from `tools/m1/coverage.lua`'s trace (a fifo) |
+| `reach.py` | what a recursive descent through the ROM can reach (an upper bound) |
 | `shcost.py` | the SH-2 instructions a frame, from `xcheck`'s block counts |
 
 The generated C comes from the game's ROM: it is never committed. Captures: `tools/m1/capture.lua`. The steps: docs/03, docs/04.

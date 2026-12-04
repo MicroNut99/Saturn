@@ -137,7 +137,7 @@ extern "C" void v33_fallback(uint32_t linear) {
 // SH=<dir with gen_sh.bin / gen_sh.sym> (tools/v33/sh_build.sh): the blocks run as the SH-2 build, on sh2sim
 static sh2sim sh;
 static std::vector<uint8_t> shmem;                      // 0x06000000.. : the program, its data, its stack
-static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x800000, V33_AT = 0x02000000;
+static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x1000000, V33_AT = 0x02000000;
 static std::map<std::string, uint32_t> shsym;
 static uint32_t sh_v33, sh_page;
 static uint64_t sh_ins_blocks = 0, sh_mem_blocks = 0;

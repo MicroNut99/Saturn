@@ -36,6 +36,8 @@ extern const uint8_t v33_parity[256];
 /* the stack segment's base: a constant where the program never writes SS (xlat.py --ss) */
 #ifdef V33_SS_CONST
 #define V33_SSB ((uint32_t)V33_SS_CONST << 4)
+void v33_ss_bad(void);                         /* the boot set SS to another value: the constant is wrong */
+#define V33_SS_SET() do { if (m_s[SS] != V33_SS_CONST) v33_ss_bad(); } while (0)
 #else
 #define V33_SSB ((uint32_t)m_s[SS] << 4)
 #endif
@@ -224,15 +226,15 @@ extern int v33_exit_line;                      /* (the PC checker: the generated
 /* A call that comes back elsewhere (a callee that returns past data after its call, or one that jumps on through
    a pushed address): the dispatcher runs on, nested (v33_nest), until the V33 stack is back above the call's return
    address; then the place it came back to is checked (lds may hold a switch of the other places it is known to
-   return to). nb: the bytes the call pushed. */
+   return to). call: the C call (a statement); nb: the bytes the call pushed. */
 void v33_nest(uint16_t sp_level);
 #define V33_NEST(rps, rip, nb) do { if (G->s[PS] != (rps) || G->ip != (rip)) { uint16_t l_ = (uint16_t)(sp_ + (nb)); \
 	if ((int16_t)(G->w[SP] - l_) < 0) { v33_nest(l_); if (v33_unwind) return; } } } while (0)
 #if defined(V33_FULLCOPY) || defined(V33_GLOBAL)
-#define V33_CALL_T(fn, rps, rip, nb, sts, lds) do { BLOCK_STORE; { uint16_t sp_ = G->w[SP]; fn(); if (v33_unwind) return; \
+#define V33_CALL_T(call, rps, rip, nb, sts, lds) do { BLOCK_STORE; { uint16_t sp_ = G->w[SP]; call if (v33_unwind) return; \
 	V33_NEST(rps, rip, nb); } BLOCK_LOAD; if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
 #else
-#define V33_CALL_T(fn, rps, rip, nb, sts, lds) do { sts { uint16_t sp_ = G->w[SP]; fn(); if (v33_unwind) return; \
+#define V33_CALL_T(call, rps, rip, nb, sts, lds) do { sts { uint16_t sp_ = G->w[SP]; call if (v33_unwind) return; \
 	V33_NEST(rps, rip, nb); } lds if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
 #endif
 /* (MOV to a segment register / POP SS keep the interrupt off until after the next instruction: in a block they set

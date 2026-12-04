@@ -417,6 +417,8 @@ def translate(rom, ps, ip):
     try:
         d.decode()
         body = keep16(' '.join(d.code))
+        if SSCONST[0] is not None:
+            body = re.sub(r'(m_s\[(?:SS|2)\] = [^;]+;)', r'\1 V33_SS_SET();', body)
     except Untranslated as u:
         d.kind = 'fallback'; body = None; d.why = str(u)
     return d, body
@@ -426,6 +428,7 @@ def main():
     rom = Rom(a[0]); out = a[1]; pre = a[2]; blocks = '--blocks' in a
     global IDLE
     IDLE = None
+    FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
     RET_ALL[0] = '--ret-all' in a     # every flag live after a return (docs/03-04's rule)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
@@ -444,21 +447,22 @@ def main():
         d, body = translate(rom, ps, ip)
         lin = ((ps << 4) + ip) & 0xfffff
         nm = 'I_%05x_%04x' % (lin, ps)
-        if body is None:
-            nfb += 1; why[d.why] = why.get(d.why, 0) + 1
-            o.write('static void %s(void) { v33_fallback(0x%05x); }\n' % (nm, lin))
-        else:
-            o.write('static void %s(void) { m_ip = 0x%04x; { %s } }\n' % (nm, d.ip, body))
+        if body is None: nfb += 1; why[d.why] = why.get(d.why, 0) + 1
+        if FUNCS_ONLY[0]: names.append((ps, ip, nm)); continue
+        if body is None: o.write('static void %s(void) { v33_fallback(0x%05x); }\n' % (nm, lin))
+        else: o.write('static void %s(void) { m_ip = 0x%04x; { %s } }\n' % (nm, d.ip, body))
         names.append((ps, ip, nm))
-    o.write('\nconst struct v33_ins { uint16_t ps, ip; void (*f)(void); } v33_ins[] = {\n')
-    for ps, ip, nm in names: o.write('  {0x%04x, 0x%04x, %s},\n' % (ps, ip, nm))
-    o.write('};\nconst int v33_n_ins = %d;\n' % len(names))
+    if not FUNCS_ONLY[0]:
+        o.write('\nconst struct v33_ins { uint16_t ps, ip; void (*f)(void); } v33_ins[] = {\n')
+        for ps, ip, nm in names: o.write('  {0x%04x, 0x%04x, %s},\n' % (ps, ip, nm))
+        o.write('};\nconst int v33_n_ins = %d;\n' % len(names))
     if blocks: write_blocks(o, rom, pcs, pre)
     o.close()
     if SSCONST[0] is not None:      # the stack segment's base as a constant (rt.h V33_SSB)
         t = open(out).read()
         for d in [translate(rom, ps, ip)[1] for ps, ip in pcs]:
-            if d is not None and re.search(r'm_s\[(SS|2)\]\s*=(?!=)|POPV\(m_s\[(SS|2)\]\)', d): sys.exit('xlat: --ss, but the program writes SS: ' + d)
+            if d is not None and re.search(r'm_s\[(SS|2)\]\s*=(?!=)|POPV\(m_s\[(SS|2)\]\)', d) and 'V33_SS_SET' not in d:
+                sys.exit('xlat: --ss, but the program writes SS: ' + d)
         open(out, 'w').write(t.replace('((uint32_t)m_s[SS] << 4)', 'V33_SSB'))
     print('xlat: %d instructions, %d to MAME\'s core' % (len(names), nfb), sorted(why.items(), key=lambda x: -x[1])[:12])
 
@@ -470,6 +474,7 @@ FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 SSCONST = [None]
 IRQ_ALL = [False]
 RET_ALL = [False]
+FUNCS_ONLY = [False]
 CNAME = {'C': r'v33\.CarryVal', 'O': r'v33\.OverVal', 'A': r'v33\.AuxVal', 'S': r'v33\.SignVal', 'Z': r'v33\.ZeroVal', 'P': r'v33\.ParityVal',
          'TF': r'v33\.TF', 'IF': r'v33\.IF', 'DF': r'v33\.DF', 'MF': r'v33\.MF', 'NI': r'v33\.no_int', 'ip': r'v33\.ip'}   # (rt.h's names, expanded)
 def expand(bodies):
@@ -654,15 +659,19 @@ def write_blocks(o, rom, pcs, pre):
         order = [v for v in VARS]
         lin = ((ps << 4) + ip) & 0xfffff
         nm = 'B_%05x_%04x' % (lin, ps)
-        o.write('static void %s(void) { BLOCK_DECL; %s\n  %s\n  %s }\n' % (nm, ' '.join(ld(v) for v in order if v in need),
-                '\n  '.join(parts), ' '.join(st(v) for v in order if v in store)))
+        if not FUNCS_ONLY[0]:
+            o.write('static void %s(void) { BLOCK_DECL; %s\n  %s\n  %s }\n' % (nm, ' '.join(ld(v) for v in order if v in need),
+                    '\n  '.join(parts), ' '.join(st(v) for v in order if v in store)))
         ok = b in irqpt
         safe += ok
         lm = sum({'C': 0x1, 'P': 0x4, 'A': 0x10, 'Z': 0x40, 'S': 0x80, 'O': 0x800}[f] for f in live_in[b] & set(FLAGS))
         names.append((ps, ip, len(seq), nm, ok, lm)); nb += 1; ninsn += len(seq)
-    o.write('\nconst struct v33_blk { uint16_t ps, ip, n, irq_ok, live; void (*f)(void); } v33_blk[] = {\n')
-    for ps, ip, n, nm, ok, lm in names: o.write('  {0x%04x, 0x%04x, %d, %d, 0x%04x, %s},\n' % (ps, ip, n, int(ok), lm, nm))
-    o.write('};\nconst int v33_n_blk = %d;\n' % len(names))
+    if FUNCS_ONLY[0]:       # (the Saturn's build: every block is in a function, the dispatcher needs no block table)
+        o.write('\nconst struct v33_blk { uint16_t ps, ip, n, irq_ok, live; void (*f)(void); } v33_blk[1];\nconst int v33_n_blk = 0;\n')
+    else:
+        o.write('\nconst struct v33_blk { uint16_t ps, ip, n, irq_ok, live; void (*f)(void); } v33_blk[] = {\n')
+        for ps, ip, n, nm, ok, lm in names: o.write('  {0x%04x, 0x%04x, %d, %d, 0x%04x, %s},\n' % (ps, ip, n, int(ok), lm, nm))
+        o.write('};\nconst int v33_n_blk = %d;\n' % len(names))
     print('xlat: %d blocks, %d instructions in them (%.1f a block), %d with no flag live at the start (interrupts there)' % (nb, ninsn, ninsn / max(nb, 1), safe))
     write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt)
 
@@ -781,7 +790,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
             if alt:     # (the other return places: a goto there)
                 lds += ' if (m_s[PS] != 0x%04x || m_ip != 0x%04x) switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); }' % (
                     fall[0], fall[1], ' '.join('case 0x%08xu: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in alt))
-            return 'V33_CALL_T(%s, 0x%04x, 0x%04x, %d, %s, %s);' % (fn, fall[0], fall[1], nb, sts or '(void)0;', lds or '(void)0;')
+            return 'V33_CALL_T(%s, 0x%04x, 0x%04x, %d, %s, %s);' % (fn + '();' if re.match(r'^\w+$', fn) else fn, fall[0], fall[1], nb, sts or '(void)0;', lds or '(void)0;')
         out_pre = ['#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)', '#undef BLOCK_LOAD', '#undef BLOCK_STORE',
                    '#define BLOCK_LOAD do { %s } while (0)' % ' '.join(ld(v) for v in order),
                    '#define BLOCK_STORE do { %s } while (0)' % ' '.join(st(v) for v in order if v in written),
@@ -821,7 +830,11 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
                 callee = nm_f(t) if t in fentry else None
                 out.append('  %s %s' % (call_t(callee or 'v33_call_any', fall, t if callee else None, 2 * dec[lk][1].count('PUSH(')), go(fall)))
             elif last.kind == 'ind' and getattr(last, 'indcall', False):
-                out.append('  %s %s' % (call_t('v33_call_any', fall, None, 2 * dec[lk][1].count('PUSH(')), go(fall)))
+                # (the targets the traces saw: a switch, the rest through the lookup)
+                ts = [t for t in sorted(ind_t.get(lk, ())) if t in fentry]
+                fn = ('switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: v33_call_any(); }' % ' '.join(
+                    'case 0x%08xu: %s(); break;' % ((t[0] << 16) | t[1], nm_f(t)) for t in ts)) if ts else 'v33_call_any'
+                out.append('  %s %s' % (call_t(fn, fall, None, 2 * dec[lk][1].count('PUSH(')), go(fall)))
             elif last.kind == 'ind':
                 ts = [t for t in sorted(ind_t.get(lk, ())) if t in inreg]
                 cases = ' '.join('case 0x%08x: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in ts)
