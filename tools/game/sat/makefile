@@ -9,6 +9,8 @@ JO_COMPILE_WITH_STORYBOARD_MODULE = 0
 JO_COMPILE_WITH_DUAL_CPU_MODULE = 1
 JO_COMPILE_WITH_RAM_CARD_MODULE = 0
 JO_DEBUG = 0
+# (Jo's VDP1 command buffers are not used - the slave writes VDP1 itself: 64, not 1,000, gives RAM-H back, docs/22)
+JO_VDP1_MAX_COMMANDS = 64
 JO_GAME_TITLE = RTYPE LEO SATURN
 JO_GAME_VERSION = V0.001
 SRCS = main.c glue.c m92m.c satconv.c snd.c save.c menu.c

@@ -54,7 +54,7 @@ static std::vector<ev> mirq;                     // the interrupts MAME took (ve
 static std::deque<std::pair<u16, u16>> rq[128];  // the reads of each port word: data, mask
 static std::deque<std::pair<u16, u32>> wq[128];  // the writes: data, mask << 16 | frame
 static std::vector<u8> msnap; static size_t msnap_n;   // (a snapshot for each of MAME's interrupts, mirq's order)
-static size_t irq_i, n8;                         // interrupts given, vblank interrupts given
+static size_t irq_i, n8, m8_total;   // (m8_total: MAME's vblanks - the end of its run)                         // interrupts given, vblank interrupts given
 static long bad_irq, bad_rd, bad_wr, bad_snap, n_fallback, rd_short;
 static int done;
 static int verbose = 5;
@@ -101,6 +101,7 @@ void io_wb(uint32_t p, uint8_t d) { bus.io_wb(p, d); }
 }
 // COVOUT=<prefix>: every instruction MAME's core ran and each way it went on (<prefix>.pcs / .flow, covpcs.py's form) -
 // the translation's coverage made whole for this run
+static long fb_ins, fb_hist[32]; static std::map<u32, long> fb_count; static bool fb_count_on;   // (FBCOUNT=<file>: each instruction the fallback ran, how often)   // instructions the fallback ran (not the placements' stepping), by 4,096 vblanks
 static std::set<u32> cov_pcs; static std::set<uint64_t> cov_flow; static bool cov_on;
 static void cov_note(u16 ps, u16 ip, u16 ps2, u16 ip2)
 {
@@ -131,7 +132,7 @@ static bool is_call(u32 ps, u32 ip)
 extern "C" {
 void v33_fallback(uint32_t linear) {
 	(void)linear; n_fallback++;
-	u16 cps = (u16)v33.s[PS], cip = v33.ip;
+	u16 cps = (u16)v33.s[PS], cip = v33.ip, fcps = cps, fcip = cip;
 
 	static std::set<u32> fb_seen;
 	if (fb_seen.insert(linear).second && fb_seen.size() <= 40) fprintf(stderr, "ghost: on MAME's core: %05x (vblank %zu)\n", linear, n8);
@@ -150,9 +151,11 @@ void v33_fallback(uint32_t linear) {
 			core->do_prefetch(prev);
 			core->get_state(&v33);
 		}
-		n++; cov_note(cps, cip, (u16)v33.s[PS], v33.ip);
+		n++; cov_note(cps, cip, (u16)v33.s[PS], v33.ip); if (fb_count_on) fb_count[(u32)cps << 16 | cip]++;
 		cps = (u16)v33.s[PS]; cip = v33.ip;
 	} while (call && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
+	if (n >= 100000) fprintf(stderr, "ghost: a call from %04x:%04x ran %ld instructions on MAME's core (vblank %zu)\n", fcps, fcip, n, n8);
+	fb_ins += n; fb_hist[std::min<size_t>(n8 / 4096, 31)] += n;   // (the code the translation lacks, as the Saturn runs it)
 }
 // (V33C=1: the C core of nec_c.py - the Saturn's fallback - in place of MAME's C++ one, to check it)
 uint8_t v33c_rb(uint32_t a) { return bus.read_byte(a); }
@@ -299,7 +302,7 @@ extern "C" int v33_irq_vector(void)
 	if (tr_from >= 0 && (long)irq_i >= tr_from && (long)irq_i < tr_from + 40)
 		fprintf(stderr, "irq %zu: vec %d (MAME %d at %04x:%04x fr %u line %u) host at %04x:%04x raster %d line %d\n", irq_i, vec, e.p, e.m, e.d, e.fr, e.line, v33.s[PS], v33.ip, board.raster, board.line);
 	if (vec != 8 && place_regs) snapshot();      // (a sound interrupt given at MAME's very instruction: its state too)
-	if (vec == 8) { pokes(e.fr); snapshot(); n8++; if (getenv("PROGRESS") && n8 % 4096 == 0) fprintf(stderr, "ghost: vblank %zu\n", n8); }
+	if (vec == 8) { pokes(e.fr); snapshot(); n8++; if (n8 >= m8_total || (getenv("STOPAT") && (long)n8 >= atol(getenv("STOPAT")))) { done = 1; v33_unwind = 1; }   /* (MAME's last vblank: its run ends in that frame) */ static long prog = getenv("PROGRESS") ? atol(getenv("PROGRESS")) : 0; if (prog > 0 && n8 % (prog > 1 ? prog : 4096) == 0) fprintf(stderr, "ghost: vblank %zu\n", n8); }
 	place_regs = false;
 	irq_i++;
 	if (want_place()) core_want = 1;      // (the next one is MAME's place: from here the core)
@@ -313,6 +316,7 @@ int main(int argc, char **argv)
 	if (getenv("VERBOSE")) verbose = atoi(getenv("VERBOSE"));
 	use_c = getenv("V33C") != nullptr;
 	cov_on = getenv("COVOUT") != nullptr;
+	fb_count_on = getenv("FBCOUNT") != nullptr;
 	if (getenv("FORCECORE")) sscanf(getenv("FORCECORE"), "%ld,%ld", &force_lo, &force_hi);
 	for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (c & 1 ? 0xedb88320u : 0); crc_tab[i] = c; }
 	std::string R = argv[1], G = argv[2];
@@ -342,6 +346,7 @@ int main(int argc, char **argv)
 	}
 	msnap = keep; msnap_n = msnap.size() / 166;
 	size_t m8 = 0; for (auto &e : mirq) m8 += e.p == 8;
+	m8_total = m8;
 	fprintf(stderr, "ghost: MAME's run: %zu interrupts (%zu vblank), %zu snapshots\n", mirq.size(), m8, msnap_n);
 	core = new nec_common_device(&bus);
 	m92m_reset(&board);
@@ -351,6 +356,8 @@ int main(int argc, char **argv)
 	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; v33_idle_ip2 = 0x070c;
 	v33_run(stop_fn);
 	cov_write();
+	if (fb_count_on) { FILE *f = fopen(getenv("FBCOUNT"), "w"); for (auto &c : fb_count) fprintf(f, "%04x:%04x %ld\n", c.first >> 16, c.first & 0xffff, c.second); fclose(f); }
+	fprintf(stderr, "ghost: the fallback ran %ld instructions; by 4,096 vblanks:", fb_ins); for (int i = 0; i < 17; i++) fprintf(stderr, " %ld", fb_hist[i]); fprintf(stderr, "\n");
 	size_t lr = 0, lw = 0; for (int i = 0; i < 128; i++) { lr += rq[i].size(); lw += wq[i].size(); }
 	printf("ghost: %zu of %zu interrupts (%zu vblank; %ld placed as MAME's - %ld at its very instruction -, %ld at a wait instead), %ld vectors off (the board model: %ld, its sound answers %ld), %ld states off, reads off %ld (short %ld, %zu left), writes off %ld (%zu left), %ld instructions on MAME's core\n",
 	       irq_i, mirq.size(), n8, placed, placed_exact, placed_late, bad_irq, model_off, model_snd_off, bad_snap, bad_rd, rd_short, lr, bad_wr, lw, n_fallback);
