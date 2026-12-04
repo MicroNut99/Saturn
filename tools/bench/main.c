@@ -76,8 +76,9 @@ static void bench_one(int k)
 		cur += bw_tick[i]; total += bw_tick[i];
 		if (bw_vec[i] == 10) { if (seen) { nf++; sum += cur; if (cur > worst) worst = cur; } seen = 1; cur = 0; }
 	}
-	r->frames = nf; r->worst = worst * 32; r->mean = nf ? sum / nf * 32 : 0; r->total = total * 32;
-	r->ok = regs_same(end) && bw_bad == 0; r->bad = bw_bad; r->nirq = bw_iirq;
+	r->frames = nf; r->worst = worst * 128; r->mean = nf ? sum / nf * 128 : 0; r->total = total * 128;
+	for (uint32_t i = 0; i < n; i++) if (bw_tick[i] > 60000) r->ok = 3;   /* an interval near the timer's wrap: not measured */
+	if (r->ok != 3) r->ok = regs_same(end) && bw_bad == 0; r->bad = bw_bad; r->nirq = bw_iirq;
 }
 
 /* V4: what a memory access costs on the console - cycles a loop turn (FRT, the clock / 8), interrupts off:
@@ -106,13 +107,13 @@ static void microbench(int y)
 	static const char *const nm[3] = { "RAM-H", "RAM-L", "CART " };
 	const uintptr_t rd[3] = { 0x06004000, 0x00200000, 0x02400000 };       /* (the program, the low work RAM's code, the cart) */
 	const uintptr_t wr[3] = { (uintptr_t)hw_buf, 0x002f0000, 0x02600000 };
-	jo_printf(0, y, "CYC x100  MISS   HIT WRITE");
+	jo_printf(3, y, "%s CYC x100  MISS   HIT WRITE", bench_cfg);
 	for (int r = 0; r < 3; r++) {
 		uint32_t a = mb_run(0, rd[r]), b = mb_run(1, rd[r]), c = mb_run(2, wr[r]);
-		jo_printf(0, y + 1 + r, "%s %5d %5d %5d", nm[r], (int)a, (int)b, (int)c);
+		jo_printf(3, y + 1 + r, "%s %s %5d %5d %5d", bench_cfg, nm[r], (int)a, (int)b, (int)c);
 		mb_t[3 * r] = a; mb_t[3 * r + 1] = b;
 	}
-	jo_printf(0, y + 4, "EMPTY LOOP %d", (int)mb_run(3, 0));
+	jo_printf(3, y + 4, "%s EMPTY LOOP %d", bench_cfg, (int)mb_run(3, 0));
 }
 
 void jo_main(void)
@@ -129,20 +130,20 @@ void jo_main(void)
 	int ramok = 0;
 	for (int i = 0; i < 4; i++) *(volatile uint32_t *)at[i] = 0x5a5a0000u + i;
 	for (int i = 0; i < 4; i++) ramok += *(volatile uint32_t *)at[i] == 0x5a5a0000u + (uint32_t)i;
-	jo_printf(0, 26, "CART ID %x / %x, RAM TEST %d OF 4", (int)id0, (int)id1, ramok);
-	if (ramok != 4) { jo_printf(0, 27, "NO WORKING 4 MB RAM CART: STOPPED"); jo_core_run(); return; }
+	jo_printf(3, 26, "CART ID %x / %x, RAM TEST %d OF 4", (int)id0, (int)id1, ramok);
+	if (ramok != 4) { jo_printf(3, 27, "NO WORKING 4 MB RAM CART: STOPPED"); jo_core_run(); return; }
 	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
 	v33_tables();
-	jo_printf(0, 0, "RTYPE LEO SATURN TIMING V5 %s", bench_cfg);
-	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
+	jo_printf(3, 2, "RTYPE LEO SATURN TIMING V6 %s", bench_cfg);
+	jo_printf(3, 3, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
 	for (int k = 0; k < NWIN; k++) {
 		bench_one(k);
 		volatile struct bench_win *r = &bench_out.w[k];
-		jo_printf(0, 3 + k, "%-11s %7d %7d %s", wins[k], (int)r->worst, (int)r->mean, r->ok == 1 ? "OK" : r->ok == 2 ? "NO FILE" : "NG");
+		jo_printf(3, 5 + k, "%s %-10s %7d %7d %s", bench_cfg, wins[k], (int)r->worst, (int)r->mean, r->ok == 1 ? "OK" : r->ok == 2 ? "NO FILE" : r->ok == 3 ? "OVER" : "NG");
 	}
 	bench_out.done = 1;
-	jo_printf(0, 4 + NWIN, "FRAME 447,000 (COUNT INCLUDED ~15%%)");
-	microbench(5 + NWIN);
-	jo_printf(0, 11 + NWIN, "PLEASE PHOTOGRAPH THIS SCREEN");
+	jo_printf(3, 6 + NWIN, "FRAME 447,000 (COUNT INCLUDED ~15%%)");
+	microbench(7 + NWIN);
+	jo_printf(3, 24, "PLEASE PHOTOGRAPH THIS SCREEN");
 	jo_core_run();
 }

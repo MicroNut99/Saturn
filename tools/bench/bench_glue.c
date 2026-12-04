@@ -1,6 +1,6 @@
 /* bench_glue.c - the translated code's surroundings for the Saturn timing build (tools/bench, docs/07): the state,
    the replay of a window exported by xcheck (EXPORT=): its I/O log, its interrupt schedule and the wait loop's skip,
-   as the PC checker does them; the master SH-2's free-running timer (FRT, the clock / 32) read at each interrupt. */
+   as the PC checker does them; the master SH-2's free-running timer (FRT, the clock / 128) read at each interrupt. */
 #include "rt.h"
 #include "bench.h"
 
@@ -30,7 +30,7 @@ static uint16_t frt_last;
 #define FRT_FRCH (*(volatile uint8_t *)0xfffffe12)
 #define FRT_FRCL (*(volatile uint8_t *)0xfffffe13)
 static inline uint16_t frt(void) { uint8_t h = FRT_FRCH; return (uint16_t)(h << 8 | FRT_FRCL); }
-void bench_frt_start(void) { FRT_TCR = (FRT_TCR & ~3) | 1; frt_last = frt(); }   /* the clock / 32 */
+void bench_frt_start(void) { FRT_TCR = (FRT_TCR & ~3) | 2; frt_last = frt(); }   /* the clock / 128 (V6: / 32 wrapped at 2.1 M cycles) */
 uint32_t bench_frt_since(void) { return (uint16_t)(frt() - frt_last); }
 
 void v33_wb_slow(uint32_t a, uint8_t d)
