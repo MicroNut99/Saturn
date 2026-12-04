@@ -6,7 +6,9 @@
 
 struct v33_state v33;
 #ifdef V33_EPAGE
-uint8_t v33_e[V33_HWSIZE] __attribute__((aligned(16)));   /* (the window of the V33's RAM in RAM-H, rt.h) */
+#ifndef V33_E_AT
+uint8_t v33_e[V33_HWSIZE] __attribute__((aligned(16)));
+#endif   /* (the window of the V33's RAM in RAM-H, rt.h) */
 #endif
 const uint8_t v33_parity[256] = {
 #define P2(n) n, n ^ 1, n ^ 1, n

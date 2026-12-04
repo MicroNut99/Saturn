@@ -15,4 +15,5 @@ SRCS = main.c bench_glue.c
 CCFLAGS += -ffreestanding $(EXTRA) -I$(V33_DIR) -DV33_SAT -DV33_ICOUNT -DV33_SS_CONST=0xe000 -Wno-error
 include $(COMPILER_DIR)/COMMON/jo_engine_makefile
 LIBS := gen_sat.o rt_run.o $(LIBS)
-LDFLAGS += -Wl,--defsym,_v33_mem=0x026f0000
+comma := ,
+LDFLAGS += -Wl,--defsym,_v33_mem=0x026f0000 $(if $(V33_E_AT),-Wl$(comma)--defsym$(comma)_v33_e=$(V33_E_AT))

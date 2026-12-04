@@ -14,4 +14,4 @@ cp $O/cache/$K.o $O/gen_sat.o
 # (Jo Engine's JO_LOW_WORK_RAM section, copied there at start); without HOT, all of them in the low work RAM
 [ "${HOT:-}" = all ] || python3 $H/place.py $O/gen_sat.o "${HOT:-}" $J/Compiler/LINUX/bin/sh-none-elf-objcopy
 $CC $F -c $V/rt_run.c -o $O/rt_run.o
-cd $O && make EXTRA="$EXTRA" JO_GLOBAL_MEMORY_SIZE_FOR_MALLOC=${HEAP:-65536} JO_COMPILE_WITH_LOW_WORK_RAM_CODE=1 JO_ENGINE_SRC_DIR=$J/jo_engine COMPILER_DIR=$J/Compiler V33_DIR=$V
+cd $O && make EXTRA="$EXTRA" V33_E_AT=${V33_E_AT:-} JO_GLOBAL_MEMORY_SIZE_FOR_MALLOC=${HEAP:-65536} JO_COMPILE_WITH_LOW_WORK_RAM_CODE=1 JO_ENGINE_SRC_DIR=$J/jo_engine COMPILER_DIR=$J/Compiler V33_DIR=$V
