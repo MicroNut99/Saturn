@@ -44,6 +44,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    docs/12: our own code generator (`tools/v33/shgen.py`, `shgen_build.sh`, `shgen_rt.s`; bench `build.sh <jo> <dir>`):
    every function as SH-2 assembly, checked with `xcheck SHF=<dir>` in all 12 windows; `--exit-dead`; page E in RAM-H
    (`V33_EPAGE`). 591 k cycles at worst in the model, count included.
+   docs/13: the game build (`SHGEN_GAME=1`, bench `EXTRA=-DBENCH_GAME`; `rtwork/sat/gm.sh`): 10 of 12 windows within
+   a frame in the model, the two busiest 507-509 k (~13 % over).
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.
