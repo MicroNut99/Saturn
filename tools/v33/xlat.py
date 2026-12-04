@@ -431,7 +431,9 @@ def main():
     if '--native' in a: NATIVE.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--native') + 1]) if l.strip())   # functions written by hand (nat/, docs/11)
     if '--local' in a: LOCALF.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--local') + 1]) if l.strip())   # functions whose registers live in the function (docs/11)
     FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
-    RET_ALL[0] = '--ret-all' in a     # every flag live after a return (docs/03-04's rule)
+    RET_ALL[0] = '--ret-all' in a
+    RET_UNSEEN[0] = '--ret-unseen' in a
+    EXIT_DEAD[0] = '--exit-dead' in a     # a subroutine entered only by returns: every flag live after its return     # every flag live after a return (docs/03-04's rule)
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
@@ -474,6 +476,9 @@ import re, subprocess, os, tempfile
 VARS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 's0', 's1', 's2', 's3', 'ip',
         'C', 'O', 'A', 'S', 'Z', 'P', 'TF', 'IF', 'DF', 'MF', 'NI']
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
+RET_UNSEEN = [False]
+EXIT_DEAD = [False]
+UNK_ONLY = set()
 SSCONST = [None]
 IRQ_ALL = [False]
 RET_ALL = [False]
@@ -566,7 +571,9 @@ def write_blocks(o, rom, pcs, pre):
         if last.kind in ('jcc', 'jmp', 'call'): succ += last.targets
         if last.kind in ('ret', 'ind', 'fallback') or dec[seq[-1]][1] is None: known = False
         succ = [x for x in succ]
-        if any(x not in entry for x in succ): known = False
+        if any(x not in entry for x in succ):
+            if known: UNK_ONLY.add((ps, ip))      # (only a way out to code the traces never ran)
+            known = False
         blocks[(ps, ip)] = (seq, succ, known)
     # flag liveness over the blocks (an exit to code not in the list, a return or an indirect jump: all live)
     gen, kill = {}, {}
@@ -605,8 +612,21 @@ def write_blocks(o, rom, pcs, pre):
                 tg = list(last.targets) if last.kind in ('jcc', 'jmp') else (sorted(fi['ind_t'].get(seq[-1], ())) if last.kind == 'ind' and not getattr(last, 'indcall', False) else [])
                 for t in tg:
                     if t in fi['fentry'] and t != f: jumped.setdefault(t, set()).add(f)
-        ret_to = {f: set(callers.get(f, {None})) for f in fi['fentry']}
-        for f in fi['pseudo']: ret_to[f] = {None}
+        # a subroutine no call or jump reaches, entered only by returns (a return address pushed, then a jump): it
+        # returns where the traces saw it go (its places are its returns' observed ones)
+        by_ret = set()
+        for a, b2 in fi['flow']:
+            if a in ('irq', 'start'): continue
+            d = dec.get(fi['key'](a))
+            if d is not None and d[0].kind == 'ret': by_ret.add(fi['key'](b2))
+        jumped_to = set()
+        for f, r in fi['regions'].items():
+            for b in r:
+                last = dec[blocks[b][0][-1]][0]
+                jumped_to.update(last.targets if last.kind in ('jcc', 'jmp') else ())
+                if last.kind == 'ind' and not getattr(last, 'indcall', False): jumped_to.update(fi['ind_t'].get(blocks[b][0][-1], ()))
+        ret_to = {f: set(callers.get(f, set() if (f in by_ret and f not in jumped_to and not RET_UNSEEN[0]) else {None})) for f in fi['fentry']}
+        for f in fi['pseudo']: ret_to[f] = set() if (f in by_ret and f not in jumped_to and not RET_UNSEEN[0]) else {None}
         ch = True
         while ch:
             ch = False
@@ -623,15 +643,24 @@ def write_blocks(o, rom, pcs, pre):
             if not holders.get(b) or None in places or any(p not in blocks for p in places): continue
             rt[b] = sorted(places)
     fi['rt'] = rt
-    live_in = {b: set(FLAGS) for b in blocks}
-    changed = True
-    while changed:
-        changed = False
-        for b, (seq, succ, known) in blocks.items():
-            out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
-            if b in rt: out = set().union(*[live_in[x] for x in rt[b]])
-            li = gen[b] | (out - kill[b])
-            if li != live_in[b]: live_in[b] = li; changed = True
+    def liveness(exit_dead):
+        live_in = {b: set(FLAGS) for b in blocks}
+        changed = True
+        while changed:
+            changed = False
+            for b, (seq, succ, known) in blocks.items():
+                if exit_dead and b in UNK_ONLY: out = set().union(*[live_in[x] for x in succ if x in blocks])
+                elif exit_dead and dec[seq[-1]][0].kind == 'ind' and fi['ind_t'].get(seq[-1]):
+                    out = set().union(*[live_in[x] for x in fi['ind_t'][seq[-1]] if x in blocks])   # (where the traces saw it go)
+                else: out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
+                if b in rt: out = set().union(*[live_in[x] for x in rt[b]])
+                li = gen[b] | (out - kill[b])
+                if li != live_in[b]: live_in[b] = li; changed = True
+        return live_in
+    # (--exit-dead: no flag live on a way out to code the traces never ran - a build with no interpreter for such
+    # code; the interrupt points are still chosen by the full rule, so they stay where the checker's build has them)
+    live_in = liveness(False)
+    live_irq = live_in
     # where an interrupt may be taken (also no flag live there): a subroutine's start (a call's target, an interrupt's,
     # the start), a loop's head (a jump back to it), with --irq-all every block. The functions and the blocks take
     # them at the same places, so the two are checked against each other.
@@ -652,6 +681,7 @@ def write_blocks(o, rom, pcs, pre):
             k = tuple(int(v, 16) for v in x.split(':')); d = dec.get(k)
             if d is not None and d[0].kind == 'ind': heads.add(tuple(int(v, 16) for v in y.split(':')))
     irqpt = set(b for b in blocks if b in heads and not (live_in[b] & set(FLAGS)))
+    if EXIT_DEAD[0]: live_in = liveness(True)
     nb = ninsn = 0; o.write('\n/* the blocks */\n'); names = []; safe = 0
     for b, (seq, succ, known) in sorted(blocks.items()):
         ps, ip = b

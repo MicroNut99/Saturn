@@ -331,8 +331,8 @@ class Gen:
         self.a.jsr('_gen_bases')         # (sb[], r5, r6: a short routine)
     def light_out(self): self.clean_all(); self.a.lit('r1', '_v33'); self.a.I('mov.l\tr7,@(28,r1)')
     def light_in(self):
-        a = self.a; a.lit('r1', '_v33'); a.I('mov.l\t@(28,r1),r7'); a.lit(MEMSS, '_v33_mem+0xe0000')
-        a.lit(MEM, '_v33_mem'); a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 12), 'shll2\tr0', 'shll2\tr0', 'add\tr0,%s' % MEM)
+        a = self.a; a.lit('r1', '_v33'); a.I('mov.l\t@(28,r1),r7'); a.lit(MEMSS, '_gen_ssb')
+        a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 12), 'mov\t%s,%s' % (MEMSS, MEM), 'add\tr0,%s' % MEM)   # (r6 = r5 + DS0's sb)
     def ccall(self, sym, light=False):   # a C function: the registers synced around it
         if light: self.light_out(); self.a.jsr(sym); self.light_in()
         else: self.sync_out(); self.a.jsr(sym); self.sync_in()
@@ -377,12 +377,14 @@ class Gen:
         if d or len(m.regs) > 1: a.I('extu.w\tr1,r1')
         a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg), 'add\tr1,r0')
         return MEMSS
-    def rd_mem(self, base, w, dst, lazy=False, sx=False):
-        """a read at r0 (kept) into dst (not r0, r1); lazy: a word left sign-extended (dst marked dirty); sx: a word
-        sign-extended (for a compare with a sign-extended constant)"""
+    def rd_mem(self, base, w, dst, lazy=False, sx=False, keep=True):
+        """a read at r0 (kept; a byte read: r0 ^ 1 after it unless keep) into dst (not r0, r1); lazy: a word left
+        sign-extended (dst marked dirty); sx: a word sign-extended (for a compare with a sign-extended constant)"""
         a = self.a
         if not w:
-            a.I('xor\t#1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'xor\t#1,r0', 'extu.b\t%s,%s' % (dst, dst)); return
+            a.I('xor\t#1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst))
+            if keep: a.I('xor\t#1,r0')
+            a.I('extu.b\t%s,%s' % (dst, dst)); return
         odd = a.new('o'); back = a.new('b')
         a.I('tst\t#1,r0'); a.br('bf', odd)
         a.I('mov.w\t@(r0,%s),%s' % (base, dst))
@@ -407,7 +409,7 @@ class Gen:
         self.cold.append([('lab', odd)] + [('i', t) for t in (
             'add\t#-1,r0', 'mov.b\t%s,@(r0,%s)' % (src, base), 'add\t#3,r0', 'mov.l\tr1,@-r15', 'mov\t%s,r1' % src,
             'shlr8\tr1', 'mov.b\tr1,@(r0,%s)' % base, 'mov.l\t@r15+,r1', 'add\t#-2,r0')] + [('bra', back)])
-    def get(self, o, dst):
+    def get(self, o, dst, keep=True):
         """operand o's value (zero-extended) into dst; returns the register that holds it (a word register itself
         when it is one). A memory operand leaves its address in r0 and returns (reg, base)."""
         a = self.a
@@ -418,8 +420,8 @@ class Gen:
             if o.i & 1: a.I('swap.b\t%s,%s' % (r, dst), 'extu.b\t%s,%s' % (dst, dst))
             else: a.I('extu.b\t%s,%s' % (r, dst))
             return dst, None
-        b = self.ea(o); self.rd_mem(b, o.w, dst); return dst, b
-    def put(self, o, src, base=None):
+        b = self.ea(o); self.rd_mem(b, o.w, dst, keep=keep); return dst, b
+    def put(self, o, src, base=None, clob=False):
         """src (zero-extended, not r0; r1 only for a memory operand) into operand o; a memory operand: its address in r0 (base given) or worked out"""
         a = self.a
         if isinstance(o, Reg):
@@ -429,7 +431,10 @@ class Gen:
                 elif VR[o.i] != src: self.dirty.discard(VR[o.i])
                 return
             r = VR[o.i >> 1]
-            if o.i & 1: a.I('mov\t%s,r0' % src, 'shll8\tr0', 'extu.b\t%s,%s' % (r, r), 'or\tr0,%s' % r); self.dirty.discard(r)
+            if o.i & 1:
+                if clob and src in ('r2', 'r3', 'r4'): a.I('shll8\t%s' % src, 'extu.b\t%s,%s' % (r, r), 'or\t%s,%s' % (src, r))
+                else: a.I('mov\t%s,r0' % src, 'shll8\tr0', 'extu.b\t%s,%s' % (r, r), 'or\tr0,%s' % r)
+                self.dirty.discard(r)
             else: a.I('shlr8\t%s' % r, 'shll8\t%s' % r, 'or\t%s,%s' % (src, r))
             return
         if base is None: base = self.ea(o)
@@ -502,9 +507,21 @@ class Gen:
                     else: self.dirty.discard(VR[dst.i])
                     return None
                 if isinstance(dst, Mem): self.put(dst, VR[src.i]); return None
-            v, _ = self.get(src, 'r2')
+            if isinstance(dst, Reg) and not dst.w and isinstance(src, Imm):
+                r = VR[dst.i >> 1]; c = src.v & 0xff
+                if dst.i & 1:
+                    a.I('extu.b\t%s,%s' % (r, r)); self.dirty.discard(r)
+                    if c:
+                        a.I('mov\t#%d,r3' % (c if c < 128 else c - 256), 'shll8\tr3')
+                        if c >= 128: a.I('extu.w\tr3,r3')
+                        a.I('or\tr3,%s' % r)
+                else:
+                    a.I('shlr8\t%s' % r, 'shll8\t%s' % r)
+                    if c: self.imm('r3', c, 0); a.I('or\tr3,%s' % r)
+                return None
+            v, _ = self.get(src, 'r2', keep=False)
             if isinstance(v, str) and v in ('r0', 'r1'): a.I('mov\t%s,r2' % v); v = 'r2'
-            self.put(dst, v); return None
+            self.put(dst, v, clob=True); return None
         if kind == 'alu': return self.alu(ir, fl, fuse)
         if kind == 'incdec':
             _, op, w, o = ir
@@ -573,7 +590,7 @@ class Gen:
         if kind == 'neg':
             w = ir[1]; v, b = self.get(ir[2], 'r2')
             if v != 'r2': a.I('mov\t%s,r2' % v)
-            a.I('tst\tr2,r2', 'movt\tr4')            # (r4 = the value was 0: C = !r4)
+            if 'C' in fl: a.I('tst\tr2,r2', 'movt\tr4')            # (r4 = the value was 0: C = !r4)
             a.I('neg\tr2,r2', 'extu.w\tr2,r2' if w else 'extu.b\tr2,r2'); self.put(ir[2], 'r2', b)
             if 'C' in fl: a.I('mov\tr4,r0', 'xor\t#1,r0'); self.st_g('C')
             self.flags_szp(fl, 'r2', w)
@@ -661,9 +678,11 @@ class Gen:
         a = self.a
         if i == 2: raise Unsupported('SS written')
         a.I('mov\t%s,r0' % v); self.st_g(O['s'] + 4 * i)
-        a.I('shll2\tr0', 'shll2\tr0')
-        if i == 3: a.lit(MEM, '_v33_mem'); a.I('add\tr0,%s' % MEM)       # (r6: DS0's base)
-        a.lit('r1', -0xe0000); a.I('add\tr1,r0'); self.st_g(O['sb'] + 4 * i)
+        # sb = (s << 4) + (v33_mem - _gen_ssb), or 0 for page E (its own array with V33_EPAGE: shgen_rt.s _gen_sbase)
+        a.I('shll2\tr0', 'shll2\tr0'); a.lit('r1', 0xe0000); a.I('cmp/eq\tr1,r0'); a.lit('r1', '_gen_sbk')
+        nz = a.new('k'); a.I('bf/s\t%s' % nz, 'add\tr1,r0', 'mov\t#0,r0'); a.lab(nz)
+        self.st_g(O['sb'] + 4 * i)
+        if i == 3: a.I('mov\t%s,%s' % (MEMSS, MEM), 'add\tr0,%s' % MEM)       # (r6: DS0's base)
 
     def alu(self, ir, fl, fuse):
         a = self.a
@@ -681,18 +700,43 @@ class Gen:
             if -128 <= s16(v) <= 127: a.I('mov\t#%d,r3' % s16(v))
             else: a.lit('r3', s16(v) & 0xffffffff)
             return self.fuse_cmp(fuse, 'r2', 'r3', 1, sx=True)
+        if not w and isinstance(dst, Reg) and op in ('and', 'or', 'xor', 'test') and (isinstance(src, Imm) or (isinstance(src, Reg) and op != 'and' and op != 'test')):
+            # a byte register: the operation on its own byte (the high one swapped down and back), no extraction
+            R = VR[dst.i >> 1]; hi = dst.i & 1
+            if isinstance(src, Imm):
+                c = src.v & 0xff
+                if op == 'test':
+                    a.I('%s\t%s,r0' % ('swap.b' if hi else 'mov', R), 'tst\t#%d,r0' % c)
+                    if not fl and fuse is not None and (fuse[0] >> 1) in (2, 3): return 'bf' if fuse[0] & 1 else 'bt'
+                    a.I('and\t#%d,r0' % c, 'extu.b\tr0,r4')
+                    self.flags_zero(fl, 'COA'); self.flags_szp(fl, 'r4', 0)
+                    return self.fuse_res(fuse, 'r4', 0, logic=True) if fuse is not None else None
+                if op == 'and':
+                    if c == 0xff: s3 = None
+                    elif c >= 0x80: a.I('mov\t#%d,r3' % (c - 256)); s3 = 'r3'
+                    else: a.lit('r3', 0xffffff00 | c); s3 = 'r3'
+                elif c == 0: s3 = None
+                else: self.imm('r3', c, 0); s3 = 'r3'
+            else:
+                s3, _ = self.get(src, 'r3')
+            if hi: a.I('swap.b\t%s,%s' % (R, R))
+            if s3: a.I('%s\t%s,%s' % (op, s3, R))
+            if fl or fuse is not None: a.I('extu.b\t%s,r4' % R)
+            if hi: a.I('swap.b\t%s,%s' % (R, R))
+            self.flags_zero(fl, 'COA'); self.flags_szp(fl, 'r4', 0)
+            return self.fuse_res(fuse, 'r4', 0, logic=True) if fuse is not None else None
         if cin: self.flag_bit('C', 'r4')            # (MAME: src += CF; the carry first: it needs r0)
         # the source: r3 (or a word register itself); a memory source leaves r0 free again
         self._src_at = len(a.items)
         if isinstance(src, Mem):
-            b = self.ea(src); self.rd_mem(b, w, 'r3'); s = 'r3'
+            b = self.ea(src); self.rd_mem(b, w, 'r3', keep=False); s = 'r3'
         else:
             s, _ = self.get(src, 'r3')
         if cin:
             if s != 'r3': a.I('mov\t%s,r3' % s); s = 'r3'
             a.I('add\tr4,r3')
         # the destination's value: r2 (or a word register); a memory one keeps its address in r0
-        dv, db = self.get(dst, 'r2')
+        dv, db = self.get(dst, 'r2', keep=op not in ('cmp', 'test'))
         if op in ('cmp', 'test'):
             if op == 'test':
                 if fl:
@@ -892,7 +936,7 @@ class Gen:
         fi = an['fi']; fentry, ind_t, alt_ret = fi['fentry'], fi['ind_t'], fi['alt_ret']
         inreg = set(region)
         Asm.sfx = '_' + name
-        a = self.a = Asm(); self.cold = []; self.dirty = set()
+        a = self.a = Asm(); self.cold = []; self.dirty = set(); self.cold_at = None
         lab = lambda k: info['lab'](k) + '_' + name; nm_f = info['nm_f']
         calls = any(dec[blocks[b][0][-1]][0].kind in ('call', 'ind') for b in region)
         # every instruction decoded first (a function with one this cannot do stays C, unless it is a plain one)
@@ -955,6 +999,7 @@ class Gen:
                 if j == len(seq) - 2 and irs[lk][0] not in ('fallback', 'stub') and irs[lk][0][0] == 'jcc':
                     c = irs[lk][0][1]; rj, _ = self.use[lk]
                     if (rj & set(FLAGS)) <= (wr & set(FLAGS)) and self.can_fuse(ir, c): fuse = (c,)
+                self.island()
                 a.cat(ir[0] if ir[0] != 'alu' else 'alu_' + ir[1]); n_items, n_cold, n_n = len(a.items), len(self.cold), a.n
                 try:
                     r = self.insn(k, ir, di, (fl & la[lk]) if fuse else fl, fuse)
@@ -966,6 +1011,7 @@ class Gen:
                         self.insn(k, ir, di, fl, None); fuse_br = None
                     else:
                         self.stub(k); fuse_br = None
+                if self.cold and self.cold_at is None: self.cold_at = n_items
                 if ir[0] in ('movtoseg', 'popseg') and k == lk:     # (MOV / POP to a segment: no interrupt before the next)
                     a.I('mov\t#1,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI'])
             # the block's end (every register clean: the next block, a call, a return expect them so)
@@ -1089,7 +1135,16 @@ class Gen:
     def flush_cold(self):
         for c in self.cold: self.a.items += c
         if self.cold: self.a.pool()
-        self.cold = []
+        self.cold = []; self.cold_at = None
+    ISLAND = int(os.environ.get('SHGEN_ISLAND', '230'))
+    def island(self):
+        """the cold code waiting since a branch to it would soon be out of a bt / bf's reach (254 bytes): placed here,
+        jumped over (else the assembler makes each such branch a bt over a bra)"""
+        if not self.cold or self.cold_at is None or not self.ISLAND: return
+        sz = lambda it: 2 if it[0] in ('i', 'lit', 'br') else 4 if it[0] == 'bra' else 0
+        n = sum(sz(it) for it in self.a.items[self.cold_at:]) + sum(sz(it) for c in self.cold for it in c)
+        if n < self.ISLAND: return
+        over = self.a.new('v'); self.a.bra(over); self.flush_cold(); self.a.lab(over)
     def stub(self, k):
         lin = ((k[0] << 4) + k[1]) & 0xfffff
         d, body = self.dec[k]
@@ -1267,6 +1322,7 @@ def main():
     xargs = [rom_dir, out + '_x.c', pre, '--blocks', '--funcs-only']
     for o in ('--idle', '--ss'):
         if o in a: xargs += [o, a[a.index(o) + 1]]
+    if '--exit-dead' in a: xargs.append('--exit-dead')
     sys.argv = ['xlat.py'] + xargs
     xlat.main()
     an = xlat.ANALYSIS[0]

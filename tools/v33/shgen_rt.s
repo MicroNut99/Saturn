@@ -3,7 +3,7 @@
 ! IX = r8-r14, IY = r7; r6 = v33_mem, r5 = v33_mem + 0xE0000 (SS); GBR = &v33 (the state struct, v33state.h).
 	.text
 	.align	2
-	.global	_gen_enter, _gen_enter_res, _gen_cwrap, _gen_bases, _gen_psw, _gen_setpsw, _gen_find
+	.global	_gen_enter, _gen_enter_res, _gen_cwrap, _gen_bases, _gen_sbase, _gen_psw, _gen_setpsw, _gen_find
 
 ! from C: r1 = the generated code's entry. The C registers saved; the V33's loaded from the struct, stored back after.
 _gen_enter:
@@ -121,35 +121,65 @@ _gen_cwrap:
 	rts
 	nop
 
-! sb[i] = (s[i] << 4) - 0xE0000 (DS1, PS, SS, DS0): with r5 = v33_mem + 0xE0000 the base of an address r0 = sb[i] +
-! offset; r6 = v33_mem + (DS0 << 4), DS0's own base. Uses r0, r1.
+! the segment bases: sb[i] (DS1, PS, SS, DS0) with r5 = _gen_ssb (page E: v33_mem + 0xE0000, or with V33_EPAGE its
+! array in RAM-H, v33_e) the base of an address r0 = sb[i] + offset; r6 = DS0's own base. Uses r0, r1.
 _gen_bases:
-	mov.l	.m0e,r1
+	mov.l	r2,@-r15
+	mov.l	.ke0000,r2
+	mov.l	.sbk,r1
 	mov.l	@(32,gbr),r0
 	shll2	r0
 	shll2	r0
+	cmp/eq	r2,r0
+	bf/s	.gb0
 	add	r1,r0
-	mov.l	r0,@(84,gbr)
+	mov	#0,r0
+.gb0:	mov.l	r0,@(84,gbr)
 	mov.l	@(36,gbr),r0
 	shll2	r0
 	shll2	r0
+	cmp/eq	r2,r0
+	bf/s	.gb1
 	add	r1,r0
-	mov.l	r0,@(88,gbr)
+	mov	#0,r0
+.gb1:	mov.l	r0,@(88,gbr)
 	mov.l	@(40,gbr),r0
 	shll2	r0
 	shll2	r0
+	cmp/eq	r2,r0
+	bf/s	.gb2
 	add	r1,r0
-	mov.l	r0,@(92,gbr)
+	mov	#0,r0
+.gb2:	mov.l	r0,@(92,gbr)
 	mov.l	@(44,gbr),r0
 	shll2	r0
 	shll2	r0
-	mov.l	.mem,r6
-	add	r0,r6
+	cmp/eq	r2,r0
+	bf/s	.gb3
 	add	r1,r0
-	mov.l	r0,@(96,gbr)
+	mov	#0,r0
+.gb3:	mov.l	r0,@(96,gbr)
 	mov.l	.memss,r5
+	mov	r5,r6
+	add	r0,r6
 	rts
-	nop
+	mov.l	@r15+,r2
+! a segment's bases: r0 = its value << 2 (shifted twice more here) -> r1 = its own base (v33_mem + s << 4, or page E's
+! array for 0xE000 - a segment that only overlaps page E is not seen in the game: docs/12), r0 = sb = r1 - _gen_ssb
+_gen_sbase:
+	shll2	r0
+	mov.l	.ke0000,r1
+	cmp/eq	r1,r0
+	bt	.sbe
+	mov.l	.mem,r1
+	add	r0,r1
+	mov.l	.memss,r0
+	neg	r0,r0
+	rts
+	add	r1,r0
+.sbe:	mov.l	.memss,r1
+	rts
+	mov	#0,r0
 ! a generated function by PS:IP (an indirect call): r4 = IP, r3 = PS -> r1 = its A_ entry, or 0. Uses r0-r2.
 ! (shgen.py's table _gen_ftab: 2048 slots + 64 spare, the hash (IP >> 1) ^ (PS >> 8), the empty key 0xFFFFFFFF)
 _gen_find:
@@ -302,5 +332,6 @@ _gen_setpsw:
 .k800:	.word	0x0800
 	.align	2
 .mem:	.long	_v33_mem
-.memss:	.long	_v33_mem+0xe0000
-.m0e:	.long	-0xe0000
+.memss:	.long	_gen_ssb
+.ke0000:	.long	0xe0000
+.sbk:	.long	_gen_sbk
