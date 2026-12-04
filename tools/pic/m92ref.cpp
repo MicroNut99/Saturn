@@ -224,6 +224,7 @@ int main(int argc, char **argv)
 		pack(); sc = (sc_out *)calloc(1, sizeof(sc_out));
 		sc->tcell = (uint8_t *)calloc(SC_TCELLS, 32); sc->scell = (uint8_t *)calloc(SC_SCELLS, 128);
 		for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) sc->nbg[n].name[m] = (uint32_t *)calloc(64 * 64, 4);
+		if (getenv("M92_SRC")) for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) sc->nbg[n].src[m] = (uint32_t *)calloc(64 * 64, 4);   // (names made again only where changed)
 		sc_init(sc);
 	}
 	// MAME's picture at a frame's end (capture.lua's frame_<n>) is the one drawn during the frame before (its screen

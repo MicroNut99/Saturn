@@ -98,6 +98,7 @@ static void vdp_init(void)
 
 /* ---- the picture (the slave) */
 #define V33MEM ((const uint8_t *)NC(GM_V33))
+#define V33MEMC ((const uint8_t *)GM_V33)
 static struct sc_out SC;
 static struct sc_in IN;
 static void upload(void)
@@ -136,35 +137,52 @@ static void upload(void)
 	}
 	c[0] = 0x8000;
 }
+/* (the slave's own free-running timer, the clock / 128) */
+static uint16_t frt(void) { uint8_t h = *(volatile uint8_t *)0xfffffe12; return (uint16_t)(h << 8 | *(volatile uint8_t *)0xfffffe13); }
+uint32_t sc_prof_clock(void) { return frt(); }
+extern uint32_t sc_prof[8];
 static void slave_main(void)
 {
+	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);
 	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); *(volatile uint32_t *)NC(&gm_stat[14]) = sp; }   /* (which CPU: its stack) */
 	const uint8_t *g = (const uint8_t *)GM_G_AT;
 	uint32_t nt = *(const uint32_t *)(g + 4), ns = *(const uint32_t *)(g + 8);
 	IN.tidx = (const uint16_t *)(g + 16); IN.sidx = IN.tidx + 65536;
 	IN.tiles = g + 16 + 2 * (65536 + 32768);
 	IN.soff = (const uint32_t *)(IN.tiles + nt * 32); IN.sprs = (const uint8_t *)(IN.soff + ns);
-	sc_tables((uint32_t *)NC(GM_HT_KEY), (uint16_t *)NC(GM_HT_CELL), (int16_t *)NC(GM_SCODE));
+	sc_tables((uint32_t *)GM_HT_KEY, (uint16_t *)GM_HT_CELL);   /* (the slave's alone: through its cache) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
+	/* (what each name was made from - names made again only where the M92's map changed: the slave's alone, through
+	   its cache; its purge each frame is for the V33's VRAM, these are written through) */
+	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].src[m] = (uint32_t *)GM_SRC(n, m);
 	sc_init(&SC);
 	uint32_t done = 0;
 	for (;;) {
-		*(volatile uint32_t *)NC(&gm_stat[13]) += 1;            /* (the slave alive) */
 		uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
 		if (f == done) continue;
 		done = f;
 		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
 		IN.nseg = fr->nseg > 8 ? 8 : fr->nseg;
 		for (int i = 0; i < IN.nseg; i++) { IN.seg[i].y0 = fr->seg[i].y0; IN.seg[i].y1 = fr->seg[i].y1; for (int j = 0; j < 16; j++) IN.seg[i].ports[j] = fr->seg[i].ports[j]; }
-		IN.vram = (const uint16_t *)(V33MEM + 0xd0000); IN.pal = (const uint16_t *)(V33MEM + 0xf8800); IN.sbuf = (const uint16_t *)(V33MEM + 0xf8000);
+		*(volatile uint8_t *)0xfffffe92 = (uint8_t)(*(volatile uint8_t *)0xfffffe92 | 0x10);   /* (the slave's cache purged: the V33's memory read through it, fresh) */
+		IN.vram = (const uint16_t *)(V33MEMC + 0xd0000); IN.pal = (const uint16_t *)(V33MEMC + 0xf8800); IN.sbuf = (const uint16_t *)(V33MEMC + 0xf8000);
 		const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
 		IN.sprite_list = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
+		uint16_t t0 = frt();
 		sc_frame(&SC, &IN);
+		uint16_t t1 = frt();
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
 		while (*(volatile uint32_t *)NC(&gm_vbl) == v) ;       /* (the upload in the vblank) */
+		uint16_t t2 = frt();
 		upload();
-		gm_stat[1]++; gm_stat[6] = gm_stat[1] >> 6; gm_stat[2] = (uint32_t)SC.ncmd; gm_stat[3] = (uint32_t)SC.tnew; gm_stat[4] = (uint32_t)SC.snew;
+		uint16_t t3 = frt();
+		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
+		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
+		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
+		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
+		gm_stat[5] = (uint32_t)(uint16_t)(t1 - t0) * 128; gm_stat[15] = (uint32_t)(uint16_t)(t3 - t2) * 128;   /* (cycles: convert, upload) */
+		gm_stat[1]++; { static uint32_t sn; sn += (uint32_t)SC.snew; gm_stat[6] = (uint32_t)SC.ncmd << 20 | (sn & 0xfffff); } gm_stat[13] = (uint32_t)SC.snew << 16 | (uint32_t)SC.tnew;
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
 }
@@ -193,7 +211,7 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V1");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V2");
 	int len = 0;
 	jo_printf(2, 3, "READING PRG.BIN");
 	uint8_t *v = (uint8_t *)NC(GM_V33);

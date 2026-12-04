@@ -15,7 +15,7 @@
 
 #define SC_LINES 240               /* the visible lines (M92 lines 8-247) */
 #define SC_MAPS 2                  /* maps a layer (VRAM bases a frame) */
-#define SC_TCELLS 8192             /* VDP2 cells for tiles (8 x 8, 32 bytes): 256 KB */
+#define SC_TCELLS 4096             /* VDP2 cells for tiles (8 x 8, 32 bytes): 128 KB */
 #define SC_SCELLS 2048             /* VDP1 cells for sprites (16 x 16, 128 bytes): 256 KB */
 #define SC_MAXCMD 2048
 
@@ -40,7 +40,15 @@ struct sc_layer {
 	uint32_t *name[SC_MAPS];           /* (the caller's: 64 x 64 2-word pattern names each - VDP2 VRAM on the Saturn):
 	                                      VF 31, HF 30, special priority 29, palette 22-16, cell 14-0 */
 	uint8_t base[SC_MAPS]; int nmap;   /* the VRAM base each map shows */
+	uint32_t *src[SC_MAPS];            /* (the caller's, optional: 64 x 64 a map, what each name was made from - the
+	                                      M92's attribute << 16 | code word, 0xFFFFFFFF none yet. With them a name is
+	                                      made again only when its entry changed, and the tile cells are kept by
+	                                      reference counts instead of by the frame that used them; all four layers
+	                                      have them or none) */
 	struct sc_line line[SC_LINES];
+	/* (with src: each map row's last look - the columns shown, the base and two checksums of their entries; a row
+	   whose look is the same is not gone through again) */
+	uint32_t sig[SC_MAPS][64][3];
 	uint8_t prio, special, opaque;     /* priority number; special priority per dot (codes 8-15); colour 0 drawn */
 };
 struct sc_cmd { int16_t x, y; uint16_t colr; uint16_t cell; uint8_t flip; };   /* colr: priority bit 14, colour bank */
@@ -62,8 +70,8 @@ struct sc_out {
 
 /* sc_init: the caller sets tcell, scell and every layer's name[] after it (sc_init clears the rest) */
 void sc_init(struct sc_out *o);
-/* (optional, before sc_init: the tile cache's hash table - 16,384 keys and cells - and the sprite code -> cell table,
-   32,768 entries, in memory of the caller's; NULL: satconv's own arrays) */
-void sc_tables(uint32_t *key, uint16_t *cell, int16_t *scell);
+/* (optional, before sc_init: the caches' hash table - 8,192 keys and cells - in memory of the caller's; NULL:
+   satconv's own arrays) */
+void sc_tables(uint32_t *key, uint16_t *cell);
 void sc_frame(struct sc_out *o, const struct sc_in *in);
 #endif

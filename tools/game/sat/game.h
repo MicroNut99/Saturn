@@ -21,9 +21,10 @@ uint32_t gm_diag(int k);                           /* (glue.c: 0 the M92 frames 
    graphics pack after it */
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025B0000u
-/* satconv's tables in the V33's memory where the game has nothing (its 1 MB: C0000-CFFFF is unused by R-Type Leo, the
-   page E copy E0000-EFFFF too - page E is in RAM-H - and F0000-F7FFF) */
-#define GM_HT_KEY (GM_V33 + 0xE0000u)              /* 16,384 x 4 */
-#define GM_HT_CELL (GM_V33 + 0xF0000u)             /* 16,384 x 2 */
-#define GM_SCODE (GM_V33 + 0xC0000u)               /* 32,768 x 2 */
+/* satconv's hash table in the cart after the graphics; what each map name was made from (4 layers x 2 maps x 16 KB)
+   in the V33's memory where R-Type Leo has nothing: C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in
+   RAM-H) */
+#define GM_HT_KEY 0x027E0000u                      /* 8,192 x 4 */
+#define GM_HT_CELL 0x027E8000u                     /* 8,192 x 2 */
+#define GM_SRC(n, m) (GM_V33 + ((n) < 2 ? 0xC0000u : 0xE0000u) + (((n) & 1) * 2 + (m)) * 0x4000u)
 #endif

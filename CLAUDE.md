@@ -57,5 +57,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    `gamelog.lua` + `snaphash` log MAME's whole run, `ghost.cpp` checks the translation against it on `m92m.c`;
    `COVOUT=` adds code the coverage missed; `nec_c.py` = MAME's core in C). docs/18: game build V1
    (`tools/game/sat/build.sh <jo> <roms> <prefix> <data> <hot list>`, `pack_game.py` for PRG.BIN / G.BIN; `HEAP=8192`):
-   in Ymir boot, title, attract demo. Kit `work_claude\game_v1`. Next: the console; the picture every frame.
+   in Ymir boot, title, attract demo. Kit `work_claude\game_v1`. docs/19: game V2, the picture every frame (satconv
+   converts only what changed: rows by checksum, `src[]`, 41 columns): 6,908 pictures of 7,144 frames in the console
+   model. Kit `work_claude\game_v2`. Next: the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.
