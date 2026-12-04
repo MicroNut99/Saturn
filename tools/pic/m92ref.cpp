@@ -1,0 +1,195 @@
+// m92ref.cpp - R-Type Leo Saturn step 3 (docs/14): MAME 0.264's M92 picture (m92_v.cpp, tilemap.cpp, drawgfx's
+// prio_transpen) re-done from tools/pic/capture.lua's video state, to check that the capture holds everything the
+// picture needs. The same frames are then drawn the Saturn's way and compared with these.
+//   m92ref <rom folder> <capture folder> [frames] [out.ppm]: per frame, the pixels that differ from MAME's.
+// The ROMs are the owner's (never in the repository).
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include "m92state.h"
+
+static std::vector<uint8_t> load(const std::string &p)
+{
+	FILE *f = fopen(p.c_str(), "rb"); if (!f) { fprintf(stderr, "m92ref: no %s\n", p.c_str()); exit(2); }
+	std::vector<uint8_t> v; uint8_t b[65536]; size_t n;
+	while ((n = fread(b, 1, sizeof b, f)) > 0) v.insert(v.end(), b, b + n);
+	fclose(f); return v;
+}
+
+// the graphics, decoded once: tiles 8x8 and sprites 16x16, a byte a pixel (MAME's charlayout / spritelayout: four
+// planes, one ROM each, the last ROM the highest bit; a byte's 0x80 the leftmost pixel)
+static std::vector<uint8_t> tiles, sprs;   // 65536 x 64, 32768 x 256
+static void decode(const std::string &rd)
+{
+	const char *tn[4] = { "rtl_-c0-.ic9", "rtl_-c1-.ic10", "rtl_-c2-.ic11", "rtl_-c3-.ic12" };
+	const char *sn[4] = { "rtl_-000-.ic38", "rtl_-010-.ic39", "rtl_-020-.ic40", "rtl_-030-.ic41" };
+	std::vector<uint8_t> t[4], s[4];
+	for (int i = 0; i < 4; i++) { t[i] = load(rd + "/" + tn[i]); s[i] = load(rd + "/" + sn[i]); }
+	tiles.assign(65536 * 64, 0); sprs.assign(32768 * 256, 0);
+	for (int c = 0; c < 65536; c++)
+		for (int y = 0; y < 8; y++)
+			for (int x = 0; x < 8; x++) {
+				int v = 0;
+				for (int p = 0; p < 4; p++) v |= ((t[p][c * 8 + y] >> (7 - x)) & 1) << p;
+				tiles[c * 64 + y * 8 + x] = (uint8_t)v;
+			}
+	for (int c = 0; c < 32768; c++)
+		for (int y = 0; y < 16; y++)
+			for (int x = 0; x < 16; x++) {
+				int v = 0, byte = c * 32 + y + (x >= 8 ? 16 : 0), bit = 7 - (x & 7);
+				for (int p = 0; p < 4; p++) v |= ((s[p][byte] >> bit) & 1) << p;
+				sprs[c * 256 + y * 16 + x] = (uint8_t)v;
+			}
+}
+
+// the screen bitmap (512 x 256, MAME's: visible x 80-399, y 8-247), the priority bitmap
+static uint16_t bmp[256][512];
+static uint8_t pri[256][512];
+
+static void draw_layer(const M92State &st, int L, int y0, int y1, int pass)
+{
+	uint16_t mc = st.master(L);
+	if (mc & 0x10) return;                                    // (disabled)
+	bool wide = mc & 4;
+	int W = wide ? 1024 : 512, TW = wide ? 128 : 64;
+	int base = (mc & 3) * 0x2000;
+	int dx = 2 * L - (wide ? 256 : 0), dy = -128;
+	uint16_t fgmask[3] = { 0xffff, 0x00ff, 0x0001 }, bgmask[3];
+	bgmask[0] = L == 2 ? 0x0000 : 0x0001; bgmask[1] = L == 2 ? 0xff00 : 0xff01; bgmask[2] = L == 2 ? 0xfffe : 0xffff;
+	int scrolly = st.pf(L, 0), scrollx = st.pf(L, 2);
+	bool rows = mc & 0x40;
+	for (int sy = y0; sy <= y1; sy++) {
+		int ty = (sy - dy + scrolly) & 511;
+		int sx_ = rows ? st.vram[(0xf400 + 0x400 * L) / 2 + ty] : scrollx;
+		for (int sx = 80; sx <= 399; sx++) {
+			int tx = (sx - dx + sx_) & (W - 1);
+			int ti = (ty >> 3) * TW + (tx >> 3);
+			int w = (2 * ti + base) & 0x7fff;
+			uint16_t attr = st.vram[(w + 1) & 0x7fff];
+			int code = (st.vram[w] + ((attr & 0x8000) << 1)) & 0xffff;
+			int fx = (attr >> 9) & 1, fy = (attr >> 10) & 1;
+			int px = tx & 7, py = ty & 7;
+			if (fx) px = 7 - px;
+			if (fy) py = 7 - py;
+			int pen = tiles[code * 64 + py * 8 + px];
+			int grp = (attr & 0x100) ? 2 : (attr & 0x80) ? 1 : 0;
+			uint16_t m = pass ? fgmask[grp] : bgmask[grp];
+			if ((m >> pen) & 1) continue;
+			bmp[sy][sx] = (uint16_t)((attr & 0x3f) * 16 + pen);
+			pri[sy][sx] |= (uint8_t)pass;
+		}
+	}
+}
+
+static void draw_sprites(const M92State &st, int y0, int y1)
+{
+	const uint16_t *src = st.sbuf;
+	for (int layer = 0; layer < 8; layer++)
+		for (int offs = 0; offs < st.sprite_list;) {
+			int x = src[offs + 3] & 0x1ff, y = src[offs + 0] & 0x1ff;
+			int code = src[offs + 1], color = src[offs + 2] & 0x3f;
+			int pm = (~src[offs + 2] >> 6) & 2;
+			int cur = (src[offs + 0] >> 13) & 7;
+			int flipx = (src[offs + 2] >> 8) & 1, flipy = (src[offs + 2] >> 9) & 1;
+			int ncol = 1 << ((src[offs + 0] >> 11) & 3), nrow = 1 << ((src[offs + 0] >> 9) & 3);
+			offs += 4 * ncol;
+			if (layer != cur) continue;
+			x = (x - 16) & 0x1ff; y = 384 - 16 - y;
+			if (flipx) x += 16 * (ncol - 1);
+			for (int col = 0; col < ncol; col++) {
+				int s = 8 * col;
+				if (!flipy) s += nrow - 1;
+				for (int row = 0; row < nrow; row++) {
+					int c = (code + s) & 0x7fff;
+					for (int k = 0; k < 2; k++) {
+						int ox = x - 512 * k, oy = y - row * 16;
+						for (int py = 0; py < 16; py++) {
+							int sy = oy + py;
+							if (sy < y0 || sy > y1) continue;
+							for (int pxx = 0; pxx < 16; pxx++) {
+								int sx = ox + pxx;
+								if (sx < 80 || sx > 399) continue;
+								int gx = flipx ? 15 - pxx : pxx, gy = flipy ? 15 - py : py;
+								int pen = sprs[c * 256 + gy * 16 + gx];
+								if (!pen) continue;
+								// (drawgfx's prio_transpen: the mask's bit 31 always on - a pixel another sprite has
+								// covered, 31, keeps it: the first sprite drawn is in front)
+								if (((1u << (pri[sy][sx] & 0x1f)) & ((uint32_t)pm | 0x80000000u)) == 0) bmp[sy][sx] = (uint16_t)(color * 16 + pen);
+								pri[sy][sx] = 31;
+							}
+						}
+					}
+					s += flipy ? 1 : -1;
+				}
+				x += flipx ? -16 : 16;
+			}
+		}
+}
+
+static void update(const M92State &st, int y0, int y1)      // (MAME's screen_update_m92 on lines y0-y1)
+{
+	if (y0 > y1) return;
+	for (int y = y0; y <= y1; y++) for (int x = 0; x < 512; x++) { bmp[y][x] = 0; pri[y][x] = 0; }
+	const char *only = getenv("M92_ONLY");     // (a debugging aid: "s" sprites only, "0".."2" one playfield)
+	for (int L = 2; L >= 0; L--) if (!only || only[0] == '0' + L) { draw_layer(st, L, y0, y1, 0); draw_layer(st, L, y0, y1, 1); }
+	if (!only || only[0] == 's') draw_sprites(st, y0, y1);
+}
+
+static inline uint32_t rgb(const M92State &st, int i)
+{
+	uint16_t c = st.pal[i & 0x3ff];
+	int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+	r = (r << 3) | (r >> 2); g = (g << 3) | (g >> 2); b = (b << 3) | (b >> 2);
+	return (uint32_t)(r << 16 | g << 8 | b);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc < 3) { fprintf(stderr, "m92ref <roms> <capture> [frames] [out.ppm]\n"); return 2; }
+	decode(argv[1]);
+	std::string cd = argv[2];
+	int nf = argc > 3 ? atoi(argv[3]) : 4;
+	M92State st; st.load_start(cd + "/start.bin");
+	M92Writes wr; wr.load(cd + "/writes.bin");
+	int bad_total = 0;
+	// MAME's picture at a frame's end (capture.lua's frame_<n>) is the one drawn during the frame before (its screen
+	// keeps two bitmaps), in pen numbers made colours with the palette as it is then: frame_<n> is compared with what
+	// the writes of frame n - 1 drew, coloured with the palette after frame n's writes
+	static uint16_t prev[256][512]; bool have = false;
+	for (int n = 1; n <= nf; n++) {
+		// the frame's lines: at each line's start the raster position is compared (MAME's scanline timer); a match, and
+		// line 248 (the VBLANK), draw the lines since the last one with the state as it is then
+		int last = 0;
+		for (int line = 0; line <= 248; line++) {
+			wr.apply_until(st, n, line * 512);
+			if (line == 248) { update(st, last, 247); last = 248; break; }
+			if (line == st.raster()) { update(st, last, line); last = line + 1; }
+		}
+		wr.apply_frame_end(st, n);
+		if (have) {
+			auto px = load(cd + "/frame_" + std::to_string(n) + ".rgb");
+			int w = px[0] | px[1] << 8, h = px[2] | px[3] << 8, bad = 0;
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++) {
+					const uint8_t *p = &px[4 + 4 * (y * w + x)];
+					uint32_t m = (uint32_t)(p[2] << 16 | p[1] << 8 | p[0]);
+					if (m != rgb(st, prev[y + 8][x + 80])) bad++;
+				}
+			printf("frame %d: %d of %d pixels differ\n", n, bad, w * h);
+			bad_total += bad;
+			if (argc > 4 && n == nf) {
+				FILE *f = fopen(argv[4], "wb"); fprintf(f, "P6\n%d %d\n255\n", w * 2, h);
+				for (int y = 0; y < h; y++) {
+					for (int x = 0; x < w; x++) { uint32_t c = rgb(st, prev[y + 8][x + 80]); fputc(c >> 16, f); fputc(c >> 8 & 255, f); fputc(c & 255, f); }
+					for (int x = 0; x < w; x++) { const uint8_t *p = &px[4 + 4 * (y * w + x)]; fputc(p[2], f); fputc(p[1], f); fputc(p[0], f); }
+				}
+				fclose(f);
+			}
+		}
+		memcpy(prev, bmp, sizeof prev); have = true;
+	}
+	return bad_total ? 1 : 0;
+}
