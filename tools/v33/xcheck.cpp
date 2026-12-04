@@ -79,7 +79,8 @@ static long n_fallback = 0;
 extern "C" {
 uint8_t rb(uint32_t a) { return bus.read_byte(a); }
 unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out;
-void wb(uint32_t a, uint8_t d) { v33_st_wb++; if ((a & 0xfffff) < 0xc0000 || (a & 0xfffff) >= 0xffff0 || a >= 0x100000) v33_st_wb_out++; bus.write_byte(a, d); }
+static FILE *wrlog_f() { static FILE *f = getenv("WRLOG") ? fopen(getenv("WRLOG"), "w") : nullptr; return f; }   // (WRLOG=<file>: every V33 memory write, to find where two builds part)
+void wb(uint32_t a, uint8_t d) { if (wrlog_f()) fprintf(wrlog_f(), "%05x %02x\n", a & 0xfffff, d); v33_st_wb++; if ((a & 0xfffff) < 0xc0000 || (a & 0xfffff) >= 0xffff0 || a >= 0x100000) v33_st_wb_out++; bus.write_byte(a, d); }
 static struct st_print { ~st_print() { if (getenv("STATS")) fprintf(stderr, "stats: rw %lu (odd %lu), ww %lu (odd %lu), byte writes %lu (outside the RAM %lu)\n", v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out); } } st_print_;
 uint16_t io_rw(uint32_t p) { return bus.io_rw(p); }
 uint8_t io_rb(uint32_t p) { return bus.io_rb(p); }
@@ -181,7 +182,7 @@ static uint8_t sh_rd8(uint32_t a) {
 static void sh_wr8(uint32_t a, uint8_t v) {
 	if (v33_e_at && a - v33_e_at < 0x10000) { bus.write_byte(0xe0000 + ((a - v33_e_at) ^ 1), v); return; }
 	if (a - SH_BASE < SH_SIZE) { shmem[a - SH_BASE] = v; return; }
-	if (a - V33_AT < 0x110000) { bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v); return; }
+	if (a - V33_AT < 0x110000) { if (wrlog_f()) fprintf(wrlog_f(), "%05x %02x\n", ((a - V33_AT) ^ 1) & 0xfffff, v); bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v); return; }
 	fprintf(stderr, "xcheck: the SH-2 wrote %08x (PC %08x)\n", a, sh.PC); exit(3);
 }
 #endif
@@ -384,6 +385,7 @@ int main(int argc, char **argv)
 			irq_sched.push_back({k, vec});
 		}
 		v33_stop_at = tr.size();
+		if (getenv("STOPAT") && strtoull(getenv("STOPAT"), 0, 0) < v33_stop_at) v33_stop_at = strtoull(getenv("STOPAT"), 0, 0);   // (STOPAT=<n>: end early - to find where two builds part)
 		if (getenv("POLLOG")) pollog = fopen(getenv("POLLOG"), "w");
 		v33_tables();
 		v33_no_funcs = !getenv("FUNC");
@@ -412,6 +414,7 @@ int main(int argc, char **argv)
 		uint32_t h = 2166136261u;
 		for (int i = 0xd0000; i < 0xf9000; i++) { h ^= bus.mem[i]; h *= 16777619u; }
 		if (pollog) { fprintf(pollog, "mem %08x io %zu\n", h, bus.io_i); fclose(pollog); }
+		if (getenv("MEMDUMP")) { FILE *f = fopen(getenv("MEMDUMP"), "wb"); fwrite(bus.mem, 1, 0x100000, f); fclose(f); }   // (MEMDUMP=<file>: the V33's 1 MB at the end)
 		long frames = 0; for (auto &e : bus.io) if (e.k == 'F') frames++;
 		auto last = load(C + "/mem_" + std::to_string(frames) + ".bin", 0x21000);
 		long diff = 0; unsigned first = 0;

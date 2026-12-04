@@ -766,6 +766,7 @@ def func_info(dec, blocks, pre):
     return dict(fentry=fentry, ind_t=ind_t, ret_t=ret_t, alt_ret=alt_ret, regions=regions, pseudo=pseudo, key=key, flow=flow)
 
 FI = [None]
+ANALYSIS = [None]
 
 def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     """each V33 subroutine as one C function F_<linear>_<ps>(): its blocks as labels, jumps inside it as gotos, a call as
@@ -775,6 +776,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     sets v33_unwind and returns; every caller then returns too, up to v33_run(), which goes on from the state's PS:IP."""
     fi = FI[0]
     fentry, ind_t, alt_ret, regions, pseudo = fi['fentry'], fi['ind_t'], fi['alt_ret'], fi['regions'], fi['pseudo']
+    ANALYSIS[0] = dict(dec=dec, blocks=blocks, entry=entry, live_in=live_in, use=use, irqpt=irqpt, fi=fi, idle=IDLE)   # (shgen.py, docs/12)
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     o.write('\n/* the subroutines */\n')
