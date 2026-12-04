@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <cstdlib>
 #include <map>
+#include <algorithm>
 #include "sh2sim.h"
 
 extern "C" {
@@ -43,6 +44,8 @@ static std::vector<u8> load(const std::string &p, size_t need = 0)
 }
 
 struct io_ev { char k; unsigned port, mask, data; };
+extern "C" { extern uint64_t v33_icount; }
+static uint64_t v33_icount_ext(); static unsigned v33_ps_ext(); static unsigned v33_ip_ext();
 struct m92_bus : v33_bus {
 	u8 mem[0x100000];
 	std::vector<io_ev> io; size_t io_i = 0;
@@ -51,6 +54,7 @@ struct m92_bus : v33_bus {
 	u8 read_byte(offs_t a) override { return mem[a & 0xfffff]; }
 	void write_byte(offs_t a, u8 d) override { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; mem[a] = d; }
 	const io_ev *next(char k, unsigned port) {
+		if (getenv("IOTRACE")) fprintf(stderr, "io %c %02x at icount %llu ip %04x:%04x\n", k, port, (unsigned long long)v33_icount_ext(), v33_ps_ext(), v33_ip_ext());
 		while (io_i < io.size() && io[io_i].k == 'F') io_i++;
 		if (io_i >= io.size()) { if (bad_io++ < 10) fprintf(stderr, "xcheck: %c %02x past the log's end\n", k, port); return nullptr; }
 		const io_ev *e = &io[io_i++];
@@ -78,6 +82,48 @@ void io_wb(uint32_t p, uint8_t d) { bus.io_wb(p, d); }
 // the state between the translated code's struct and MAME's core
 static void to_core() { core->put_state(&v33); }
 static void from_core() { core->get_state(&v33); }
+// POLICY=1 / FUNC=1: the interrupts as the Saturn takes them - at the first block with no live flag once MAME's trace
+// had taken one (by instruction count) - and the window's end by count. POLICY runs blocks (the reference), FUNC the
+// subroutines (v33_run); both write POLLOG (the state at each interrupt and at the end) to be compared.
+extern "C" {
+uint64_t v33_icount, v33_stop_at = ~0ull;
+void v33_tables(void);
+void v33_run(int (*stop)(void));
+extern int v33_no_funcs;
+}
+static std::vector<std::pair<uint64_t, int>> irq_sched; static size_t irq_i = 0;
+static FILE *pollog;
+static void pol_note(const char *what) {
+	if (!pollog) return;
+	fprintf(pollog, "%s %llu", what, (unsigned long long)v33_icount);
+	for (int i = 0; i < 8; i++) fprintf(pollog, " %04x", v33.w[i]);
+	for (int i = 0; i < 4; i++) fprintf(pollog, " %04x", v33.s[i]);
+	fprintf(pollog, " %04x\n", v33.ip);
+}
+extern "C" int v33_irq_due(void) { static int dbgn = 0; if (getenv("DBGIRQ") && irq_i < irq_sched.size() && irq_sched[irq_i].first <= v33_icount && dbgn++ < 5) fprintf(stderr, "pending? icount %llu IF %d ni %d ip %04x:%04x\n", (unsigned long long)v33_icount, v33.IF, v33.no_int, v33.s[1], v33.ip); return irq_i < irq_sched.size() && irq_sched[irq_i].first <= v33_icount; }
+extern "C" int v33_irq_vector(void) { pol_note("irq"); bus.vector = irq_sched[irq_i].second; irq_i++; return bus.vector; }
+static std::map<uint32_t, long> disp_n; static std::map<int, long> exit_n;
+extern "C" void v33_dispatch_note(uint16_t ps, uint16_t ip, int line) { if (getenv("DISPLOG")) { disp_n[(uint32_t)ps << 16 | ip]++; exit_n[line]++; } }
+static int pol_stop(void) { return v33_icount >= v33_stop_at; }
+// the wait loop (2 instructions a turn): its turns skipped to the first at or past the next interrupt (or the end)
+extern "C" uint16_t v33_idle_ps, v33_idle_ip;
+extern "C" void v33_idle(void) {
+	uint64_t due = irq_i < irq_sched.size() ? irq_sched[irq_i].first : v33_stop_at;
+	if (!getenv("IDLE") || due <= v33_icount) return;
+	// R-Type Leo's loop at 3078Ch (cmp word ss:[32h],2 / bnc) waits while that word is 2 or more: the main loop adds 1
+	// a turn, the frame interrupt takes 1 off
+	uint32_t a = ((uint32_t)v33.s[SS] << 4) + 0x32;
+	if ((bus.mem[a] | bus.mem[a + 1] << 8) < 2) return;
+	// the loop is two instructions: to an interrupt, whole turns past it (MAME takes it at the next turn's start); to
+	// the end of a window, whole turns short of it (the rest runs)
+	if (irq_i < irq_sched.size()) v33_icount += ((due - v33_icount + 1) / 2) * 2;
+	else v33_icount += ((due - v33_icount) / 2) * 2;
+}
+
+
+static uint64_t v33_icount_ext() { return v33_icount; }
+static unsigned v33_ps_ext() { return v33.s[1]; }
+static unsigned v33_ip_ext() { return v33.ip; }
 extern "C" void v33_fallback(uint32_t linear) {
 	(void)linear; n_fallback++;
 	to_core();
@@ -90,18 +136,18 @@ extern "C" void v33_fallback(uint32_t linear) {
 // SH=<dir with gen_sh.bin / gen_sh.sym> (tools/v33/sh_build.sh): the blocks run as the SH-2 build, on sh2sim
 static sh2sim sh;
 static std::vector<uint8_t> shmem;                      // 0x06000000.. : the program, its data, its stack
-static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x400000, V33_AT = 0x02000000;
+static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x800000, V33_AT = 0x02000000;
 static std::map<std::string, uint32_t> shsym;
 static uint32_t sh_v33, sh_page;
 static uint64_t sh_ins_blocks = 0, sh_mem_blocks = 0;
 static uint8_t sh_rd8(uint32_t a) {
 	if (a - SH_BASE < SH_SIZE) return shmem[a - SH_BASE];
-	if (a - V33_AT < 0x100000) return bus.mem[(a - V33_AT) ^ 1];    // (rt.h: the bytes of each word swapped)
+	if (a - V33_AT < 0x110000) return bus.mem[((a - V33_AT) ^ 1) & 0xfffff];    // (rt.h: the bytes of each word swapped; the first 64 KB again after 1 MB)
 	fprintf(stderr, "xcheck: the SH-2 read %08x (PC %08x)\n", a, sh.PC); exit(3);
 }
 static void sh_wr8(uint32_t a, uint8_t v) {
 	if (a - SH_BASE < SH_SIZE) { shmem[a - SH_BASE] = v; return; }
-	if (a - V33_AT < 0x100000) { bus.write_byte((a - V33_AT) ^ 1, v); return; }
+	if (a - V33_AT < 0x110000) { bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v); return; }
 	fprintf(stderr, "xcheck: the SH-2 wrote %08x (PC %08x)\n", a, sh.PC); exit(3);
 }
 static void put16(uint32_t a, uint16_t v) { sh_wr8(a, v >> 8); sh_wr8(a + 1, (uint8_t)v); }
@@ -124,6 +170,8 @@ static void state_from_sh() {
 	v33.ZeroVal = get32(b + 40); v33.CarryVal = get32(b + 44); v33.ParityVal = get32(b + 48);
 	v33.TF = sh_rd8(b + 52); v33.IF = sh_rd8(b + 53); v33.DF = sh_rd8(b + 54); v33.MF = sh_rd8(b + 55); v33.no_int = sh_rd8(b + 56);
 }
+static void sh_func_irq();
+static void sh_func_idle();
 static void sh_trap(int n) {
 	uint32_t a = sh.R[4], d = sh.R[5];
 	switch (n) {
@@ -133,8 +181,65 @@ static void sh_trap(int n) {
 	case 4: bus.io_ww(a, (uint16_t)d); break;
 	case 5: bus.io_wb(a, (uint8_t)d); break;
 	case 6: state_from_sh(); v33_fallback(a); state_to_sh(); break;
+	case 7: sh_func_irq(); break;       // (SHF) v33_irq_vector
+	case 8: sh_func_idle(); break;      // (SHF) v33_idle
 	default: fprintf(stderr, "xcheck: TRAPA #%d\n", n); exit(3);
 	}
+}
+// SHF=<dir> (with FUNC=1; sh_build.sh with FUNC=1): v33_run and the subroutines run as the SH-2 build, on sh2sim.
+// The SH-2 counts the V33 instructions (32 bits); the host sets the count of the next interrupt (_v33_irq_at) and
+// skips the wait loop's turns (_v33_icount). The SH-2's instructions are kept per interrupt: SHLOG=<file> writes
+// "<vector> <V33 instructions> <SH-2 instructions>" at each interrupt (the frame: from one vblank to the next).
+static void sh_func_irq();
+static void sh_func_idle();
+static FILE *shlog;
+static uint64_t shf_last_ins, shf_last_icount;
+static uint32_t sym(const char *n) { auto it = shsym.find(n); if (it == shsym.end()) { fprintf(stderr, "xcheck: no %s in the SH-2 build\n", n); exit(2); } return it->second; }
+static void shf_set_irq_at() { put32(sym("_v33_irq_at"), irq_i < irq_sched.size() ? (uint32_t)irq_sched[irq_i].first : 0xffffffffu); }
+static void sh_func_irq() {
+	v33_icount = get32(sym("_v33_icount")); state_from_sh();
+	int vec = v33_irq_vector();
+	if (shlog) { fprintf(shlog, "%d %llu %llu\n", vec, (unsigned long long)(v33_icount - shf_last_icount), (unsigned long long)(sh.n_ins - shf_last_ins)); }
+	shf_last_ins = sh.n_ins; shf_last_icount = v33_icount;
+	sh.R[0] = (uint32_t)vec; shf_set_irq_at();
+}
+static void sh_func_idle() {
+	v33_icount = get32(sym("_v33_icount")); state_from_sh();
+	v33_idle();
+	put32(sym("_v33_icount"), (uint32_t)v33_icount);
+}
+static bool sh_load(const std::string &d);
+static void sh_func_run(const char *d) {
+	if (!sh_load(d)) { fprintf(stderr, "xcheck: no SH-2 build in %s\n", d); exit(2); }
+	if (getenv("SHLOG")) shlog = fopen(getenv("SHLOG"), "w");
+	state_to_sh();
+	put32(sym("_v33_icount"), 0); put32(sym("_v33_stop_at"), (uint32_t)v33_stop_at); shf_set_irq_at();
+	put16(sym("_v33_idle_ps"), v33_idle_ps); put16(sym("_v33_idle_ip"), v33_idle_ip);
+	sh.call(sym("_v33_tables"));
+	uint64_t i0 = sh.n_ins, m0 = sh.n_mem; shf_last_ins = i0;
+	std::vector<uint32_t> prof;
+	if (getenv("SHPROF")) { prof.assign(SH_SIZE / 2, 0); sh.prof = prof.data(); sh.prof_base = SH_BASE; sh.prof_n = SH_SIZE / 2; }
+	sh.call(sym("_sh_run"));
+	if (getenv("SHPROF")) {      // SHPROF=<file>: the SH-2 instructions run in each function of the build ("<count> <name>")
+		std::vector<std::pair<uint32_t, std::string>> fs;
+		for (auto &kv : shsym) if (kv.second >= SH_BASE && kv.second < SH_BASE + SH_SIZE) fs.push_back({kv.second, kv.first});
+		std::sort(fs.begin(), fs.end());
+		std::vector<std::pair<uint64_t, std::string>> out;
+		for (size_t i = 0; i < fs.size(); i++) {
+			uint32_t e = i + 1 < fs.size() ? fs[i + 1].first : SH_BASE + SH_SIZE; uint64_t c = 0;
+			for (uint32_t a = fs[i].first; a < e; a += 2) c += prof[(a - SH_BASE) / 2];
+			if (c) out.push_back({c, fs[i].second});
+		}
+		std::sort(out.rbegin(), out.rend());
+		FILE *f = fopen(getenv("SHPROF"), "w"); for (auto &o : out) fprintf(f, "%llu %s\n", (unsigned long long)o.first, o.second.c_str()); fclose(f);
+		FILE *g = fopen((std::string(getenv("SHPROF")) + ".pc").c_str(), "w");
+		for (uint32_t i = 0; i < prof.size(); i++) if (prof[i]) fprintf(g, "%08x %u\n", SH_BASE + 2 * i, prof[i]);
+		fclose(g); sh.prof = nullptr;
+	}
+	state_from_sh(); v33_icount = get32(sym("_v33_icount"));
+	if (shlog) { fprintf(shlog, "end %llu %llu\n", (unsigned long long)(v33_icount - shf_last_icount), (unsigned long long)(sh.n_ins - shf_last_ins)); fclose(shlog); }
+	printf("xcheck SHF: the SH-2 ran %llu V33 instructions in %llu instructions (%llu memory accesses), %.1f a V33 instruction\n",
+	       (unsigned long long)v33_icount, (unsigned long long)(sh.n_ins - i0), (unsigned long long)(sh.n_mem - m0), (double)(sh.n_ins - i0) / std::max<uint64_t>(v33_icount, 1));
 }
 static bool sh_load(const std::string &d) {
 	auto bin = load(d + "/gen_sh.bin");
@@ -143,8 +248,8 @@ static bool sh_load(const std::string &d) {
 	FILE *f = fopen((d + "/gen_sh.sym").c_str(), "r"); char line[256];
 	while (fgets(line, sizeof line, f)) { unsigned a; char t, nm[200]; if (sscanf(line, "%x %c %199s", &a, &t, nm) == 3) shsym[nm] = a; }
 	fclose(f);
-	sh_v33 = shsym["_v33"]; sh_page = shsym["_v33_mem"];
-	put32(sh_page, V33_AT);
+	sh_v33 = shsym["_v33"]; sh_page = shsym["_v33_mem"];      // (the V33's memory: linked at V33_AT, sh_build.sh)
+	if (sh_page != V33_AT) { fprintf(stderr, "xcheck: the build's V33 memory is at %08x, not %08x\n", sh_page, V33_AT); exit(2); }
 	sh.rd8 = sh_rd8; sh.wr8 = sh_wr8; sh.trap = sh_trap;
 	memset(sh.R, 0, sizeof sh.R); sh.R[15] = SH_BASE + SH_SIZE - 16; sh.SR = 0xf0; sh.GBR = sh.VBR = sh.MACH = sh.MACL = 0;
 	return sh_v33 && sh_page;
@@ -192,6 +297,38 @@ int main(int argc, char **argv)
 		if (sscanf(line, "%x %x %x %x %x %x %x %x %x %x %x %x %x %x:", &x.r[0], &x.r[1], &x.r[2], &x.r[3], &x.r[4], &x.r[5], &x.r[6], &x.r[7], &x.r[8], &x.r[9], &x.r[10], &x.r[11], &x.r[12], &x.pc) != 14) continue;
 		tr.push_back(x); irq = false;
 	  } fclose(t); }
+	if (getenv("POLICY") || getenv("FUNC")) {
+		// the interrupts' schedule: MAME's (instruction count, vector)
+		for (size_t k = 0; k < tr.size(); k++) if (tr[k].irq) {
+			int vec = -1;
+			for (int v = 0; v < 256; v++) {
+				unsigned off = bus.mem[v * 4] | bus.mem[v * 4 + 1] << 8, seg = bus.mem[v * 4 + 2] | bus.mem[v * 4 + 3] << 8;
+				if (((seg << 4) + off) == tr[k].pc) { vec = v; break; }
+			}
+			irq_sched.push_back({k, vec});
+		}
+		v33_stop_at = tr.size();
+		if (getenv("POLLOG")) pollog = fopen(getenv("POLLOG"), "w");
+		v33_tables();
+		v33_no_funcs = !getenv("FUNC");
+		if (getenv("IDLE")) { v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; }
+		if (getenv("SHF")) sh_func_run(getenv("SHF"));
+		else v33_run(pol_stop);
+		pol_note("end");
+		if (getenv("DISPLOG")) { FILE *f = fopen(getenv("DISPLOG"), "w"); for (auto &d : disp_n) fprintf(f, "%04x:%04x %ld\n", d.first >> 16, d.first & 0xffff, d.second);
+			for (auto &e : exit_n) fprintf(f, "line %d %ld\n", e.first, e.second); fclose(f); }
+		uint32_t h = 2166136261u;
+		for (int i = 0xd0000; i < 0xf9000; i++) { h ^= bus.mem[i]; h *= 16777619u; }
+		if (pollog) { fprintf(pollog, "mem %08x io %zu\n", h, bus.io_i); fclose(pollog); }
+		long frames = 0; for (auto &e : bus.io) if (e.k == 'F') frames++;
+		auto last = load(C + "/mem_" + std::to_string(frames) + ".bin", 0x21000);
+		long diff = 0; unsigned first = 0;
+		for (int i = 0; i < 0x20000; i++) if (bus.mem[0xd0000 + i] != last[i]) { if (!diff++) first = 0xd0000 + i; }
+		for (int i = 0; i < 0x1000; i++) if (bus.mem[0xf8000 + i] != last[0x20000 + i]) { if (!diff++) first = 0xf8000 + i; }
+		printf("xcheck %s: %llu instructions, %zu of %zu interrupts taken, memory %08x, I/O %zu of %zu, %ld not translated; against MAME's memory at the end: %ld bytes off (the first at %05x)\n",
+		       getenv("FUNC") ? "FUNC" : "POLICY", (unsigned long long)v33_icount, irq_i, irq_sched.size(), h, bus.io_i, bus.io.size(), n_fallback, diff, first);
+		return 0;
+	}
 	// BLOCKS=1: a block where one starts and MAME took no interrupt inside it (checked at its end), else one instruction
 	bool use_blk = getenv("BLOCKS") && v33_blk;
 	std::unordered_map<uint32_t, const struct v33_blk *> bl;

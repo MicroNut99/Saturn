@@ -71,10 +71,10 @@ class Dec:
     # the r/m operand (MAME's GetRMByte / GetRMWord / PutbackRM...)
     def rm_read(self, modrm, w):
         if modrm >= 0xc0: return ('m_w[%d]' % (modrm & 7)) if w else ('GB(%d)' % BREG[modrm & 7])
-        self.ea(modrm); return 'rw(ea)' if w else 'rb(ea & 0xfffff)'
+        self.ea(modrm); return 'rw(ea)' if w else 'rb(V33_WRAP(ea))'
     def rm_put(self, modrm, w, val):  # after rm_read (the EA is computed)
         if modrm >= 0xc0: return ('m_w[%d] = (uint16_t)(%s);' % (modrm & 7, val)) if w else ('SB(%d, (uint8_t)(%s));' % (BREG[modrm & 7], val))
-        return ('ww(ea, (uint16_t)(%s));' % val) if w else ('wb(ea & 0xfffff, (uint8_t)(%s));' % val)
+        return ('ww(ea, (uint16_t)(%s));' % val) if w else ('wb(V33_WRAP(ea), (uint8_t)(%s));' % val)
     def rm_write_only(self, modrm, w, val):  # PutRMByte / PutRMWord (computes the EA itself)
         if modrm >= 0xc0: return self.rm_put(modrm, w, val)
         self.ea(modrm); return self.rm_put(modrm, w, val)
@@ -213,9 +213,9 @@ class Dec:
         if op == 0x9f: e('SB(1, v33_psw() & 0xff);'); return
         if op in (0xa0, 0xa1, 0xa2, 0xa3):
             addr = self.fetchw(); b = self.def_base('DS0')
-            if op == 0xa0: e('SB(0, rb((%s + 0x%04x) & 0xfffff));' % (b, addr))
+            if op == 0xa0: e('SB(0, rb(V33_WRAP(%s + 0x%04x)));' % (b, addr))
             elif op == 0xa1: e('m_w[AW] = rw(%s + 0x%04x);' % (b, addr))
-            elif op == 0xa2: e('wb((%s + 0x%04x) & 0xfffff, GB(0));' % (b, addr))
+            elif op == 0xa2: e('wb(V33_WRAP(%s + 0x%04x), GB(0));' % (b, addr))
             else: e('ww(%s + 0x%04x, m_w[AW]);' % (b, addr))
             return
         if op in (0xa8, 0xa9):
@@ -257,7 +257,7 @@ class Dec:
             e('{ uint16_t t; POPV(t); m_ip = t; POPV(t); m_s[PS] = t; } { uint32_t tmp; POPV(tmp); v33_set_psw((uint16_t)tmp); }')
             e('if (m_TF) v33_fallback(0xfffff);')
             self.kind = 'ret'; return
-        if op == 0xd7: e('SB(0, rb((%s + ((m_w[BW] + GB(0)) & 0xffff)) & 0xfffff));' % self.def_base('DS0')); return
+        if op == 0xd7: e('SB(0, rb(V33_WRAP(%s + ((m_w[BW] + GB(0)) & 0xffff))));' % self.def_base('DS0')); return
         if op in (0xe0, 0xe1, 0xe2, 0xe3):
             d = s8(self.fetch()); tgt = (self.ip + d) & 0xffff
             if op == 0xe3: e('if (m_w[CW] == 0) m_ip = 0x%04x;' % tgt)
@@ -336,19 +336,19 @@ class Dec:
         ds0, ds1 = self.def_base('DS0'), '((uint32_t)m_s[DS1] << 4)'
         w = op & 1; st = ('(-4 * m_DF + 2)' if w else '(-2 * m_DF + 1)')
         if op in (0xa4, 0xa5):
-            rd = 'rw(%s + m_w[IX])' % ds0 if w else 'rb((%s + m_w[IX]) & 0xfffff)' % ds0
-            wr = 'ww(%s + m_w[IY], (uint16_t)tmp);' % ds1 if w else 'wb((%s + m_w[IY]) & 0xfffff, (uint8_t)tmp);' % ds1
+            rd = 'rw(%s + m_w[IX])' % ds0 if w else 'rb(V33_WRAP(%s + m_w[IX]))' % ds0
+            wr = 'ww(%s + m_w[IY], (uint16_t)tmp);' % ds1 if w else 'wb(V33_WRAP(%s + m_w[IY]), (uint8_t)tmp);' % ds1
             return '{ uint32_t tmp = %s; %s m_w[IY] += %s; m_w[IX] += %s; }' % (rd, wr, st, st)
         if op in (0xa6, 0xa7):
-            s = 'rw(%s + m_w[IY])' % ds1 if w else 'rb((%s + m_w[IY]) & 0xfffff)' % ds1
-            d = 'rw(%s + m_w[IX])' % ds0 if w else 'rb((%s + m_w[IX]) & 0xfffff)' % ds0
+            s = 'rw(%s + m_w[IY])' % ds1 if w else 'rb(V33_WRAP(%s + m_w[IY]))' % ds1
+            d = 'rw(%s + m_w[IX])' % ds0 if w else 'rb(V33_WRAP(%s + m_w[IX]))' % ds0
             return '{ uint32_t src = %s; uint32_t dst = %s; %s; m_w[IY] += %s; m_w[IX] += %s; }' % (s, d, 'SUBW' if w else 'SUBB', st, st)
         if op in (0xaa, 0xab):
-            return ('{ ww(%s + m_w[IY], m_w[AW]); m_w[IY] += %s; }' % (ds1, st)) if w else ('{ wb((%s + m_w[IY]) & 0xfffff, GB(0)); m_w[IY] += %s; }' % (ds1, st))
+            return ('{ ww(%s + m_w[IY], m_w[AW]); m_w[IY] += %s; }' % (ds1, st)) if w else ('{ wb(V33_WRAP(%s + m_w[IY]), GB(0)); m_w[IY] += %s; }' % (ds1, st))
         if op in (0xac, 0xad):
-            return ('{ m_w[AW] = rw(%s + m_w[IX]); m_w[IX] += %s; }' % (ds0, st)) if w else ('{ SB(0, rb((%s + m_w[IX]) & 0xfffff)); m_w[IX] += %s; }' % (ds0, st))
+            return ('{ m_w[AW] = rw(%s + m_w[IX]); m_w[IX] += %s; }' % (ds0, st)) if w else ('{ SB(0, rb(V33_WRAP(%s + m_w[IX]))); m_w[IX] += %s; }' % (ds0, st))
         if op in (0xae, 0xaf):
-            s = 'rw(%s + m_w[IY])' % ds1 if w else 'rb((%s + m_w[IY]) & 0xfffff)' % ds1
+            s = 'rw(%s + m_w[IY])' % ds1 if w else 'rb(V33_WRAP(%s + m_w[IY]))' % ds1
             return '{ uint32_t src = %s; uint32_t dst = %s; %s; m_w[IY] += %s; }' % (s, 'm_w[AW]' if w else 'GB(0)', 'SUBW' if w else 'SUBB', st)
         raise Untranslated('string %02x' % op)
 
@@ -417,13 +417,19 @@ def translate(rom, ps, ip):
 def main():
     a = sys.argv[1:]
     rom = Rom(a[0]); out = a[1]; pre = a[2]; blocks = '--blocks' in a
+    global IDLE
+    IDLE = None
+    if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
+    if '--idle' in a: ps, ip = a[a.index('--idle') + 1].split(':'); IDLE = (int(ps, 16), int(ip, 16))   # the game's wait loop: V33_IDLE() there
     pcs = []
     for l in open(pre + '.pcs'):
         l = l.strip()
         if not l: continue
         ps, ip = l.split(':'); pcs.append((int(ps, 16), int(ip, 16)))
     o = open(out, 'w')
-    o.write('/* generated by tools/v33/xlat.py from R-Type Leo\'s program ROM: do not commit (game data) */\n#include "rt.h"\n\n')
+    o.write('/* generated by tools/v33/xlat.py from R-Type Leo\'s program ROM: do not commit (game data) */\n')
+    if SSCONST[0] is not None: o.write('#define V33_SS_CONST 0x%04x\n' % SSCONST[0])
+    o.write('#include "rt.h"\n\n')
     names = []; nfb = 0; why = {}
     for ps, ip in pcs:
         d, body = translate(rom, ps, ip)
@@ -440,6 +446,11 @@ def main():
     o.write('};\nconst int v33_n_ins = %d;\n' % len(names))
     if blocks: write_blocks(o, rom, pcs, pre)
     o.close()
+    if SSCONST[0] is not None:      # the stack segment's base as a constant (rt.h V33_SSB)
+        t = open(out).read()
+        for d in [translate(rom, ps, ip)[1] for ps, ip in pcs]:
+            if d is not None and re.search(r'm_s\[(SS|2)\]\s*=(?!=)|POPV\(m_s\[(SS|2)\]\)', d): sys.exit('xlat: --ss, but the program writes SS: ' + d)
+        open(out, 'w').write(t.replace('((uint32_t)m_s[SS] << 4)', 'V33_SSB'))
     print('xlat: %d instructions, %d to MAME\'s core' % (len(names), nfb), sorted(why.items(), key=lambda x: -x[1])[:12])
 
 # ---- what each instruction reads and writes of the state (from its C, with rt.h's macros expanded by gcc -E)
@@ -447,6 +458,7 @@ import re, subprocess, os, tempfile
 VARS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 's0', 's1', 's2', 's3', 'ip',
         'C', 'O', 'A', 'S', 'Z', 'P', 'TF', 'IF', 'DF', 'MF', 'NI']
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
+SSCONST = [None]
 CNAME = {'C': r'v33\.CarryVal', 'O': r'v33\.OverVal', 'A': r'v33\.AuxVal', 'S': r'v33\.SignVal', 'Z': r'v33\.ZeroVal', 'P': r'v33\.ParityVal',
          'TF': r'v33\.TF', 'IF': r'v33\.IF', 'DF': r'v33\.DF', 'MF': r'v33\.MF', 'NI': r'v33\.no_int', 'ip': r'v33\.ip'}   # (rt.h's names, expanded)
 def expand(bodies):
@@ -561,17 +573,7 @@ def write_blocks(o, rom, pcs, pre):
             d, body = dec[k]
             lin = ((k[0] << 4) + k[1]) & 0xfffff
             if body is None: parts.append('m_ip = 0x%04x; BLOCK_STORE_ALL; v33_fallback(0x%05x); BLOCK_LOAD_ALL;' % (k[1], lin))
-            else: parts.append('m_ip = 0x%04x; { %s }' % (d.ip, body))
-        FIELD = {'C': 'CarryVal', 'O': 'OverVal', 'A': 'AuxVal', 'S': 'SignVal', 'Z': 'ZeroVal', 'P': 'ParityVal',
-                 'TF': 'TF', 'IF': 'IF', 'DF': 'DF', 'MF': 'MF', 'NI': 'no_int', 'ip': 'ip'}
-        def ld(v):
-            if v[0] == 'w': return 'v33.w[%s] = G->w[%s];' % (v[1], v[1])
-            if v[0] == 's': return 'v33.s[%s] = G->s[%s];' % (v[1], v[1])
-            return 'v33.%s = G->%s;' % (FIELD[v], FIELD[v])
-        def st(v):
-            if v[0] == 'w': return 'G->w[%s] = v33.w[%s];' % (v[1], v[1])
-            if v[0] == 's': return 'G->s[%s] = v33.s[%s];' % (v[1], v[1])
-            return 'G->%s = v33.%s;' % (FIELD[v], FIELD[v])
+            else: parts.append('m_ip = 0x%04x; { %s }' % (d.ip, body if k == seq[-1] else body.replace('m_no_interrupt = 1;', '')))   # (no_int: the next instruction uses it up)
         order = [v for v in VARS]
         lin = ((ps << 4) + ip) & 0xfffff
         nm = 'B_%05x_%04x' % (lin, ps)
@@ -585,6 +587,171 @@ def write_blocks(o, rom, pcs, pre):
     for ps, ip, n, nm, ok, lm in names: o.write('  {0x%04x, 0x%04x, %d, %d, 0x%04x, %s},\n' % (ps, ip, n, int(ok), lm, nm))
     o.write('};\nconst int v33_n_blk = %d;\n' % len(names))
     print('xlat: %d blocks, %d instructions in them (%.1f a block), %d with no flag live at the start (interrupts there)' % (nb, ninsn, ninsn / max(nb, 1), safe))
+    write_funcs(o, dec, blocks, entry, live_in, pre, use)
+
+FIELD = {'C': 'CarryVal', 'O': 'OverVal', 'A': 'AuxVal', 'S': 'SignVal', 'Z': 'ZeroVal', 'P': 'ParityVal',
+         'TF': 'TF', 'IF': 'IF', 'DF': 'DF', 'MF': 'MF', 'NI': 'no_int', 'ip': 'ip'}
+def ld(v):        # (rt.h LDW / LDS / STW / STS: nothing where the registers stay in the global struct, V33_HYBRID)
+    if v[0] == 'w': return 'LDW(%s);' % v[1]
+    if v[0] == 's': return 'LDS(%s);' % v[1]
+    return 'v33.%s = G->%s;' % (FIELD[v], FIELD[v])
+def st(v):
+    if v[0] == 'w': return 'STW(%s);' % v[1]
+    if v[0] == 's': return 'STS(%s);' % v[1]
+    return 'G->%s = v33.%s;' % (FIELD[v], FIELD[v])
+
+def write_funcs(o, dec, blocks, entry, live_in, pre, use):
+    """each V33 subroutine as one C function F_<linear>_<ps>(): its blocks as labels, jumps inside it as gotos, a call as
+    a C call (the V33 stack still gets the return address; on return the popped address is checked), a return as a C
+    return. A jump to another subroutine's start is a tail call. An interrupt is taken (rt.h V33_IRQ_POINT) at a block
+    with no live flag. Anything unexpected (a return to another place, an indirect jump to code not in the function)
+    sets v33_unwind and returns; every caller then returns too, up to v33_run(), which goes on from the state's PS:IP."""
+    flow = []
+    for l in open(pre + '.flow'):
+        a, b = l.split(); flow.append((a, b))
+    def key(t): return tuple(int(x, 16) for x in t.split(':'))
+    fentry = set(); ind_t = {}
+    for a, b in flow:
+        bk = key(b)
+        if a in ('irq', 'start'): fentry.add(bk); continue
+        ak = key(a); d = dec.get(ak)
+        if d is None: continue
+        d = d[0]
+        if d.kind == 'ind': ind_t.setdefault(ak, set()).add(bk)
+    for k, (d, body) in dec.items():
+        if d.kind == 'call':
+            for t in d.targets:
+                if t in blocks: fentry.add(t)
+    # indirect calls: the ff /2, /3 instructions (decoded again for the ModRM field)
+    for k, (d, body) in dec.items():
+        if d.kind == 'ind' and d.op == 0xff:
+            m = d.rom.m[(((k[0] << 4) + k[1]) & 0xfffff) + (1 if d.prefix is None else 2)]
+            if (m >> 3) & 7 in (2, 3):
+                for t in ind_t.get(k, ()):
+                    if t in blocks: fentry.add(t)
+                d.indcall = True
+    fentry = set(f for f in fentry if f in blocks)
+    # where returns went (a callee that reads data after its call returns past it: the call's other return places)
+    ret_t = set()
+    for a, b in flow:
+        if a in ('irq', 'start'): continue
+        d = dec.get(key(a))
+        if d is not None and d[0].kind == 'ret': ret_t.add(key(b))
+    def alt_ret(fall):
+        return sorted(t for t in ret_t if t[0] == fall[0] and fall[1] < t[1] <= fall[1] + 16 and t in blocks)
+    def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
+    def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
+    o.write('\n/* the subroutines */\n')
+    for f in sorted(fentry): o.write('static void %s(void);\n' % nm_f(f))    # (the pseudo-regions: below)
+    def region_of(f):
+        # the region: the blocks reached from f without a call and without entering another subroutine's start
+        region = []; seen = {f}; todo = [f]
+        while todo:
+            b = todo.pop(); region.append(b)
+            seq, succ, known = blocks[b]
+            last = dec[seq[-1]][0]
+            nxt = []
+            if last.kind in ('seq', 'jcc', 'call') or getattr(last, 'indcall', False): nxt.append((seq[-1][0], last.ip))
+            if last.kind == 'call' or getattr(last, 'indcall', False): nxt += alt_ret((seq[-1][0], last.ip))
+            if last.kind in ('jcc', 'jmp'): nxt += last.targets
+            if last.kind == 'ind' and not getattr(last, 'indcall', False): nxt += sorted(ind_t.get(seq[-1], ()))
+            for t in nxt:
+                if t in blocks and t not in seen and (t not in fentry or t == f):
+                    seen.add(t); todo.append(t)
+        return region
+    # blocks no subroutine reaches (code entered by a return to a place no call left from, by an indirect jump
+    # outside any subroutine, or the main loop): a region of their own from the first such block, so the dispatcher
+    # runs them as C functions too (entered only by the dispatcher; never a boundary for the others)
+    regions = {f: region_of(f) for f in fentry}
+    covered = set(b for r in regions.values() for b in r)
+    pseudo = []
+    for b in sorted(blocks):
+        if b in covered: continue
+        r = region_of(b); regions[b] = r; covered |= set(r); pseudo.append(b)
+    nf = 0; nblk = 0; res = {}
+    for f in sorted(fentry) + pseudo:
+        region = regions[f]
+        inreg = set(region)
+        def go(t):          # a jump to t
+            if t in inreg: return 'goto %s;' % lab(t)
+            if t in fentry: return 'V33_TAIL(%s);' % nm_f(t)
+            return 'V33_EXIT();'
+        # the state it loads and stores: what its instructions touch (a field it only reads is never stored; a field
+        # it does not touch stays in the global struct, right for its callees and callers) - not with V33_FULLCOPY
+        touched, written = {'ip', 'NI', 'IF', 's1'}, {'ip', 'NI'}
+        for b in region:
+            for k in blocks[b][0]:
+                rd, wr = use[k]; touched |= rd | wr; written |= wr
+        order = [v for v in VARS if v in touched]
+        def call_t(fn, fall, callee, nb):
+            # a call: a flag stored only if the callee may read it or it is live at the return (the flags' liveness:
+            # live_in), loaded again only if live at the return; a flag left out is dead wherever the call can lead
+            fl_live = set(live_in.get(fall, FLAGS)) if fall in blocks else set(FLAGS)
+            need = fl_live | (set(live_in[callee]) if callee in blocks else set(FLAGS))
+            sts = ' '.join(st(v) for v in order if v in written and (v not in FLAGS or v in need))
+            lds = ' '.join(ld(v) for v in order if v not in FLAGS or v in fl_live)
+            alt = [t for t in alt_ret(fall) if t in inreg]
+            if alt:     # (the other return places: a goto there)
+                lds += ' if (m_s[PS] != 0x%04x || m_ip != 0x%04x) switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); }' % (
+                    fall[0], fall[1], ' '.join('case 0x%08xu: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in alt))
+            return 'V33_CALL_T(%s, 0x%04x, 0x%04x, %d, %s, %s);' % (fn, fall[0], fall[1], nb, sts or '(void)0;', lds or '(void)0;')
+        out_pre = ['#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)', '#undef BLOCK_LOAD', '#undef BLOCK_STORE',
+                   '#define BLOCK_LOAD do { %s } while (0)' % ' '.join(ld(v) for v in order),
+                   '#define BLOCK_STORE do { %s } while (0)' % ' '.join(st(v) for v in order if v in written), '#endif']
+        # entered at any of its blocks when v33_resume is set (rt_run.c: the dispatcher going on inside a subroutine
+        # whose C caller is gone - after an unwind, or the code a top-level call returned to)
+        cases = ' '.join('case 0x%08xu: goto %s;' % ((b[0] << 16) | b[1], lab(b)) for b in sorted(region))
+        out = out_pre + ['static void %s(void) { BLOCK_DECL; BLOCK_LOAD;' % nm_f(f),
+               '  if (__builtin_expect(v33_resume, 0)) { v33_resume = 0; switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); } }' % cases,
+               '  goto %s;' % lab(f)]
+        for b in region: res.setdefault(b, f)
+        for b in sorted(region):
+            seq, succ, known = blocks[b]
+            ok = not (live_in[b] & set(FLAGS))
+            out.append('%s:%s%s V33_COUNT(%d);' % (lab(b), ' V33_IDLE();' if b == IDLE else '', (' V33_IRQ_POINT(0x%04x, 0x%04x);' % b) if ok else '', len(seq)))
+            for k in seq:
+                d, body = dec[k]
+                lin = ((k[0] << 4) + k[1]) & 0xfffff
+                if body is None: out.append('  m_ip = 0x%04x; BLOCK_STORE; v33_fallback(0x%05x); BLOCK_LOAD;' % (k[1], lin))
+                else:
+                    if k != seq[-1]: body = body.replace('m_no_interrupt = 1;', '')   # (the next instruction uses it up)
+                    out.append('  m_ip = 0x%04x; { %s }' % (d.ip, body))
+            last = dec[seq[-1]][0]; lk = seq[-1]
+            fall = (lk[0], last.ip)
+            if dec[lk][1] is None: out.append('  V33_EXIT();')
+            elif last.kind == 'seq': out.append('  ' + go(fall))
+            elif last.kind == 'jcc':
+                t = last.targets[0]
+                out.append('  if (m_ip == 0x%04x) { %s } else { %s }' % (t[1], go(t), go(fall)))
+            elif last.kind == 'jmp':
+                t = last.targets[0]
+                if t[0] != lk[0]: out.append('  if (m_s[PS] != 0x%04x) V33_EXIT(); %s' % (t[0], go(t)))
+                else: out.append('  ' + go(t))
+            elif last.kind == 'call':
+                t = last.targets[0]
+                callee = nm_f(t) if t in fentry else None
+                out.append('  %s %s' % (call_t(callee or 'v33_call_any', fall, t if callee else None, 2 * dec[lk][1].count('PUSH(')), go(fall)))
+            elif last.kind == 'ind' and getattr(last, 'indcall', False):
+                out.append('  %s %s' % (call_t('v33_call_any', fall, None, 2 * dec[lk][1].count('PUSH(')), go(fall)))
+            elif last.kind == 'ind':
+                ts = [t for t in sorted(ind_t.get(lk, ())) if t in inreg]
+                cases = ' '.join('case 0x%08x: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in ts)
+                out.append('  switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); }' % cases)
+            elif last.kind == 'ret': out.append('  BLOCK_STORE; return;')
+            else: out.append('  V33_EXIT();')
+        out.append('}')
+        o.write('\n'.join(out) + '\n')
+        nf += 1; nblk += len(region)
+    o.write('#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)\n#undef BLOCK_LOAD\n#undef BLOCK_STORE\n#define BLOCK_LOAD do { v33 = *G; } while (0)\n#define BLOCK_STORE do { *G = v33; } while (0)\n#endif\n')
+    o.write('\nconst struct v33_fn { uint16_t ps, ip; void (*f)(void); } v33_fn[] = {\n')
+    for f in sorted(fentry): o.write('  {0x%04x, 0x%04x, %s},\n' % (f[0], f[1], nm_f(f)))
+    o.write('};\nconst int v33_n_fn = %d;\n' % len(fentry))
+    print('xlat: %d regions of blocks no subroutine reaches' % len(pseudo))
+    o.write('\n/* each block inside a subroutine: the subroutine to resume it in */\n')
+    o.write('const struct v33_fn v33_res[] = {\n')
+    for b in sorted(res): o.write('  {0x%04x, 0x%04x, %s},\n' % (b[0], b[1], nm_f(res[b])))
+    o.write('};\nconst int v33_n_res = %d;\n' % len(res))
+    print('xlat: %d subroutines, %d blocks in them (a block can be in more than one)' % (nf, nblk))
 
 if __name__ == '__main__':
     main()

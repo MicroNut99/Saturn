@@ -2,10 +2,27 @@
    later, the Saturn build. */
 #include "rt.h"
 struct v33_state v33;
-uint8_t *v33_mem;
 const uint8_t v33_parity[256] = {
 #define P2(n) n, n ^ 1, n ^ 1, n
 #define P4(n) P2(n), P2(n ^ 1), P2(n ^ 1), P2(n)
 #define P6(n) P4(n), P4(n ^ 1), P4(n ^ 1), P4(n)
 	P6(1), P6(0), P6(0), P6(1)
 };
+
+#ifdef V33_ICOUNT
+/* the function mode's SH-2 run (xcheck SHF=1): the count, the interrupt's count and the end set by the host */
+v33_count_t v33_icount, v33_stop_at, v33_irq_at = 0xffffffffu;
+#ifdef V33_COUNT2
+v33_count_t v33_icount2, v33_stop_at2 = 0xffffffffu;
+#endif
+void v33_tables(void);
+void v33_run(int (*stop)(void));
+static int sh_stop(void) { return v33_icount >= v33_stop_at; }
+void sh_run(void) { v33_run(sh_stop); }
+#endif
+
+/* (no C library here: what gcc calls on its own) */
+__attribute__((optimize("no-tree-loop-distribute-patterns")))
+void *memset(void *d, int c, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
+__attribute__((optimize("no-tree-loop-distribute-patterns")))
+void *memcpy(void *d, const void *s, unsigned long n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }

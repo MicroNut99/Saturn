@@ -5,10 +5,17 @@ set -e
 H=$(cd "$(dirname "$0")" && pwd)
 SH=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
 O=$2; mkdir -p "$O"
-$SH/sh-elf-gcc -O2 -m2 -mb -DV33_SAT -I"$H" -c "$1" -o "$O/gen_sh.o"
-$SH/sh-elf-gcc -O2 -m2 -mb -DV33_SAT -I"$H" -c "$H/sh_glue.c" -o "$O/glue_sh.o"
+# FUNC=1: the subroutines (xlat.py --blocks with its functions) with rt_run.c, counted (V33_ICOUNT) for xcheck SHF=1;
+# COUNT2=1 counts twice (the count's own cost is the difference)
+X=""; RUN=""
+[ -n "$FUNC" ] && X="-DV33_ICOUNT"
+[ -n "$COUNT2" ] && X="$X -DV33_COUNT2"
+CF="-O2 -m2 -mb -DV33_SAT $X ${SH_CFLAGS:-}"
+$SH/sh-elf-gcc $CF -I"$H" -c "$1" -o "$O/gen_sh.o"
+$SH/sh-elf-gcc $CF -I"$H" -c "$H/sh_glue.c" -o "$O/glue_sh.o"
+if [ -n "$FUNC" ]; then $SH/sh-elf-gcc $CF -I"$H" -c "$H/rt_run.c" -o "$O/run_sh.o"; RUN="$O/run_sh.o"; fi
 $SH/sh-elf-as -big "$H/sh_stubs.s" -o "$O/stubs_sh.o"
-$SH/sh-elf-ld -Ttext 0x06004000 -e 0x06004000 "$O/gen_sh.o" "$O/glue_sh.o" "$O/stubs_sh.o" "$($SH/sh-elf-gcc -m2 -print-libgcc-file-name)" -o "$O/gen_sh.elf"
+$SH/sh-elf-ld -Ttext 0x06004000 -e 0x06004000 --defsym _v33_mem=${V33_AT:-0x02000000} "$O/gen_sh.o" "$O/glue_sh.o" $RUN "$O/stubs_sh.o" "$($SH/sh-elf-gcc -m2 -print-libgcc-file-name)" -o "$O/gen_sh.elf"
 $SH/sh-elf-objcopy -O binary -j .text -j .rodata -j .data "$O/gen_sh.elf" "$O/gen_sh.bin"   # (not .stack: it sits at 0x3fffff00)
 $SH/sh-elf-nm "$O/gen_sh.elf" > "$O/gen_sh.sym"
 $SH/sh-elf-size "$O/gen_sh.elf"

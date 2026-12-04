@@ -7,6 +7,11 @@
 #define V33_RT_H
 #include <stdint.h>
 
+/* the registers stay in the global struct and the rest (IP, the flags) in a function's local copy: the default
+   (docs/04: the cheapest on the SH-2). V33_LOCALREGS: everything in the copy; V33_GLOBAL: nothing. */
+#if !defined(V33_LOCALREGS) && !defined(V33_GLOBAL) && !defined(V33_HYBRID)
+#define V33_HYBRID
+#endif
 enum { AW = 0, CW, DW, BW, SP, BP, IX, IY };
 enum { DS1 = 0, PS, SS, DS0 };
 
@@ -28,28 +33,39 @@ extern struct v33_state v33;
 #define m_no_interrupt v33.no_int
 extern const uint8_t v33_parity[256];
 
+/* the stack segment's base: a constant where the program never writes SS (xlat.py --ss) */
+#ifdef V33_SS_CONST
+#define V33_SSB ((uint32_t)V33_SS_CONST << 4)
+#else
+#define V33_SSB ((uint32_t)m_s[SS] << 4)
+#endif
+
 /* the bus (the PC checker's or the Saturn's) */
 #ifdef V33_SAT
 /* the Saturn's: the V33's 1 MB in one block, each 16-bit word with its two bytes swapped (the byte at V33 address a is
    at a ^ 1), so an even word is one big-endian load. A write below VRAM (the ROM) or to page F (sprite RAM, palette and
    the sprite and video control registers) goes to a function. */
-extern uint8_t *v33_mem;
+extern uint8_t v33_mem[0x100000];             /* (an array at a fixed address: the linker's; not the state, so gcc knows a
+                                                  write to it leaves the state alone) */
 void v33_wb_slow(uint32_t a, uint8_t d);
 static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) { return v33_mem[a ^ 1]; }
 static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
 	if (__builtin_expect(a - 0xd0000 < 0x20000, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
 }
+/* an address is a segment's base + a 16-bit offset, so below 0x110000: the block has the first 64 KB again after its
+   1 MB (the ROM: never written), and an address needs no wrapping to 1 MB to be read. A write past 1 MB goes to
+   v33_wb_slow(), which wraps it. */
+#define V33_WRAP(a) (a)
 static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
-	a &= 0xfffff;
 	if (__builtin_expect(!(a & 1), 1)) return *(const uint16_t *)(v33_mem + a);
-	return (uint16_t)(v33_mem[a - 1] | (v33_mem[((a + 1) & 0xfffff) ^ 1] << 8));
+	return (uint16_t)(v33_mem[a - 1] | (v33_mem[(a + 1) ^ 1] << 8));
 }
 static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
-	a &= 0xfffff;
 	if (__builtin_expect(!(a & 1) && a - 0xd0000 < 0x20000, 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
-	wb(a, (uint8_t)d); wb((a + 1) & 0xfffff, (uint8_t)(d >> 8));
+	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
 }
 #else
+#define V33_WRAP(a) ((a) & 0xfffff)
 uint8_t rb(uint32_t a);
 void wb(uint32_t a, uint8_t d);
 static inline uint16_t rw(uint32_t a) { return (uint16_t)(rb(a & 0xfffff) | (rb((a + 1) & 0xfffff) << 8)); }
@@ -113,14 +129,95 @@ void v33_fallback(uint32_t linear);  /* an instruction the translator does not d
 /* a block works on a local copy of the state, named v33 too (it shadows the global): a write through a byte pointer
    cannot touch it, so the compiler keeps what the block uses in registers. G reaches the global from inside. */
 static struct v33_state *const G = &v33;
+#ifdef V33_GLOBAL                              /* (a variant: the code works on the global state itself) */
+#define BLOCK_DECL (void)0
+#define BLOCK_LOAD do { } while (0)
+#define BLOCK_STORE do { } while (0)
+#else
 #define BLOCK_DECL struct v33_state v33
 #define BLOCK_LOAD do { v33 = *G; } while (0)
 #define BLOCK_STORE do { *G = v33; } while (0)
+#endif
 #define BLOCK_ENTER BLOCK_DECL; BLOCK_LOAD
+#ifdef V33_HYBRID                              /* (a variant: the registers stay in the global struct, the rest in the copy) */
+#undef m_w
+#undef m_s
+#define m_w (G->w)
+#define m_s (G->s)
+#define LDW(i) do { } while (0)
+#define LDS(i) do { } while (0)
+#define STW(i) do { } while (0)
+#define STS(i) do { } while (0)
+#else
+#define LDW(i) (v33.w[i] = G->w[i])
+#define LDS(i) (v33.s[i] = G->s[i])
+#define STW(i) (G->w[i] = v33.w[i])
+#define STS(i) (G->s[i] = v33.s[i])
+#endif
 #define BLOCK_LOAD_ALL BLOCK_LOAD
 #define BLOCK_STORE_ALL BLOCK_STORE
 
-#define PUSH(v) { m_w[SP] -= 2; ww(((uint32_t)m_s[SS] << 4) + m_w[SP], (uint16_t)(v)); }
-#define POPV(var) { m_w[SP] += 2; var = rw(((uint32_t)m_s[SS] << 4) + ((m_w[SP] - 2) & 0xffff)); }
+/* the subroutines (xlat.py write_funcs) */
+extern uint8_t v33_resume;                    /* set: the subroutine called goes on at the state's PS:IP, inside it */
+extern volatile uint8_t v33_unwind;            /* set: return up to v33_run(), which goes on from the state's PS:IP */
+void v33_call_any(void);                       /* call the code at the state's PS:IP (a call the translator cannot name) */
+void v33_irq(void);                            /* take the pending interrupt (entry, its handler, back) */
+#ifdef V33_ICOUNT                              /* the PC checker: instructions counted, interrupts and the end by count */
+#ifdef V33_SAT                                 /* (its SH-2 run on sh2sim: the host sets the count of the next interrupt) */
+typedef uint32_t v33_count_t;
+extern v33_count_t v33_irq_at;
+#define v33_irq_pending() (v33_icount >= v33_irq_at && m_IF)
+#else
+typedef uint64_t v33_count_t;
+int v33_irq_due(void);
+#define v33_irq_pending() (v33_irq_due() && m_IF)
+#endif
+extern v33_count_t v33_icount, v33_stop_at;
+#ifdef V33_COUNT2                              /* (the count's own cost: the same work twice, the difference measured) */
+extern v33_count_t v33_icount2, v33_stop_at2;
+#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_EXIT(); v33_icount += (n); \
+	if (v33_icount2 >= v33_stop_at2) V33_EXIT(); v33_icount2 += (n); } while (0)
+#else
+#define V33_COUNT(n) do { if (v33_icount >= v33_stop_at) V33_EXIT(); v33_icount += (n); } while (0)
+#endif
+#else
+extern volatile uint8_t v33_irq_flag;
+#define v33_irq_pending() (v33_irq_flag && m_IF)     /* (m_IF: the block's copy where there is one) */
+#define V33_COUNT(n) do { } while (0)
+#endif
+/* the game's wait loop (xlat.py --idle): the PC checker skips its turns to the interrupt; the Saturn waits for it */
+void v33_idle(void);
+#define V33_IDLE() do { BLOCK_STORE; v33_idle(); BLOCK_LOAD; } while (0)
+#if defined(V33_ICOUNT) && !defined(V33_SAT)
+extern int v33_exit_line;                      /* (the PC checker: the generated line that unwound last) */
+#define V33_EXIT() do { BLOCK_STORE; v33_unwind = 1; v33_exit_line = __LINE__; return; } while (0)
+#else
+#define V33_EXIT() do { BLOCK_STORE; v33_unwind = 1; return; } while (0)
+#endif
+#define V33_TAIL(fn) do { BLOCK_STORE; fn(); return; } while (0)
+#define V33_CALL(fn, rps, rip) do { BLOCK_STORE; fn(); if (v33_unwind) return; BLOCK_LOAD; \
+	if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
+/* a call that stores and loads only the given fields (xlat.py: the flags by their liveness) */
+/* A call that comes back elsewhere (a callee that returns past data after its call, or one that jumps on through
+   a pushed address): the dispatcher runs on, nested (v33_nest), until the V33 stack is back above the call's return
+   address; then the place it came back to is checked (lds may hold a switch of the other places it is known to
+   return to). nb: the bytes the call pushed. */
+void v33_nest(uint16_t sp_level);
+#define V33_NEST(rps, rip, nb) do { if (G->s[PS] != (rps) || G->ip != (rip)) { uint16_t l_ = (uint16_t)(sp_ + (nb)); \
+	if ((int16_t)(G->w[SP] - l_) < 0) { v33_nest(l_); if (v33_unwind) return; } } } while (0)
+#if defined(V33_FULLCOPY) || defined(V33_GLOBAL)
+#define V33_CALL_T(fn, rps, rip, nb, sts, lds) do { BLOCK_STORE; { uint16_t sp_ = G->w[SP]; fn(); if (v33_unwind) return; \
+	V33_NEST(rps, rip, nb); } BLOCK_LOAD; if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
+#else
+#define V33_CALL_T(fn, rps, rip, nb, sts, lds) do { sts { uint16_t sp_ = G->w[SP]; fn(); if (v33_unwind) return; \
+	V33_NEST(rps, rip, nb); } lds if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
+#endif
+/* (MOV to a segment register / POP SS keep the interrupt off until after the next instruction: in a block they set
+   no_int only as its last instruction, and the next interrupt point uses it up) */
+#define V33_IRQ_POINT(ps, ip) do { if (m_no_interrupt) m_no_interrupt = 0; \
+	else if (v33_irq_pending()) { BLOCK_STORE; v33_irq(); if (v33_unwind) return; BLOCK_LOAD; } } while (0)
+
+#define PUSH(v) { m_w[SP] -= 2; ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
+#define POPV(var) { m_w[SP] += 2; var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }
 
 #endif

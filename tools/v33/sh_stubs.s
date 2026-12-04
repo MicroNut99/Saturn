@@ -20,3 +20,10 @@ _io_wb:	trapa #5
 _v33_fallback:	trapa #6
 	rts
 	nop
+	.global _v33_irq_vector, _v33_idle
+_v33_irq_vector:	trapa #7
+	rts
+	nop
+_v33_idle:	trapa #8
+	rts
+	nop

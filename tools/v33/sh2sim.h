@@ -12,6 +12,7 @@
 struct sh2sim {
 	uint32_t R[16], PC, PR, GBR, VBR, MACH, MACL, SR;     // SR: T bit 0, S 1, Q 8, M 9
 	uint64_t n_ins = 0, n_mem = 0, n_branch = 0;
+	uint32_t *prof = nullptr, prof_base = 0, prof_n = 0;  // (a profile: the instructions run at each halfword address)
 	// memory: the host gives byte access to the SH-2's addresses
 	std::function<uint8_t(uint32_t)> rd8;
 	std::function<void(uint32_t, uint8_t)> wr8;
@@ -38,7 +39,7 @@ struct sh2sim {
 	void exec_slot(uint32_t addr) {   // the instruction in a delay slot (it may not branch)
 		uint32_t save = PC; PC = addr; one(fetch(addr), true); PC = save;
 	}
-	void step() { uint16_t op = fetch(PC); one(op, false); }
+	void step() { if (prof && (PC - prof_base) / 2 < prof_n) prof[(PC - prof_base) / 2]++; uint16_t op = fetch(PC); one(op, false); }
 
 	void bad(uint16_t op) { fprintf(stderr, "sh2sim: an instruction %04x at %08x not done\n", op, PC); exit(3); }
 
