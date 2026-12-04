@@ -60,4 +60,6 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    in Ymir boot, title, attract demo. Kit `work_claude\game_v1`. docs/19: game V2, the picture every frame (satconv
    converts only what changed: rows by checksum, `src[]`, 41 columns): 6,908 pictures of 7,144 frames in the console
    model. Kit `work_claude\game_v2`. Next: the console.
-5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.
+5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save. docs/20: game V3, the sound (`snd.c`; the
+   effects `tools/snd/rec.sh` + `pack_snd.py` -> SND.BIN; the disc with the songs `tools/snd/make_disc.sh`, run on the
+   owner's PC). Kit `work_claude\game_v3`.

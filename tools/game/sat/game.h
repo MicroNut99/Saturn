@@ -19,6 +19,12 @@ uint32_t gm_diag(int k);                           /* (glue.c: 0 the M92 frames 
 
 /* memory: the V33's 1 MB in the low work RAM (rt.h V33_AT); the cart: the cold code at 0x02400000 (game.linker), the
    graphics pack after it */
+/* the sound (snd.c, docs/20): the commands queued by the master, done by the slave */
+void gm_snd_push(uint8_t c);
+int gm_snd_init(const uint8_t *snd_bin, int len);
+void gm_snd_service(void);
+extern volatile uint32_t gm_snd_stat[4];
+
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025B0000u
 /* satconv's hash table in the cart after the graphics; what each map name was made from (4 layers x 2 maps x 16 KB)

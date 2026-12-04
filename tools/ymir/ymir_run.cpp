@@ -15,6 +15,8 @@
 #include <string>
 
 static std::vector<uint32_t> last; static uint32_t lw, lh; static uint64_t nframes;
+static FILE *wav; static uint64_t wav_n;
+static void sample_out(sint16 l, sint16 r, void *) { if (wav) { int16_t s[2] = {l, r}; fwrite(s, 2, 2, wav); wav_n++; } }
 static void frame_done(uint32_t *fb, uint32_t w, uint32_t h, void *) {
     last.assign(fb, fb + (size_t)w * h); lw = w; lh = h; nframes++;
 }
@@ -40,6 +42,8 @@ int main(int argc, char **argv) {
         ymir::smpc::PersistentSMPCData pd{}; pd.STE = true; pd.SMEM = {0, 0, 0, 0};
         sat->SMPC.LoadPersistentData(pd);
     }
+    // YMIR_WAV=<file>: the SCSP's output, 44,100 Hz stereo 16 bits (docs/20: the sound)
+    if (const char *t = getenv("YMIR_WAV")) { wav = fopen(t, "wb"); fseek(wav, 44, SEEK_SET); sat->SCSP.SetSampleCallback({nullptr, sample_out}); }
     sat->Reset(true);
     // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory
     // (docs/10: calibrated with the timing disc's own memory test against the console's photos)
@@ -81,6 +85,11 @@ int main(int argc, char **argv) {
         FILE *o = fopen(a[6].c_str(), "w");
         for (int i = 0; i < n; i++) fprintf(o, "%08x %08x\n", ad + 4 * i, sat->mainBus.Peek<uint32>(ad + 4 * i));
         fclose(o);
+    }
+    if (wav) {
+        uint32_t d = (uint32_t)(wav_n * 4); fseek(wav, 0, SEEK_SET);
+        uint32_t h[11] = {0x46464952, 36 + d, 0x45564157, 0x20746d66, 16, 0x00020001, 44100, 44100 * 4, 0x00100004, 0x61746164, d};
+        fwrite(h, 4, 11, wav); fclose(wav);
     }
     printf("ymir_run: %ld frames run, %llu pictures, the last %ux%u\n", frames, (unsigned long long)nframes, lw, lh);
     return 0;

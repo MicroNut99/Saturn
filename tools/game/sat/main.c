@@ -159,6 +159,7 @@ static void slave_main(void)
 	sc_init(&SC);
 	uint32_t done = 0;
 	for (;;) {
+		gm_snd_service();                                     /* (the sound board's commands: snd.c) */
 		uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
 		if (f == done) continue;
 		done = f;
@@ -182,7 +183,7 @@ static void slave_main(void)
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
 		gm_stat[5] = (uint32_t)(uint16_t)(t1 - t0) * 128; gm_stat[15] = (uint32_t)(uint16_t)(t3 - t2) * 128;   /* (cycles: convert, upload) */
-		gm_stat[1]++; { static uint32_t sn; sn += (uint32_t)SC.snew; gm_stat[6] = (uint32_t)SC.ncmd << 20 | (sn & 0xfffff); } gm_stat[13] = (uint32_t)SC.snew << 16 | (uint32_t)SC.tnew;
+		gm_stat[1]++; gm_stat[6] = (gm_snd_stat[0] & 0xfff) << 20 | (gm_snd_stat[2] & 0xff) << 12 | (gm_snd_stat[1] & 0xfff);   /* (the sound: commands, songs, effects) */ gm_stat[13] = (uint32_t)SC.snew << 16 | (uint32_t)SC.tnew;
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
 }
@@ -211,10 +212,14 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V2");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V3");
 	int len = 0;
-	jo_printf(2, 3, "READING PRG.BIN");
 	uint8_t *v = (uint8_t *)NC(GM_V33);
+	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
+	jo_printf(2, 3, "READING SND.BIN");
+	if (!jo_fs_read_file_ptr("SND.BIN", v, &len)) len = 0;
+	jo_printf(2, 4, "EFFECTS %d ", gm_snd_init(len ? v : 0, len));
+	jo_printf(2, 3, "READING PRG.BIN");
 	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;
 	if (!jo_fs_read_file_ptr("PRG.BIN", v, &len) || len != 0xc0010) { jo_printf(2, 4, "NO PRG.BIN"); jo_core_run(); return; }
 	for (int i = 0; i < 16; i++) v[0xffff0 + i] = v[0xc0000 + i];   /* (the reset bytes after the ROM in the file) */

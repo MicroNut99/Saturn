@@ -43,8 +43,9 @@ static uint16_t in_port(uint32_t p)
 }
 uint16_t io_rw(uint32_t p) { return in_port(p); }
 uint8_t io_rb(uint32_t p) { uint16_t d = in_port(p); return (uint8_t)((p & 1) ? d >> 8 : d); }
-void io_ww(uint32_t p, uint16_t d) { m92m_out(&board, p, d, 0xffff); }
-void io_wb(uint32_t p, uint8_t d) { if (p & 1) m92m_out(&board, p, (uint16_t)(d << 8), 0xff00); else m92m_out(&board, p, d, 0x00ff); }
+/* (port 00h's low byte: a command to the sound board - snd.c, docs/20) */
+void io_ww(uint32_t p, uint16_t d) { if ((p & 0xff) == 0) gm_snd_push((uint8_t)d); m92m_out(&board, p, d, 0xffff); }
+void io_wb(uint32_t p, uint8_t d) { if (p & 1) m92m_out(&board, p, (uint16_t)(d << 8), 0xff00); else { if ((p & 0xff) == 0) gm_snd_push(d); m92m_out(&board, p, d, 0x00ff); } }
 uint8_t v33c_io_rb(uint32_t p) { return io_rb(p); }
 uint16_t v33c_io_rw(uint32_t p) { return io_rw(p); }
 void v33c_io_wb(uint32_t p, uint8_t d) { io_wb(p, d); }
