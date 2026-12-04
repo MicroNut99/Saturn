@@ -18,6 +18,7 @@ void m92m_reset(struct m92m *m)
 int m92m_wait(struct m92m *m)
 {
 	if (m->pending >= 0) return 1;
+	if (m->sound_irq && !(m->pic_mask & 8)) { m->pending = 3; return 1; }   /* (the sound CPU answers at once) */
 	if (m->raster >= 0 && m->raster != 248 && armed && !(m->pic_mask & 4) && (m->line < 0 || ord(m->raster) > ord(m->line)))
 		m->pending = 2;
 	else if (!(m->pic_mask & 1)) m->pending = 0;
@@ -31,6 +32,8 @@ int m92m_vector(struct m92m *m)
 	if (ir == 2) {
 		armed = 0; m->line = m->raster;
 		if (m->nseg < M92M_SEGS) { struct m92m_seg *s = &m->seg[m->nseg++]; s->y0 = (int16_t)m->raster; for (int i = 0; i < 16; i++) s->ports[i] = m->pf[i]; }
+	} else if (ir == 3) {
+		m->sound_irq = 0;
 	} else if (ir == 0) {
 		m->line = -1; m->frames++;
 		m->nseg = 1; m->seg[0].y0 = 0; for (int i = 0; i < 16; i++) m->seg[0].ports[i] = m->pf[i];
@@ -47,6 +50,10 @@ void m92m_out(struct m92m *m, uint32_t port, uint16_t data, uint16_t mask)
 		if (i == 15) { m->raster = (m->pf[15] - 128) & 0xffff; if (m->raster > 255) m->raster = -1; armed = 1; }
 		/* (the writes inside a frame go to its newest part: the picture's lines from that interrupt on) */
 		if (m->nseg > 0) m->seg[m->nseg - 1].ports[i] = m->pf[i];
+		return;
+	}
+	if (port == 0x00 && (mask & 0xff)) {          /* the sound latch: command 20h is answered */
+		if ((data & 0xff) == 0x20) { m->sound_reply = 0; m->sound_irq = 1; }
 		return;
 	}
 	if (port == 0x40 && (mask & 0xff)) {          /* ICW1 (bit 4) or an OCW2/3 */
@@ -66,6 +73,10 @@ void m92m_out(struct m92m *m, uint32_t port, uint16_t data, uint16_t mask)
 int m92m_in(struct m92m *m, uint32_t port, uint16_t *data)
 {
 	port &= 0xfe;
-	if (port == 0x08) { *data = m->sound_reply; return 1; }
+	if (port == 0x08) {
+		if (m->sound_reads < 2 && ++m->sound_reads == 2 && !m->sound_irq) m->sound_reply = 0x13;   /* (booted) */
+		*data = m->sound_reads == 1 ? 0 : m->sound_reply;
+		return 1;
+	}
 	return 0;
 }

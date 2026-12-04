@@ -2,7 +2,8 @@
 -- GLOG_EV  (ev.bin): 12-byte records "<BBHHHI": kind, port / vector, data, mask, line, frame
 --   kind 0 I/O read, 1 I/O write, 2 interrupt entry (the vector table read; data = the IP it returns to, mask = PS),
 --   4 MAME's frame end (play_inputs' pokes come there)
--- GLOG_SNAP (a pipe to snaphash): at each vector-8 entry the registers, page E, VRAM and page F8 (sprites, palette).
+-- GLOG_SNAP (a pipe to snaphash): at each interrupt entry (each kind-2 record, in their order) the registers, page E,
+--   VRAM and page F8 (sprites, palette).
 -- GLOG_END: the last frame (66,700: the run's end).
 dofile(os.getenv("PLAY") or "play_inputs.lua")
 local LAST = tonumber(os.getenv("GLOG_END") or "66700")
@@ -25,7 +26,7 @@ _G.g_vec = mem:install_read_tap(0x20, 0x2f, "glv", function(o, d, m)
   local ps = st["PS"].value
   local ip = (st["PC"].value - ps * 16) & 0xffff
   put(2, v, ip, ps)
-  if v == 8 then
+  do
     n8 = n8 + 1
     local r = string.pack("<c4I4I4", "SNAP", n8, fr)
     for _, k in ipairs({"AW", "CW", "DW", "BW", "SP", "BP", "IX", "IY", "DS1", "PS", "SS", "DS0"}) do r = r .. string.pack("<I2", st[k].value) end

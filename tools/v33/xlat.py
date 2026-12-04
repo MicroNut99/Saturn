@@ -15,7 +15,7 @@ the traces entered an instruction other than by running on from the one before i
 interrupt) or where a jump in the list leads, and ends at a jump, a call, a return or the next block's start. A block
 works on local copies of the state (rt.h's BLOCK_ENTER), in the table v33_blk.
 """
-import sys, re
+import sys, os, re
 
 WN = ['AW', 'CW', 'DW', 'BW', 'SP', 'BP', 'IX', 'IY']
 BREG = [0, 2, 4, 6, 1, 3, 5, 7]          # ModRM's byte register field -> AL AH CL CH DL DH BL BH index (AL CL DL BL AH CH DH BH)
@@ -603,6 +603,7 @@ def write_blocks(o, rom, pcs, pre):
             elif getattr(last, 'indcall', False): tg = sorted(fi['ind_t'].get(seq[-1], ()))
             else: continue
             for t in tg: callers.setdefault(t, set()).update([fall] + fi['alt_ret'](fall))
+            if os.environ.get('XLAT_DBG2') and '%04x:%04x' % seq[-1] == os.environ['XLAT_DBG2']: print('xlat dbg2: block', b, 'last', seq[-1], last.kind, tg, fall, file=sys.stderr)
         for a, b2 in fi['flow']:
             if a in ('irq', 'start'): callers.setdefault(fi['key'](b2), set()).add(None)
         # a subroutine jumped to (a tail call, or an indirect jump that is not a call) returns where its jumper does
@@ -641,6 +642,7 @@ def write_blocks(o, rom, pcs, pre):
             if dec[seq[-1]][0].kind != 'ret' or dec[seq[-1]][1] is None: continue
             places = set(obs.get(seq[-1], ()))
             for f in holders.get(b, ()): places |= ret_to[f]
+            if os.environ.get('XLAT_DBG') and '%04x:%04x' % seq[-1] == os.environ['XLAT_DBG']: print('xlat dbg: ret', seq[-1], 'holders', holders.get(b), 'places', places, file=sys.stderr)
             if not holders.get(b) or None in places or any(p not in blocks for p in places): continue
             rt[b] = sorted(places)
     fi['rt'] = rt

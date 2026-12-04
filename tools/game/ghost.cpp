@@ -53,11 +53,12 @@ struct ev { u8 k, p; u16 d, m, line; u32 fr; };
 static std::vector<ev> mirq;                     // the interrupts MAME took (vector, PS:IP returned to, frame)
 static std::deque<std::pair<u16, u16>> rq[128];  // the reads of each port word: data, mask
 static std::deque<std::pair<u16, u32>> wq[128];  // the writes: data, mask << 16 | frame
-static std::vector<u8> msnap; static size_t msnap_n;
+static std::vector<u8> msnap; static size_t msnap_n;   // (a snapshot for each of MAME's interrupts, mirq's order)
 static size_t irq_i, n8;                         // interrupts given, vblank interrupts given
 static long bad_irq, bad_rd, bad_wr, bad_snap, n_fallback, rd_short;
 static int done;
 static int verbose = 5;
+static long model_snd_off;
 
 struct gbus : v33_bus {
 	u8 mem[0x100000];
@@ -67,7 +68,8 @@ struct gbus : v33_bus {
 		std::deque<std::pair<u16, u16>> &q = rq[(p & 0xfe) >> 1];
 		u16 v = 0xffff;
 		if (q.empty()) { if (rd_short++ < verbose) fprintf(stderr, "ghost: read of port %02x past MAME's (frame %u)\n", p, board.frames); }
-		else { v = q.front().first; if (q.front().second != mask && bad_rd++ < verbose) fprintf(stderr, "ghost: port %02x read with mask %04x, MAME's %04x\n", p & 0xfe, mask, q.front().second); q.pop_front(); }
+		else { v = q.front().first;
+			{ uint16_t mv; if ((p & 0xfe) == 0x08 && m92m_in(&board, p, &mv) && ((mv ^ v) & mask & 0xff) && model_snd_off++ < verbose) fprintf(stderr, "ghost: the board model answers port 08 %02x, MAME %02x\n", mv & 0xff, v & 0xff); } if (q.front().second != mask && bad_rd++ < verbose) fprintf(stderr, "ghost: port %02x read with mask %04x, MAME's %04x\n", p & 0xfe, mask, q.front().second); q.pop_front(); }
 		return v;
 	}
 	void wr(offs_t p, u16 d, u16 mask) {
@@ -86,6 +88,8 @@ struct gbus : v33_bus {
 };
 static gbus bus;
 static nec_common_device *core;
+static int use_c;
+extern "C" void v33c_step(struct v33_state *st);
 
 extern "C" {
 uint8_t rb(uint32_t a) { return bus.mem[a & 0xfffff]; }
@@ -94,17 +98,71 @@ uint16_t io_rw(uint32_t p) { return bus.io_rw(p); }
 uint8_t io_rb(uint32_t p) { return bus.io_rb(p); }
 void io_ww(uint32_t p, uint16_t d) { bus.io_ww(p, d); }
 void io_wb(uint32_t p, uint8_t d) { bus.io_wb(p, d); }
+}
+// COVOUT=<prefix>: every instruction MAME's core ran and each way it went on (<prefix>.pcs / .flow, covpcs.py's form) -
+// the translation's coverage made whole for this run
+static std::set<u32> cov_pcs; static std::set<uint64_t> cov_flow; static bool cov_on;
+static void cov_note(u16 ps, u16 ip, u16 ps2, u16 ip2)
+{
+	if (!cov_on) return;
+	u32 a = (u32)ps << 16 | ip, b = (u32)ps2 << 16 | ip2;
+	cov_pcs.insert(a); cov_flow.insert((uint64_t)a << 32 | b);
+}
+static void cov_write(void)
+{
+	if (!cov_on) return;
+	std::string pre = getenv("COVOUT");
+	FILE *f = fopen((pre + ".pcs").c_str(), "w"); for (u32 a : cov_pcs) fprintf(f, "%04x:%04x\n", a >> 16, a & 0xffff); fclose(f);
+	f = fopen((pre + ".flow").c_str(), "w"); for (uint64_t e : cov_flow) { u32 a = (u32)(e >> 32), b = (u32)e; fprintf(f, "%04x:%04x %04x:%04x\n", a >> 16, a & 0xffff, b >> 16, b & 0xffff); } fclose(f);
+}
+// a CALL (near, far, indirect) at PS:IP, after any prefixes
+static bool is_call(u32 ps, u32 ip)
+{
+	u32 a = (ps << 4) + ip;
+	for (int k = 0; k < 4; k++) {
+		u8 op = bus.mem[(a + k) & 0xfffff];
+		if (op == 0x26 || op == 0x2e || op == 0x36 || op == 0x3e) continue;
+		if (op == 0xe8 || op == 0x9a) return true;
+		if (op == 0xff) { u8 m = bus.mem[(a + k + 1) & 0xfffff]; return ((m >> 3) & 7) == 2 || ((m >> 3) & 7) == 3; }
+		return false;
+	}
+	return false;
+}
+extern "C" {
 void v33_fallback(uint32_t linear) {
 	(void)linear; n_fallback++;
+	u16 cps = (u16)v33.s[PS], cip = v33.ip;
+
 	static std::set<u32> fb_seen;
 	if (fb_seen.insert(linear).second && fb_seen.size() <= 40) fprintf(stderr, "ghost: on MAME's core: %05x (vblank %zu)\n", linear, n8);
 	if (getenv("STOPFB") && (long)n8 > atol(getenv("STOPFB"))) { fprintf(stderr, "ghost: stopped at %05x\n", linear); done = 1; v33_unwind = 1; return; }
-	core->put_state(&v33);
-	int prev = core->m_icount;
-	(core->*nec_common_device::s_nec_instruction[core->fetchop()])();
-	core->do_prefetch(prev);
-	core->get_state(&v33);
+	// a call made here runs on the core to its return: the subroutine's translation stores at its return only the
+	// flags its known callers read, and this caller is not one of them (rt.h's rule for the Saturn too: v33c_step)
+	bool call = is_call(v33.s[PS], v33.ip);
+	u16 sp0 = (u16)v33.w[SP];
+	long n = 0;
+	do {
+		if (use_c) v33c_step(&v33);
+		else {
+			core->put_state(&v33);
+			int prev = core->m_icount;
+			(core->*nec_common_device::s_nec_instruction[core->fetchop()])();
+			core->do_prefetch(prev);
+			core->get_state(&v33);
+		}
+		n++; cov_note(cps, cip, (u16)v33.s[PS], v33.ip);
+		cps = (u16)v33.s[PS]; cip = v33.ip;
+	} while (call && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
 }
+// (V33C=1: the C core of nec_c.py - the Saturn's fallback - in place of MAME's C++ one, to check it)
+uint8_t v33c_rb(uint32_t a) { return bus.read_byte(a); }
+uint16_t v33c_rw(uint32_t a) { return bus.read_word_unaligned(a); }
+void v33c_wb(uint32_t a, uint8_t d) { bus.write_byte(a, d); }
+void v33c_ww(uint32_t a, uint16_t d) { bus.write_word_unaligned(a, d); }
+uint8_t v33c_io_rb(uint32_t p) { return bus.io_rb(p); }
+uint16_t v33c_io_rw(uint32_t p) { return bus.io_rw(p); }
+void v33c_io_wb(uint32_t p, uint8_t d) { bus.io_wb(p, d); }
+void v33c_io_ww(uint32_t p, uint16_t d) { bus.io_ww(p, d); }
 }
 
 static bool place_regs;                  // (the interrupt given at MAME's very instruction: registers compared too)
@@ -123,8 +181,8 @@ static void snapshot(void)
 	u16 r[13] = { (u16)v33.w[AW], (u16)v33.w[CW], (u16)v33.w[DW], (u16)v33.w[BW], sp, (u16)v33.w[BP], (u16)v33.w[IX], (u16)v33.w[IY],
 		(u16)v33.s[DS1], (u16)v33.s[PS], (u16)v33.s[SS], (u16)v33.s[DS0], v33.ip };
 	uint32_t c[33]; for (int i = 0; i < 33; i++) c[i] = crc(m + 0x1000 * i, 0x1000);
-	if (n8 >= msnap_n) return;
-	const u8 *ms = &msnap[166 * n8];
+	if (irq_i >= msnap_n) return;
+	const u8 *ms = &msnap[166 * irq_i];
 	u16 mr[13]; memcpy(mr, ms + 8, 26); mr[12] = loop_ip(mr[12]); r[12] = loop_ip(r[12]); uint32_t mc[33]; memcpy(mc, ms + 34, 132);
 	std::string what;
 	if ((at_wait(mirq[irq_i]) || place_regs) && memcmp(r, mr, 26)) {
@@ -138,8 +196,8 @@ static void snapshot(void)
 	else run_bad = 0;
 	if (!what.empty() && bad_snap <= (getenv("SNAPV") ? atol(getenv("SNAPV")) : verbose)) {
 		uint32_t mf; memcpy(&mf, ms + 4, 4);
-		fprintf(stderr, "ghost: vblank %zu (MAME's frame %u) differs:%s\n", n8, mf, what.c_str());
-		if (getenv("DUMP")) { FILE *f = fopen(getenv("DUMP"), "wb"); fwrite(m, 1, sizeof m, f); fclose(f); exit(1); }
+		fprintf(stderr, "ghost: interrupt %zu (vblank %zu, MAME's frame %u, vector %d) differs:%s\n", irq_i, n8, mf, mirq[irq_i].p, what.c_str());
+		if (getenv("DUMP") && (!getenv("DUMPAT") || (long)irq_i >= atol(getenv("DUMPAT")))) { FILE *f = fopen(getenv("DUMP"), "wb"); fwrite(m, 1, sizeof m, f); fclose(f); exit(1); }
 	}
 	if (getenv("STOPDIFF") && bad_snap >= atol(getenv("STOPDIFF"))) { done = 1; v33_unwind = 1; }
 }
@@ -159,33 +217,45 @@ static void pokes(u32 fr)
 // very instruction, and the dispatcher goes on from there (blocks, or the core to the next one).
 static long placed, placed_exact, placed_late;
 static int core_want, unwind_req;
-static bool want_place(void) { return irq_i < mirq.size() && mirq[irq_i].p != 10 && !at_wait(mirq[irq_i]); }   // (vblank, sound)
+static long force_lo = -1, force_hi = -1;      // (FORCECORE=a,b: interrupts a-b reached on MAME's core - to tell a
+                                                // translation fault from the rest)
+static bool want_place(void) { return irq_i < mirq.size() && (!at_wait(mirq[irq_i]) || ((long)irq_i >= force_lo && (long)irq_i <= force_hi)); }
 extern "C" void v33_host_at(uint16_t ps, uint16_t ip)
 {
-	(void)ps; (void)ip;
+	static long td = getenv("TRACEDISP") ? atol(getenv("TRACEDISP")) : -1; static int tn;
+	if ((long)irq_i == td && tn++ < 400) fprintf(stderr, "at %04x:%04x flag %d IF %d uw %d want %d AW %04x CW %04x [0032] %02x%02x\n", ps, ip, v33_irq_flag, v33.IF, unwind_req, core_want, (unsigned)v33.w[AW], (unsigned)v33.w[CW], bus.mem[0xe0033], bus.mem[0xe0032]);
 	if (core_want && !v33_irq_flag && !done) { v33_irq_flag = 1; unwind_req = 1; }
 }
 extern "C" int v33_host_step(void)
 {
 	if (!core_want || done) return 0;
-	core_want = 0;
+	if (getenv("TRACEDISP") && (long)irq_i == atol(getenv("TRACEDISP"))) fprintf(stderr, "step from %04x:%04x\n", (unsigned)v33.s[PS], v33.ip);
+	core_want = 0; unwind_req = 0; v33_irq_flag = 0;   // (a request to come back here not used yet: done with)
 	const ev &e = mirq[irq_i];
-	u16 mr[13] = {0}; bool snap = e.p == 8 && n8 < msnap_n; if (snap) memcpy(mr, &msnap[166 * n8 + 8], 26);
-	core->put_state(&v33);
+	u16 mr[13] = {0}; bool snap = irq_i < msnap_n; if (snap) memcpy(mr, &msnap[166 * irq_i + 8], 26);
+	if (!use_c) core->put_state(&v33);
 	struct v33_state t = v33;
 	bool found = false;
-	for (long k = 0; k < 4000000; k++) {
-		core->get_state(&t);
+	for (long k = 0; k < 200000000; k++) {
+		if (!use_c) core->get_state(&t);
 		bool same = t.s[PS] == e.m && t.ip == e.d && (!snap || (u16)(t.w[SP] - 2) == mr[4]);
 		for (int i = 0; same && snap && i < 8; i++) if (i != SP && (u16)t.w[i] != mr[i]) same = false;
 		for (int i = 0; same && snap && i < 4; i++) if ((u16)t.s[i] != mr[8 + i]) same = false;
+		// (and page E's first 4 KB - the game's own variables - as MAME's: the same registers at the same place can
+		// come earlier, in another frame, where only memory tells them apart)
+		if (same && snap) { uint32_t c0; memcpy(&c0, &msnap[166 * irq_i + 34], 4); if (crc(bus.mem + 0xe0000, 0x1000) != c0) same = false; }
 		if (same) { found = true; break; }
-		int prev = core->m_icount;
-		(core->*nec_common_device::s_nec_instruction[core->fetchop()])();
-		core->do_prefetch(prev);
+		u16 cps = (u16)t.s[PS], cip = t.ip;
+		if (use_c) { v33c_step(&t); cov_note(cps, cip, (u16)t.s[PS], t.ip); }
+		else {
+			int prev = core->m_icount;
+			(core->*nec_common_device::s_nec_instruction[core->fetchop()])();
+			core->do_prefetch(prev);
+			if (cov_on) { core->get_state(&t); cov_note(cps, cip, (u16)t.s[PS], t.ip); }
+		}
 		n_fallback++;
 	}
-	core->get_state(&v33);
+	if (use_c) v33 = t; else core->get_state(&v33);
 	placed++; if (found) placed_exact++;
 	else if (placed - placed_exact <= verbose) fprintf(stderr, "ghost: interrupt %zu (vector %d, MAME's frame %u at %04x:%04x): MAME's place not found\n", irq_i, e.p, e.fr, e.m, e.d);
 	place_regs = found;
@@ -196,6 +266,8 @@ extern "C" int v33_host_step(void)
 static long idle_spins, model_off;
 extern "C" void v33_idle(void)
 {
+	{ static long td = getenv("TRACEDISP") ? atol(getenv("TRACEDISP")) : -1; static int tn;
+	  if ((long)irq_i == td && tn++ < 50) fprintf(stderr, "idle %04x flag %d IF %d uw %d want %d [0032] %02x%02x\n", v33.ip, v33_irq_flag, v33.IF, unwind_req, core_want, bus.mem[0xe0033], bus.mem[0xe0032]); }
 	if (v33_irq_flag || done) return;
 	// the wait loops (xlat.py --idle): 3000:078C waits while the word at E0032 is 2 or more (the main loop a frame
 	// ahead), 3000:070C while it is not 0 (every frame shown)
@@ -226,6 +298,7 @@ extern "C" int v33_irq_vector(void)
 	static long tr_from = getenv("TRACEIRQ") ? atol(getenv("TRACEIRQ")) : -1;
 	if (tr_from >= 0 && (long)irq_i >= tr_from && (long)irq_i < tr_from + 40)
 		fprintf(stderr, "irq %zu: vec %d (MAME %d at %04x:%04x fr %u line %u) host at %04x:%04x raster %d line %d\n", irq_i, vec, e.p, e.m, e.d, e.fr, e.line, v33.s[PS], v33.ip, board.raster, board.line);
+	if (vec != 8 && place_regs) snapshot();      // (a sound interrupt given at MAME's very instruction: its state too)
 	if (vec == 8) { pokes(e.fr); snapshot(); n8++; if (getenv("PROGRESS") && n8 % 4096 == 0) fprintf(stderr, "ghost: vblank %zu\n", n8); }
 	place_regs = false;
 	irq_i++;
@@ -238,6 +311,9 @@ int main(int argc, char **argv)
 {
 	if (argc < 3) { fprintf(stderr, "usage: ghost <rom folder> <gamelog folder>\n"); return 2; }
 	if (getenv("VERBOSE")) verbose = atoi(getenv("VERBOSE"));
+	use_c = getenv("V33C") != nullptr;
+	cov_on = getenv("COVOUT") != nullptr;
+	if (getenv("FORCECORE")) sscanf(getenv("FORCECORE"), "%ld,%ld", &force_lo, &force_hi);
 	for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (c & 1 ? 0xedb88320u : 0); crc_tab[i] = c; }
 	std::string R = argv[1], G = argv[2];
 	memset(bus.mem, 0xff, sizeof bus.mem);
@@ -259,7 +335,8 @@ int main(int argc, char **argv)
 		else if (e.k == 1) wq[e.p >> 1].push_back({e.d, (u32)e.m << 16 | (e.fr & 0xffff)});
 		else if (e.k == 2) {
 			bool fake = fake_fr.count(e.fr) != 0;
-			if (e.p == 8) { if (!fake && 166 * (k8 + 1) <= msnap.size()) keep.insert(keep.end(), msnap.begin() + 166 * k8, msnap.begin() + 166 * (k8 + 1)); k8++; }
+			if (!fake && 166 * (k8 + 1) <= msnap.size()) keep.insert(keep.end(), msnap.begin() + 166 * k8, msnap.begin() + 166 * (k8 + 1));
+			k8++;
 			if (!fake) mirq.push_back(e);
 		}
 	}
@@ -273,8 +350,9 @@ int main(int argc, char **argv)
 	if (want_place()) core_want = 1;
 	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; v33_idle_ip2 = 0x070c;
 	v33_run(stop_fn);
+	cov_write();
 	size_t lr = 0, lw = 0; for (int i = 0; i < 128; i++) { lr += rq[i].size(); lw += wq[i].size(); }
-	printf("ghost: %zu of %zu interrupts (%zu vblank; %ld placed as MAME's - %ld at its very instruction -, %ld at a wait instead), %ld vectors off (the board model: %ld), %ld states off, reads off %ld (short %ld, %zu left), writes off %ld (%zu left), %ld instructions on MAME's core\n",
-	       irq_i, mirq.size(), n8, placed, placed_exact, placed_late, bad_irq, model_off, bad_snap, bad_rd, rd_short, lr, bad_wr, lw, n_fallback);
+	printf("ghost: %zu of %zu interrupts (%zu vblank; %ld placed as MAME's - %ld at its very instruction -, %ld at a wait instead), %ld vectors off (the board model: %ld, its sound answers %ld), %ld states off, reads off %ld (short %ld, %zu left), writes off %ld (%zu left), %ld instructions on MAME's core\n",
+	       irq_i, mirq.size(), n8, placed, placed_exact, placed_late, bad_irq, model_off, model_snd_off, bad_snap, bad_rd, rd_short, lr, bad_wr, lw, n_fallback);
 	return bad_irq || bad_snap || bad_rd || bad_wr;
 }

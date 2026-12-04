@@ -5,7 +5,7 @@ set -e
 H=$(cd "$(dirname "$0")" && pwd)
 SH=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
 O=$3; mkdir -p "$O"
-python3 "$H/shgen.py" "$1" "$O/gen" "$2" --idle 3000:078c --ss e000 $([ -n "$SHGEN_GAME" ] || echo --count) --exit-dead ${SHGEN_ARGS:-}
+python3 "$H/shgen.py" "$1" "$O/gen" "$2" --idle ${SHGEN_IDLE:-3000:078c} --ss e000 $([ -n "$SHGEN_GAME" ] || echo --count) --exit-dead ${SHGEN_ARGS:-}
 CF="-O2 -m2 -mb -DV33_SAT -DV33_ICOUNT -DV33_CSTATE ${SH_CFLAGS:-}"
 # (page E: in the 1 MB block, or with SH_CFLAGS=-DV33_EPAGE an array of its own in RAM-H at V33_E)
 case "$CF" in *V33_EPAGE*) EP="--defsym _v33_e=${V33_E:-0x060f0000} --defsym _gen_ssb=_v33_e --defsym _gen_sbk=_v33_mem-_v33_e";; *) EP="--defsym _gen_ssb=_v33_mem+0xe0000 --defsym _gen_sbk=-0xe0000";; esac
