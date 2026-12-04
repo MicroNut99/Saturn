@@ -49,5 +49,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME. Begun 4 Dec: docs/14
    (`tools/pic`: `capture.lua` in MAME -> `m92ref.cpp` re-makes MAME's picture, 0 pixels off in 12 windows; the
    ROMs extracted to the work folder; `M92_STATS=1` what the game uses; the plan for NBG0-3 and VDP1).
+   docs/15: `satconv.c` (M92 state -> VDP1 / VDP2 data) + a VDP model in `m92ref M92_SAT=1`: 0 pixels off in all 12
+   windows. Build: `gcc -c satconv.c; g++ m92ref.cpp satconv.o`.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

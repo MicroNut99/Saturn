@@ -10,6 +10,9 @@
 #include <string>
 #include <vector>
 #include "m92state.h"
+extern "C" {
+#include "satconv.h"
+}
 
 static std::vector<uint8_t> load(const std::string &p)
 {
@@ -153,6 +156,59 @@ static inline uint32_t rgb(const M92State &st, int i)
 	return (uint32_t)(r << 16 | g << 8 | b);
 }
 
+// ---- the Saturn's way (M92_SAT=1, docs/15): satconv.c's output drawn by a model of the VDP1 / VDP2 features it uses
+static std::vector<uint8_t> ptiles, psprs;      // the graphics as the Saturn holds them: 4 bits a pixel, left pixel high
+static void pack()
+{
+	ptiles.assign(65536 * 32, 0); psprs.assign(32768 * 128, 0);
+	for (size_t i = 0; i < 65536 * 64; i += 2) ptiles[i / 2] = (uint8_t)(tiles[i] << 4 | tiles[i + 1]);
+	for (size_t i = 0; i < 32768 * 256; i += 2) psprs[i / 2] = (uint8_t)(sprs[i] << 4 | sprs[i + 1]);
+}
+static uint16_t sat_idx[SC_LINES][320];         // colour RAM index a pixel (0x8000: the back screen)
+static uint16_t sat_fb[SC_LINES][320];          // VDP1's frame buffer (sprite type 0: priority bit 14, colour 10-0)
+static void sat_draw(const sc_out *o)
+{
+	memset(sat_fb, 0, sizeof sat_fb);
+	for (int i = 0; i < o->ncmd; i++) {          // VDP1: in order, the last pixel stays; pen 0 not drawn; clipped to 320 x 240
+		const sc_cmd &c = o->cmd[i];
+		const uint8_t *cell = o->scell[c.cell];
+		for (int py = 0; py < 16; py++) {
+			int y = c.y + py; if (y < 0 || y >= SC_LINES) continue;
+			int gy = (c.flip & 2) ? 15 - py : py;
+			for (int px = 0; px < 16; px++) {
+				int x = c.x + px; if (x < 0 || x >= 320) continue;
+				int gx = (c.flip & 1) ? 15 - px : px;
+				int pen = (cell[gy * 8 + gx / 2] >> ((gx & 1) ? 0 : 4)) & 15;
+				if (pen) sat_fb[y][x] = (uint16_t)(c.colr | pen);
+			}
+		}
+	}
+	for (int y = 0; y < SC_LINES; y++)
+		for (int x = 0; x < 320; x++) {
+			// VDP2: the highest priority number shows; at equal numbers sprite > NBG0 > NBG1 > NBG2 > NBG3
+			int best = 0, col = 0x8000;
+			uint16_t f = sat_fb[y][x];
+			if (f) { best = o->sprio[(f >> 14) & 1]; col = f & 0x7ff; }
+			for (int n = 0; n < 4; n++) {
+				const sc_layer &ly = o->nbg[n];
+				const sc_line &ln = ly.line[y];
+				if (!ln.on) continue;
+				int mx = (ln.x + x) & 511, my = ln.y & 511;
+				uint32_t nm = ly.name[ln.map][(my >> 3) * 64 + (mx >> 3)];
+				int gx = mx & 7, gy = my & 7;
+				if (nm & (1u << 30)) gx = 7 - gx;
+				if (nm & (1u << 31)) gy = 7 - gy;
+				const uint8_t *cell = o->tcell[nm & 0x7fff];
+				int pen = (cell[gy * 4 + gx / 2] >> ((gx & 1) ? 0 : 4)) & 15;
+				if (!pen && !ly.opaque) continue;
+				int pr = ly.prio;
+				if (ly.special) pr = (pr & ~1) | (((nm >> 29) & 1) && pen >= 8);
+				if (pr > best) { best = pr; col = (int)(((nm >> 16) & 0x7f) * 16 + pen); }
+			}
+			sat_idx[y][x] = (uint16_t)col;
+		}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3) { fprintf(stderr, "m92ref <roms> <capture> [frames] [out.ppm]\n"); return 2; }
@@ -162,6 +218,9 @@ int main(int argc, char **argv)
 	M92State st; st.load_start(cd + "/start.bin");
 	M92Writes wr; wr.load(cd + "/writes.bin");
 	int bad_total = 0;
+	bool sat = getenv("M92_SAT") != nullptr; long sat_off = 0;
+	static sc_out *sc = nullptr;
+	if (sat) { pack(); sc = (sc_out *)calloc(1, sizeof(sc_out)); sc_init(sc); }
 	// MAME's picture at a frame's end (capture.lua's frame_<n>) is the one drawn during the frame before (its screen
 	// keeps two bitmaps), in pen numbers made colours with the palette as it is then: frame_<n> is compared with what
 	// the writes of frame n - 1 drew, coloured with the palette after frame n's writes
@@ -170,10 +229,26 @@ int main(int argc, char **argv)
 		// the frame's lines: at each line's start the raster position is compared (MAME's scanline timer); a match, and
 		// line 248 (the VBLANK), draw the lines since the last one with the state as it is then
 		int last = 0, nseg = 0;
+		static sc_in in; in.nseg = 0;
+		auto seg = [&](int y0, int y1) { if (y0 > y1 || in.nseg == 8) return; sc_seg &g = in.seg[in.nseg++]; g.y0 = y0; g.y1 = y1; memcpy(g.ports, st.ports, sizeof g.ports); };
 		for (int line = 0; line <= 248; line++) {
 			wr.apply_until(st, n, line * 512);
-			if (line == 248) { update(st, last, 247); last = 248; nseg++; break; }
-			if (line == st.raster()) { update(st, last, line); last = line + 1; nseg++; }
+			if (line == 248) { update(st, last, 247); seg(last, 247); last = 248; nseg++; break; }
+			if (line == st.raster()) { update(st, last, line); seg(last, line); last = line + 1; nseg++; }
+		}
+		if (sat) {
+			in.vram = st.vram; in.pal = st.pal; in.sbuf = st.sbuf; in.sprite_list = st.sprite_list;
+			in.tiles = ptiles.data(); in.sprs = psprs.data();
+			sc_frame(sc, &in);
+			sat_draw(sc);
+			int off = 0;
+			for (int y = 0; y < SC_LINES; y++) for (int x = 0; x < 320; x++) {
+				int a = sat_idx[y][x] == 0x8000 ? 0 : sat_idx[y][x];
+				if (a != bmp[y + 8][x + 80]) off++;
+			}
+			printf("sat %d: %d of 76800 pixels differ from MAME's way; %d new tile cells, %d new sprite cells, %d commands%s%s\n", n, off, sc->tnew, sc->snew, sc->ncmd,
+				sc->warn ? " WARN" : "", sc->tmiss_full || sc->smiss_full ? " CACHE FULL" : "");
+			sat_off += off;
 		}
 		wr.apply_frame_end(st, n);
 		if (have) {
@@ -213,5 +288,6 @@ int main(int argc, char **argv)
 		}
 		memcpy(prev, bmp, sizeof prev); have = true;
 	}
+	if (sat) printf("sat: %ld pixels off in all\n", sat_off);
 	return bad_total ? 1 : 0;
 }
