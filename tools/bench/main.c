@@ -23,7 +23,11 @@ static const char *const wins[] = { "W29552.BIN", "W37400.BIN", "W61680.BIN", "W
 	"W53648.BIN", "W24315.BIN", "W33362.BIN", "W16264.BIN", "W3704.BIN", "W15957.BIN" };
 #define NWIN ((int)(sizeof wins / sizeof wins[0]))
 #define STAGE ((uint8_t *)0x22500000)          /* (the cart, without the cache) */
-#define V33MEM_NC ((uint8_t *)0x226f0000)      /* v33_mem (0x026F0000) without the cache */
+#ifndef V33_AT
+#define V33_AT 0x026f0000                      /* v33_mem: the 4 MB cart (docs/07); 0x00200000: the low work RAM (docs/12) */
+#endif
+#define V33MEM_NC ((uint8_t *)(0x20000000 | V33_AT))   /* (v33_mem without the cache) */
+#define V33MEM_LEN (V33_AT == 0x00200000 ? 0x100000 : 0x110000)   /* (the low work RAM repeats itself after 1 MB) */
 
 static uint32_t be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static void regs_in(const uint8_t *p)
@@ -55,7 +59,7 @@ static void bench_one(int k)
 	regs_in(p); p += 24 * 4;
 	bw_irq = (const uint32_t *)p; bw_nirq = nirq; p += 8 * nirq;
 	bw_io = (const uint32_t *)p; bw_nio = nio; p += 4 * nio;
-	for (uint32_t i = 0; i < 0x110000; i += 4) *(uint32_t *)(V33MEM_NC + i) = *(const uint32_t *)(p + i);
+	for (uint32_t i = 0; i < V33MEM_LEN; i += 4) *(uint32_t *)(V33MEM_NC + i) = *(const uint32_t *)(p + i);
 	const uint8_t *end = p + 0x110000;
 #ifdef V33_EPAGE
 	for (uint32_t i = 0; i < V33_HWSIZE; i += 4) *(uint32_t *)(v33_e + i) = *(const uint32_t *)(p + V33_HWLO + i);

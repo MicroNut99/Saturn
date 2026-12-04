@@ -219,7 +219,10 @@ class Asm:
     def br(self, c, l): self.items.append(('br', c, l))              # bt / bf to l (lengthened if far)
     def bra(self, l): self.items.append(('bra', l))                  # bra l; nop (or a jump through r0 if far)
     def jsr(self, sym): self.lit('r1', sym); self.I('jsr @r1', 'nop')
-    def pool(self): self.items.append(('pool',))                     # a place a pool may go (after a jump)
+    def pool(self): self.items.append(('pool',))
+    ncat = [0]
+    def cat(self, c):                # (SHGEN_CAT=1: a symbol where each kind of code starts, for a profile by kind)
+        if os.environ.get('SHGEN_CAT'): Asm.ncat[0] += 1; self.items.append(('lab', 'Q_%s_%d' % (c, Asm.ncat[0])))                     # a place a pool may go (after a jump)
     sfx = ''
     def new(self, p='l'): self.n += 1; return '.%s%d%s' % (p, self.n, Asm.sfx)
 
@@ -313,55 +316,71 @@ class Gen:
         if v <= 127: self.a.I('mov\t#%d,%s' % (v, reg))
         else: self.a.lit(reg, v)
     def sync_out(self):                  # the registers into the struct (for C)
+        self.clean_all()
         self.a.lit('r1', '_v33')
         for i in range(8): self.a.I('mov.l\t%s,@(%d,r1)' % (VR[i], 4 * i))
     def sync_in(self):                   # the registers back from the struct, the bases again
         self.a.lit('r1', '_v33')
         for i in range(8): self.a.I('mov.l\t@(%d,r1),%s' % (4 * i, VR[i]))
         self.a.jsr('_gen_bases')         # (sb[], r5, r6: a short routine)
-    def light_out(self): self.a.lit('r1', '_v33'); self.a.I('mov.l\tr7,@(28,r1)')
-    def light_in(self): self.a.lit('r1', '_v33'); self.a.I('mov.l\t@(28,r1),r7'); self.a.lit(MEM, '_v33_mem'); self.a.lit(MEMSS, '_v33_mem+0xe0000')
+    def light_out(self): self.clean_all(); self.a.lit('r1', '_v33'); self.a.I('mov.l\tr7,@(28,r1)')
+    def light_in(self):
+        a = self.a; a.lit('r1', '_v33'); a.I('mov.l\t@(28,r1),r7'); a.lit(MEMSS, '_v33_mem+0xe0000')
+        a.lit(MEM, '_v33_mem'); a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 12), 'shll2\tr0', 'shll2\tr0', 'add\tr0,%s' % MEM)
     def ccall(self, sym, light=False):   # a C function: the registers synced around it
         if light: self.light_out(); self.a.jsr(sym); self.light_in()
         else: self.sync_out(); self.a.jsr(sym); self.sync_in()
+    # ---- registers whose upper half may not be zero (a 16-bit value in the low half: loaded by mov.w, or added to)
+    def clean(self, r):
+        if r in self.dirty: self.a.I('extu.w\t%s,%s' % (r, r)); self.dirty.discard(r)
+    def clean_all(self):
+        for r in sorted(self.dirty): self.a.I('extu.w\t%s,%s' % (r, r))
+        self.dirty = set()
     # ---- operands
     def ea(self, m):
-        """the address of m: r0 = offset (SS: base r5) or sb + offset (base r6); returns the base register"""
+        """the address of m in r0, with the base register to use it with (r0's parity is the address's):
+        SS: r0 = offset, base r5 (v33_mem + 0xE0000); DS0: r0 = offset, base r6 (v33_mem + DS0 << 4);
+        DS1 / PS: r0 = sb[seg] + offset (sb = seg << 4 - 0xE0000), base r5"""
         a = self.a
         d = m.disp
-        if m.seg == 2:
+        if m.seg in (2, 3):
+            base = MEMSS if m.seg == 2 else MEM
             if not m.regs:
-                self.imm('r0', d) if d <= 127 else a.lit('r0', d)
-                return MEMSS
-            a.I('mov\t%s,r0' % VR[m.regs[0]])
+                self.imm('r0', d)
+                return base
+            r = VR[m.regs[0]]
+            a.I('%s\t%s,r0' % ('extu.w' if r in self.dirty and len(m.regs) == 1 and not d else 'mov', r))
             if len(m.regs) > 1: a.I('add\t%s,r0' % VR[m.regs[1]])
             if d:
-                if s16(d) >= -128 and s16(d) <= 127: a.I('add\t#%d,r0' % s16(d))
+                if -128 <= s16(d) <= 127: a.I('add\t#%d,r0' % s16(d))
                 else: a.lit('r1', d); a.I('add\tr1,r0')
             if d or len(m.regs) > 1: a.I('extu.w\tr0,r0')
-            return MEMSS
+            return base
         if not m.regs:
             a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg))
             if d:
                 if d <= 127: a.I('add\t#%d,r0' % d)
                 else: a.lit('r1', d); a.I('add\tr1,r0')
-            return MEM
-        a.I('mov\t%s,r1' % VR[m.regs[0]])
+            return MEMSS
+        r = VR[m.regs[0]]
+        a.I('%s\t%s,r1' % ('extu.w' if r in self.dirty and len(m.regs) == 1 and not d else 'mov', r))
         if len(m.regs) > 1: a.I('add\t%s,r1' % VR[m.regs[1]])
         if d:
             if -128 <= s16(d) <= 127: a.I('add\t#%d,r1' % s16(d))
             else: a.lit('r0', d); a.I('add\tr0,r1')
         if d or len(m.regs) > 1: a.I('extu.w\tr1,r1')
         a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg), 'add\tr1,r0')
-        return MEM
-    def rd_mem(self, base, w, dst):
-        """a read at r0 (kept) into dst (not r0, r1)"""
+        return MEMSS
+    def rd_mem(self, base, w, dst, lazy=False):
+        """a read at r0 (kept) into dst (not r0, r1); lazy: a word left sign-extended (dst marked dirty)"""
         a = self.a
         if not w:
             a.I('xor\t#1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'xor\t#1,r0', 'extu.b\t%s,%s' % (dst, dst)); return
         odd = a.new('o'); back = a.new('b')
         a.I('tst\t#1,r0'); a.br('bf', odd)
-        a.I('mov.w\t@(r0,%s),%s' % (base, dst), 'extu.w\t%s,%s' % (dst, dst))
+        a.I('mov.w\t@(r0,%s),%s' % (base, dst))
+        if lazy: self.dirty.add(dst)
+        else: a.I('extu.w\t%s,%s' % (dst, dst)); self.dirty.discard(dst)
         a.lab(back)
         self.cold.append([('lab', odd)] + [('i', t) for t in (
             'add\t#-1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'extu.b\t%s,%s' % (dst, dst), 'add\t#3,r0',
@@ -386,7 +405,7 @@ class Gen:
         a = self.a
         if isinstance(o, Imm): self.imm(dst, o.v, 1); return dst, None
         if isinstance(o, Reg):
-            if o.w: return VR[o.i], None
+            if o.w: self.clean(VR[o.i]); return VR[o.i], None
             r = VR[o.i >> 1]
             if o.i & 1: a.I('swap.b\t%s,%s' % (r, dst), 'extu.b\t%s,%s' % (dst, dst))
             else: a.I('extu.b\t%s,%s' % (r, dst))
@@ -398,9 +417,11 @@ class Gen:
         if isinstance(o, Reg):
             if o.w:
                 if VR[o.i] != src: a.I('mov\t%s,%s' % (src, VR[o.i]))
+                if src in self.dirty and VR[o.i] != src: self.dirty.add(VR[o.i])
+                elif VR[o.i] != src: self.dirty.discard(VR[o.i])
                 return
             r = VR[o.i >> 1]
-            if o.i & 1: a.I('mov\t%s,r0' % src, 'shll8\tr0', 'extu.b\t%s,%s' % (r, r), 'or\tr0,%s' % r)
+            if o.i & 1: a.I('mov\t%s,r0' % src, 'shll8\tr0', 'extu.b\t%s,%s' % (r, r), 'or\tr0,%s' % r); self.dirty.discard(r)
             else: a.I('shlr8\t%s' % r, 'shll8\t%s' % r, 'or\t%s,%s' % (src, r))
             return
         if base is None: base = self.ea(o)
@@ -463,9 +484,16 @@ class Gen:
         if kind == 'nop': return None
         if kind == 'mov':
             w, dst, src = ir[1], ir[2], ir[3]
-            if isinstance(dst, Reg) and dst.w and isinstance(src, Imm): self.imm(VR[dst.i], src.v); return None
+            if isinstance(dst, Reg) and dst.w and isinstance(src, Imm): self.imm(VR[dst.i], src.v); self.dirty.discard(VR[dst.i]); return None
             if isinstance(dst, Reg) and dst.w and isinstance(src, Mem):
-                b = self.ea(src); self.rd_mem(b, 1, VR[dst.i]); return None
+                b = self.ea(src); self.rd_mem(b, 1, VR[dst.i], lazy=True); return None
+            if isinstance(src, Reg) and src.w:
+                if isinstance(dst, Reg) and dst.w:
+                    a.I('mov\t%s,%s' % (VR[src.i], VR[dst.i]))
+                    if VR[src.i] in self.dirty: self.dirty.add(VR[dst.i])
+                    else: self.dirty.discard(VR[dst.i])
+                    return None
+                if isinstance(dst, Mem): self.put(dst, VR[src.i]); return None
             v, _ = self.get(src, 'r2')
             if isinstance(v, str) and v in ('r0', 'r1'): a.I('mov\t%s,r2' % v); v = 'r2'
             self.put(dst, v); return None
@@ -484,6 +512,7 @@ class Gen:
             if fuse is not None: return self.fuse_res(fuse, 'r2', w)
             return None
         if kind == 'push':
+            if isinstance(ir[1], Reg) and ir[1].w and ir[1].i != SP: self.push(VR[ir[1].i]); return None
             v, _ = self.get(ir[1], 'r2')
             self.push(v); return None
         if kind == 'pop':
@@ -507,14 +536,14 @@ class Gen:
             if m.disp:
                 if -128 <= s16(m.disp) <= 127: a.I('add\t#%d,r2' % s16(m.disp))
                 else: a.lit('r3', m.disp); a.I('add\tr3,r2')
-            a.I('extu.w\tr2,%s' % r); return None
+            a.I('extu.w\tr2,%s' % r); self.dirty.discard(r); return None
         if kind == 'lptr':
             seg, reg, m = ir[1], ir[2], ir[3]
             b = self.ea(m); self.rd_mem(b, 1, 'r2')
             # the segment word at ea + 2 within the same 64 KB (an offset of 0xFFFE wraps)
             a.I('mov\tr0,r3', 'add\t#2,r0'); self.rd_mem(b, 1, 'r4')
             a.I('mov\tr3,r0')
-            a.I('mov\tr2,%s' % VR[reg.i])
+            a.I('mov\tr2,%s' % VR[reg.i]); self.dirty.discard(VR[reg.i])
             self.set_seg(seg, 'r4'); return None
         if kind == 'xchg':
             w, x, y = ir[1], ir[2], ir[3]
@@ -526,9 +555,9 @@ class Gen:
             else: self.put(x, 'r3'); self.put(y, 'r2')
             return None
         if kind == 'cbw':
-            a.I('extu.b\tr8,r8', 'exts.b\tr8,r2', 'shlr8\tr2', 'shll8\tr2', 'extu.w\tr2,r2', 'or\tr2,r8'); return None
+            a.I('extu.b\tr8,r8', 'exts.b\tr8,r2', 'shlr8\tr2', 'shll8\tr2', 'extu.w\tr2,r2', 'or\tr2,r8'); self.dirty.discard('r8'); return None
         if kind == 'cwd':
-            a.I('exts.w\tr8,r10', 'shlr16\tr10'); return None
+            a.I('exts.w\tr8,r10', 'shlr16\tr10'); self.dirty.discard('r10'); return None
         if kind == 'shift': return self.shift(ir, fl, fuse)
         if kind == 'not':
             v, b = self.get(ir[2], 'r2')
@@ -543,7 +572,7 @@ class Gen:
             return self.fuse_res(fuse, 'r2', w) if fuse is not None else None
         if kind == 'mulu':
             v, b = self.get(ir[1], 'r2')
-            a.I('mulu.w\t%s,r8' % v, 'sts\tmacl,r2', 'extu.w\tr2,r8', 'mov\tr2,r10', 'shlr16\tr10')
+            a.I('mulu.w\t%s,r8' % v, 'sts\tmacl,r2', 'extu.w\tr2,r8', 'mov\tr2,r10', 'shlr16\tr10'); self.dirty -= {'r8', 'r10'}
             if fl & {'C', 'O'}:
                 a.I('tst\tr10,r10', 'movt\tr0', 'xor\t#1,r0')
                 if 'C' in fl: self.st_g('C')
@@ -561,6 +590,7 @@ class Gen:
             a.I('mov\tr13,r12'); self.pop('r13'); return None
         if kind == 'cbw': return None
         if kind == 'io':
+            self.clean_all()
             op, port = ir[1], ir[2]
             if port is None: a.I('mov\tr10,r4')
             else: self.imm('r4', port)
@@ -576,16 +606,20 @@ class Gen:
 
     def push(self, v):
         a = self.a
+        self.dirty.discard('r12')        # (SP: add and extu below)
         if v in ('r0', 'r1'): a.I('mov\t%s,r2' % v); v = 'r2'
         a.I('add\t#-2,r12', 'extu.w\tr12,r12', 'mov\tr12,r0'); self.wr_mem(MEMSS, 1, v)
     def pop(self, dst):
         a = self.a
+        self.clean('r12')
         a.I('mov\tr12,r0'); self.rd_mem(MEMSS, 1, dst); a.I('add\t#2,r12', 'extu.w\tr12,r12')
     def set_seg(self, i, v):
         a = self.a
-        a.I('mov\t%s,r0' % v); self.st_g(O['s'] + 4 * i)
-        a.I('shll2\tr0', 'shll2\tr0'); self.st_g(O['sb'] + 4 * i)
         if i == 2: raise Unsupported('SS written')
+        a.I('mov\t%s,r0' % v); self.st_g(O['s'] + 4 * i)
+        a.I('shll2\tr0', 'shll2\tr0')
+        if i == 3: a.lit(MEM, '_v33_mem'); a.I('add\tr0,%s' % MEM)       # (r6: DS0's base)
+        a.lit('r1', -0xe0000); a.I('add\tr1,r0'); self.st_g(O['sb'] + 4 * i)
 
     def alu(self, ir, fl, fuse):
         a = self.a
@@ -595,6 +629,7 @@ class Gen:
         cin = op in ('adc', 'sbb')
         if cin: self.flag_bit('C', 'r4')            # (MAME: src += CF; the carry first: it needs r0)
         # the source: r3 (or a word register itself); a memory source leaves r0 free again
+        self._src_at = len(a.items)
         if isinstance(src, Mem):
             b = self.ea(src); self.rd_mem(b, w, 'r3'); s = 'r3'
         else:
@@ -615,6 +650,24 @@ class Gen:
                 a.I('mov\t%s,r4' % dv, 'sub\t%s,r4' % s); self.flags_arith(fl, 'sub', w, dv, s, 'r4')
             return self.fuse_cmp(fuse, dv, s, w) if fuse is not None else None
         fk = {'add': 'add', 'adc': 'add', 'sub': 'sub', 'sbb': 'sub'}.get(op, 'logic')
+        # a word register's operation in place, when no flag needs the operands (C, O, A)
+        if isinstance(dst, Reg) and dst.w and not (fk != 'logic' and fl & {'C', 'O', 'A'}) and not (fuse is not None and fk != 'logic' and (fuse[0] >> 1) not in (2, 4)):
+            D = VR[dst.i]
+            a.items = a.items[:self._mark] if hasattr(self, '_mark') and False else a.items
+            if fk != 'logic' and isinstance(src, Imm) and -128 <= s16(src.v if op in ('add', 'adc') else (-src.v) & 0xffff) <= 127 and not cin:
+                k8 = s16(src.v) if op == 'add' else s16((-src.v) & 0xffff)
+                self._undo_src(s)
+                a.I('add\t#%d,%s' % (k8, D))
+            elif op == 'and' and isinstance(src, Imm) and src.v == 0xff:
+                self._undo_src(s); a.I('extu.b\t%s,%s' % (D, D))
+            else:
+                a.I('%s\t%s,%s' % ({'add': 'add', 'adc': 'add', 'sub': 'sub', 'sbb': 'sub', 'and': 'and', 'or': 'or', 'xor': 'xor'}[op], s, D))
+            if fk != 'logic': self.dirty.add(D)          # (add / sub: the carry left in the upper half until needed)
+            elif op == 'and': self.dirty.discard(D)
+            if fk == 'logic': self.flags_zero(fl, 'COA')
+            self.flags_szp(fl, D, 1)
+            if fuse is not None: self.clean(D); return self.fuse_res(fuse, D, 1, logic=(fk == 'logic'))
+            return None
         a.I('mov\t%s,r4' % dv, '%s\t%s,r4' % ({'add': 'add', 'adc': 'add', 'sub': 'sub', 'sbb': 'sub', 'and': 'and', 'or': 'or', 'xor': 'xor'}[op], s))
         if fk != 'logic' and fl & {'C', 'O', 'A'}:
             # (these flags need the operands and the untruncated result: the truncated one goes through r1)
@@ -632,6 +685,11 @@ class Gen:
             self.flags_szp(fl, 'r4', w)
         if fuse is not None: return self.fuse_res(fuse, 'r4', w, logic=(fk == 'logic'))
         return None
+    def _undo_src(self, s):
+        # (an immediate the instruction takes itself: its load into r3 dropped - only right after it)
+        a = self.a
+        if isinstance(s, str) and s == 'r3' and len(a.items) - self._src_at in (1,) and a.items[-1][0] in ('i', 'lit'):
+            a.items.pop()
     def keep(self, r):
         # (a value to write to memory may not be r1: the odd-address path uses r1)
         self.a.I('mov\t%s,r3' % r); return 'r3'
@@ -736,6 +794,11 @@ class Gen:
         if fuse is not None and op in ('shl', 'shr', 'sar'): return self.fuse_res(fuse, 'r2', w)
         return None
 
+    def str_src(self, seg):
+        # (a string's source DS0:IX, or another segment by its prefix: r0 and the base)
+        a = self.a
+        if seg in (2, 3): a.I('mov\tr14,r0'); return MEMSS if seg == 2 else MEM
+        a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * seg), 'add\tr14,r0'); return MEMSS
     # ---- string instructions (MOVS / STOS / LODS, REP MOVS / STOS)
     def string(self, ir, d):
         a = self.a; op, rep = ir[1], ir[2]; w = op & 1
@@ -744,22 +807,21 @@ class Gen:
         a.I('mov.b\t@(%d,gbr),r0' % O['DF'], 'extu.b\tr0,r0', 'shll\tr0', 'mov\t#1,r4', 'sub\tr0,r4')   # r4 = 1 - 2 DF
         if w: a.I('shll\tr4')
         top = a.new('s'); end = a.new('e')
+        self.clean_all()
         if rep:
             a.lab(top); a.I('tst\tr9,r9'); a.br('bt', end)
         if op in (0xa4, 0xa5):
-            if seg0 == 2: a.I('mov\tr14,r0'); b = MEMSS
-            else: a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * seg0), 'add\tr14,r0'); b = MEM
+            b = self.str_src(seg0)
             self.rd_mem(b, w, 'r2')
-            a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 0), 'add\tr7,r0'); self.wr_mem(MEM, w, 'r2')
+            a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 0), 'add\tr7,r0'); self.wr_mem(MEMSS, w, 'r2')
             a.I('add\tr4,r7', 'extu.w\tr7,r7', 'add\tr4,r14', 'extu.w\tr14,r14')
         elif op in (0xaa, 0xab):
             if w: v = 'r8'
             else: a.I('extu.b\tr8,r2'); v = 'r2'
-            a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 0), 'add\tr7,r0'); self.wr_mem(MEM, w, v)
+            a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 0), 'add\tr7,r0'); self.wr_mem(MEMSS, w, v)
             a.I('add\tr4,r7', 'extu.w\tr7,r7')
         else:
-            if seg0 == 2: a.I('mov\tr14,r0'); b = MEMSS
-            else: a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * seg0), 'add\tr14,r0'); b = MEM
+            b = self.str_src(seg0)
             if w: self.rd_mem(b, 1, 'r8')
             else: self.rd_mem(b, 0, 'r2'); a.I('shlr8\tr8', 'shll8\tr8', 'or\tr2,r8')
             a.I('add\tr4,r14', 'extu.w\tr14,r14')
@@ -773,7 +835,7 @@ class Gen:
         fi = an['fi']; fentry, ind_t, alt_ret = fi['fentry'], fi['ind_t'], fi['alt_ret']
         inreg = set(region)
         Asm.sfx = '_' + name
-        a = self.a = Asm(); self.cold = []
+        a = self.a = Asm(); self.cold = []; self.dirty = set()
         lab = lambda k: info['lab'](k) + '_' + name; nm_f = info['nm_f']
         calls = any(dec[blocks[b][0][-1]][0].kind in ('call', 'ind') for b in region)
         # every instruction decoded first (a function with one this cannot do stays C, unless it is a plain one)
@@ -787,25 +849,14 @@ class Gen:
                     if d.kind != 'seq' or 'm_ip' in body.replace('m_ip = 0x', ''): raise Unsupported(di)
                     irs[k] = ('stub',)
                 else: irs[k] = (ir, di)
+        a.cat('entry')
         # the entries: A_<name> (V33 registers in SH-2 registers), RS_<name> (resume: IP in the struct)
         ep = []
         a.lab('A_%s' % name)
         a.I('sts.l\tpr,@-r15')          # (always: the exits return through the epilogue)
         a.bra(lab(f))
         a.pool()
-        # resume: compare IP (and PS) with each block's
-        a.lab('RS_%s' % name)
-        a.I('sts.l\tpr,@-r15', 'mov\t#0,r0'); a.lit('r1', '_v33_resume'); a.I('mov.b\tr0,@r1')
-        a.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r2')
-        a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 4))
-        a.I('mov\tr0,r3')
-        for b in sorted(region):
-            nx = a.new('r')
-            self.imm('r1', b[0]); a.I('cmp/eq\tr1,r3'); a.br('bf', nx)
-            self.imm('r1', b[1]); a.I('cmp/eq\tr1,r2'); a.br('bf', nx)
-            a.bra(lab(b)); a.lab(nx)
-        a.bra('.exit%s' % name)
-        a.pool()
+        self.uses_irq = self.uses_nest = False
         exits = []      # the shared tails
         for b in sorted(region):
             seq, succ, known = blocks[b]
@@ -819,10 +870,12 @@ class Gen:
                 rd, wr = self.use[k]
                 live = (live - (wr - rd)) | (rd & set(FLAGS))
             a.lab(lab(b))
+            self.dirty = set()
+            a.cat('block')
             if b == an['idle']:
                 self.ccall('_v33_idle')
-            if b in irqpt: self.irq_point(b)
-            if self.count: self.count_block(b, len(seq))
+            if b in irqpt: a.cat('irq'); self.irq_point(b)
+            if self.count: a.cat('count'); self.count_block(b, len(seq))
             # the instructions
             fuse_br = None
             for j, k in enumerate(seq):
@@ -833,7 +886,7 @@ class Gen:
                     self.sync_out(); a.lit('r4', lin); a.jsr('_v33_fallback'); self.sync_in()
                     continue
                 if ent[0] == 'stub':
-                    self.stub(k); continue
+                    a.cat('stub'); self.stub(k); continue
                 ir, di = ent
                 if k == lk and ir[0] in ('jcc', 'loop', 'jmp', 'call', 'callind', 'jmpind', 'ret', 'retf', 'callfar', 'jmpfar'): break
                 rd, wr = self.use[k]
@@ -844,7 +897,7 @@ class Gen:
                 if j == len(seq) - 2 and irs[lk][0] not in ('fallback', 'stub') and irs[lk][0][0] == 'jcc':
                     c = irs[lk][0][1]; rj, _ = self.use[lk]
                     if (rj & set(FLAGS)) <= (wr & set(FLAGS)) and self.can_fuse(ir, c): fuse = (c,)
-                n_items, n_cold, n_n = len(a.items), len(self.cold), a.n
+                a.cat(ir[0] if ir[0] != 'alu' else 'alu_' + ir[1]); n_items, n_cold, n_n = len(a.items), len(self.cold), a.n
                 try:
                     r = self.insn(k, ir, di, (fl & la[lk]) if fuse else fl, fuse)
                     if fuse is not None and r is None: raise Unsupported('fuse')
@@ -857,7 +910,8 @@ class Gen:
                         self.stub(k); fuse_br = None
                 if ir[0] in ('movtoseg', 'popseg') and k == lk:     # (MOV / POP to a segment: no interrupt before the next)
                     a.I('mov\t#1,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI'])
-            # the block's end
+            # the block's end (every register clean: the next block, a call, a return expect them so)
+            self.clean_all()
             ent = irs[lk]
             if ent[0] in ('fallback', 'stub') or ent[0][0] not in ('jcc', 'loop', 'jmp', 'call', 'callind', 'jmpind', 'ret', 'retf', 'callfar', 'jmpfar'):
                 fall = (lk[0], last.ip)
@@ -868,6 +922,7 @@ class Gen:
             ir, di = ent
             fall = (lk[0], last.ip)
             kind = ir[0]
+            a.cat('end_' + kind)
             if kind == 'jcc':
                 t = (lk[0], ir[2])
                 if fuse_br is None: brc = self.cond_T(ir[1])
@@ -926,15 +981,18 @@ class Gen:
                 self.pop('r2'); a.I('mov\tr2,r0'); self.st_g('ip', 'w')
                 self.pop('r2'); self.set_seg(1, 'r2')
                 if ir[1]: a.lit('r1', ir[1]); a.I('add\tr1,r12', 'extu.w\tr12,r12')
+                a.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r0')
                 self.ret()
             a.pool(); self.flush_cold()
         # the shared tails
-        a.lab('.exit%s' % name)       # (resume: no block with that IP) - to the dispatcher
-        self.exit_all()
+        self.dirty = set()
+        self.exit_tail()
+        if self.uses_irq: self.irq_tail()
+        if self.uses_nest: self.nest_tail()
         a.lab('.unwp%s' % name)       # (unwinding after a call: its level off the C stack, nothing stored)
         a.I('add\t#4,r15')
-        a.lab('.unw%s' % name)        # (unwinding: nothing stored)
-        a.I('lds.l\t@r15+,pr', 'rts', 'nop')
+        a.lab('.unw%s' % name)        # (unwinding: nothing stored; T = 1 tells the caller)
+        a.I('lds.l\t@r15+,pr', 'rts', 'sett')
         a.pool(); self.flush_cold()
         return layout(a.items, name)
 
@@ -948,15 +1006,20 @@ class Gen:
         self.stubs[lin] = (k[0], k[1], d.ip, body)
         self.ccall('_S_%05x' % lin)
     def ret(self):
-        self.a.I('lds.l\t@r15+,pr', 'rts', 'nop')
+        """a return (r0 = the IP popped, as stored): T = 0, not unwinding"""
+        self.a.I('lds.l\t@r15+,pr', 'rts', 'clrt')
     def exit_all(self):
-        """to the dispatcher: the registers to the struct (IP and the flags are there), v33_unwind set"""
+        """to the dispatcher (the function's shared tail .ex: the registers to the struct, v33_unwind set, T = 1)"""
+        self.clean_all()
+        self.a.bra('.ex%s' % self.cur)
+    def exit_tail(self):
         a = self.a
+        a.lab('.ex%s' % self.cur)
         self.sync_out(); a.I('mov\t#1,r0'); a.lit('r1', '_v33_unwind'); a.I('mov.b\tr0,@r1')
-        self.ret()
+        a.I('lds.l\t@r15+,pr', 'rts', 'sett')
     def exit_to(self, t):
         a = self.a
-        if t is not None: self.imm('r2', t[1]); a.I('mov\tr2,r0'); self.st_g('ip', 'w')
+        if t is not None: self.imm('r0', t[1]); self.st_g('ip', 'w')
         self.exit_all()
     def go(self, t, inreg, fentry, nm_f, lab):
         a = self.a
@@ -970,13 +1033,24 @@ class Gen:
         else:
             o = a.new('c'); a.br('bf' if brc == 'bt' else 'bt', o); self.go(t, inreg, fentry, nm_f, lab); a.lab(o)
         self.go(fall, inreg, fentry, nm_f, lab)
+    def nest_tail(self):
+        """.ns: gen_nest(level r4, PS r5, IP r6) with the registers synced; unwinding: the function returns; else r0"""
+        a = self.a
+        a.lab('.ns%s' % self.cur)
+        a.I('sts\tpr,r3', 'mov.l\tr3,@-r15')
+        self.sync_out(); a.jsr('_gen_nest'); a.I('mov\tr0,r2'); self.sync_in()
+        a.I('mov.l\t@r15+,r3', 'lds\tr3,pr')
+        on = a.new('f')
+        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bt', on)
+        a.I('lds.l\t@r15+,pr', 'rts', 'sett')
+        a.lab(on); a.I('rts', 'mov\tr2,r0')
     def coldasm(self):
         """a fresh Asm for code out of line (the cold paths), its labels numbered on from the function's"""
         t = Asm(); t.n = self.a.n; self.sv = self.a; self.a = t; return t
     def coldend(self):
         t = self.a; self.a = self.sv; self.a.n = t.n; self.cold.append(t.items)
     def irq_point(self, b):
-        """V33_IRQ_POINT: the interrupt hold used up, or an interrupt taken (IP to the struct, v33_irq)"""
+        """V33_IRQ_POINT: the interrupt hold used up, or an interrupt taken (the function's shared .iq: IP from r2)"""
         a = self.a
         ni = a.new('n'); irq = a.new('i'); back = a.new('k')
         a.I('mov.b\t@(%d,gbr),r0' % O['NI'], 'tst\tr0,r0'); a.br('bf', ni)
@@ -988,12 +1062,24 @@ class Gen:
         a.lab(back)
         t = self.coldasm()
         t.lab(ni); t.I('mov\t#0,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI']); t.bra(back)
-        t.lab(irq); t.I('mov.b\t@(%d,gbr),r0' % O['IF'], 'tst\tr0,r0'); t.br('bt', back)
-        self.imm('r2', b[1]); t.I('mov\tr2,r0'); self.st_g('ip', 'w')
-        self.ccall('_v33_irq')
-        t.lit('r1', '_v33_unwind'); t.I('mov.b\t@r1,r0', 'tst\tr0,r0'); t.br('bf', '.unw%s' % self.cur)
-        t.bra(back)
+        t.lab(irq); self.imm('r2', b[1]); t.lit('r1', '.iq%s' % self.cur); t.I('jsr\t@r1', 'nop'); t.bra(back)
         self.coldend()
+        self.uses_irq = True
+    def irq_tail(self):
+        """.iq: IF clear - back; else IP (r2) to the struct, v33_irq; unwinding: the function returns (its PR on the
+        C stack, T = 1); else back to the point (PR)"""
+        a = self.a
+        a.lab('.iq%s' % self.cur)
+        go = a.new('f')
+        a.I('mov.b\t@(%d,gbr),r0' % O['IF'], 'tst\tr0,r0'); a.br('bf', go); a.I('rts', 'nop'); a.lab(go)
+        a.I('sts\tpr,r3', 'mov\tr2,r0'); self.st_g('ip', 'w')
+        a.I('mov.l\tr3,@-r15')
+        self.ccall('_v33_irq')
+        a.I('mov.l\t@r15+,r3', 'lds\tr3,pr')
+        on = a.new('f')
+        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bt', on)
+        a.I('lds.l\t@r15+,pr', 'rts', 'sett')
+        a.lab(on); a.I('rts', 'nop')
     def count_block(self, b, n):
         """V33_COUNT (the checker's build): past the window's end, stop (IP and the registers to the struct)"""
         a = self.a
@@ -1002,47 +1088,62 @@ class Gen:
         a.br('bt', st)
         a.I('add\t#%d,r0' % n, 'mov.l\tr0,@r1')
         t = self.coldasm()
-        t.lab(st); self.imm('r2', b[1]); t.I('mov\tr2,r0'); self.st_g('ip', 'w')
-        self.exit_all()
+        t.lab(st); self.imm('r0', b[1]); self.st_g('ip', 'w'); self.exit_all()
         self.coldend()
-    def call(self, t, fall, nb, inreg, fentry, nm_f, lab):
+    def c_after(self):
+        """after a C call that may run V33 code: T = v33_unwind, r0 = the IP (as a generated function returns)"""
         a = self.a
-        a.I('mov\tr12,r0', 'add\t#%d,r0' % nb, 'extu.w\tr0,r0', 'mov.l\tr0,@-r15')     # the level (V33_NEST)
+        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'cmp/pl\tr0', 'mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r0')
+    def call(self, t, fall, nb, inreg, fentry, nm_f, lab):
+        """V33_CALL_T: SP after the push (the level, less nb) on the C stack, the call; back: T = unwinding, r0 = IP"""
+        a = self.a
         if t in fentry:
-            a.lit('r1', 'A_' + nm_f(t)); a.I('jsr\t@r1', 'nop')
+            a.lit('r1', 'A_' + nm_f(t)); a.I('jsr\t@r1', 'mov.l\tr12,@-r15')
         else:
+            a.I('mov.l\tr12,@-r15')
             self.imm('r2', t[1]); a.I('mov\tr2,r0'); self.st_g('ip', 'w')
-            self.ccall('_v33_call_any')
+            self.ccall('_v33_call_any'); self.c_after()
         self.after_call(fall, nb, inreg, fentry, nm_f, lab)
     def call_ind(self, ts, lk, fall, inreg, fentry, nm_f, lab):
+        """an indirect call (the target in r4): the targets the traces saw, by binary search; else v33_call_any"""
         a = self.a
-        a.I('mov\tr12,r0', 'add\t#2,r0', 'extu.w\tr0,r0', 'mov.l\tr0,@-r15')
-        done = a.new('d')
-        for t in ts:
-            if t[0] != lk[0]: continue
-            nx = a.new('x')
-            self.imm('r1', t[1]); a.I('cmp/eq\tr1,r4'); a.br('bf', nx)
-            a.lit('r1', 'A_' + nm_f(t)); a.I('jsr\t@r1', 'nop'); a.bra(done); a.lab(nx)
-        self.ccall('_v33_call_any')
+        a.I('mov.l\tr12,@-r15')
+        done = a.new('d'); other = a.new('y')
+        ts = sorted(t[1] for t in ts if t[0] == lk[0])
+        nm = dict((t, nm_f((lk[0], t))) for t in ts)
+        def tree(lo, hi):
+            if hi - lo <= 2:
+                for t in ts[lo:hi]:
+                    nx = a.new('x')
+                    self.imm('r1', t); a.I('cmp/eq\tr1,r4'); a.br('bf', nx)
+                    a.lit('r1', 'A_' + nm[t]); a.I('jsr\t@r1', 'nop'); a.bra(done); a.lab(nx)
+                a.bra(other); return
+            m = (lo + hi) // 2; right = a.new('h')
+            self.imm('r1', ts[m]); a.I('cmp/hs\tr1,r4'); a.br('bt', right)       # (r4 >= ts[m]: the upper half)
+            tree(lo, m); a.lab(right); tree(m, hi)
+        if ts: tree(0, len(ts))
+        a.lab(other)
+        self.ccall('_v33_call_any'); self.c_after()
         a.lab(done)
         self.after_call(fall, 2, inreg, fentry, nm_f, lab)
     def after_call(self, fall, nb, inreg, fentry, nm_f, lab):
-        """V33_CALL_T after the call: unwinding - return; back elsewhere - the nested dispatcher (gen_nest), then the
-        place checked again (or another known return place); else V33_EXIT_NF. The level is on the C stack."""
+        """V33_CALL_T after the call: unwinding (T) - return; back elsewhere - the nested dispatcher (gen_nest), then the
+        place checked again (or another known return place); else V33_EXIT_NF"""
         a = self.a
-        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bf', '.unwp%s' % self.cur)
-        a.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r2'); self.imm('r1', fall[1]); a.I('cmp/eq\tr1,r2')
-        bad = a.new('w'); ok = a.new('g')
-        a.br('bf', bad)
+        a.cat('aftercall')
+        bad = a.new('w'); ok = a.new('g'); unw = a.new('u')
+        a.br('bt', unw)
+        self.imm('r1', fall[1]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
         a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 4)); self.imm('r1', fall[0]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
         a.I('add\t#4,r15')
         a.lab(ok)
         t = self.coldasm()
+        t.lab(unw); t.I('add\t#4,r15', 'lds.l\t@r15+,pr', 'rts', 'sett')
         t.lab(bad)
-        t.I('mov.l\t@r15+,r4')
-        self.sync_out(); self.imm('r5', fall[0]); self.imm('r6', fall[1]); t.jsr('_gen_nest'); t.I('mov\tr0,r2'); self.sync_in()
-        t.lit('r1', '_v33_unwind'); t.I('mov.b\t@r1,r0', 'tst\tr0,r0'); t.br('bf', '.unw%s' % self.cur)
-        t.I('tst\tr2,r2'); t.br('bf', ok)          # (gen_nest: 1 when back at the place)
+        t.I('mov.l\t@r15+,r4', 'add\t#%d,r4' % nb, 'extu.w\tr4,r4')
+        self.imm('r5', fall[0]); self.imm('r6', fall[1]); t.lit('r1', '.ns%s' % self.cur); t.I('jsr\t@r1', 'nop')
+        t.I('tst\tr0,r0'); t.br('bf', ok)          # (gen_nest: 1 when back at the place)
+        self.uses_nest = True
         alts = [x for x in self.fi_alt(fall) if x in inreg]
         if alts:
             t.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r2', 'mov.l\t@(%d,gbr),r0' % (O['s'] + 4), 'mov\tr0,r3')
@@ -1085,10 +1186,23 @@ def main():
             left.append(f); why[str(u)] = why.get(str(u), 0) + 1; continue
         # the C entries: F_<name> (from C: registers from the struct) and R_<name> (resume)
         asm += ['\t.global\t_%s' % name, '_%s:' % name, '\tmov.l\t.ta%s,r1' % name, '\tmov.l\t.tg%s,r0' % name, '\tjmp\t@r0', '\tnop',
-                '\t.global\t_R_%s' % name, '_R_%s:' % name, '\tmov.l\t.tr%s,r1' % name, '\tmov.l\t.tg%s,r0' % name, '\tjmp\t@r0', '\tnop',
-                '\t.align\t2', '.ta%s:\t.long\tA_%s' % (name, name), '.tr%s:\t.long\tRS_%s' % (name, name), '.tg%s:\t.long\t_gen_enter' % name]
+                '\t.align\t2', '.ta%s:\t.long\tA_%s' % (name, name), '.tg%s:\t.long\t_gen_enter' % name]
         asm += text + ['\t.align\t2']
         done.append(f)
+    # resuming a block (the dispatcher, v33_resume): R_<block> enters it through gen_enter_res, in a section of its own
+    # (cold: the Saturn's build may put it in the low work RAM)
+    asmset = set(nm_f(f) for f in done)
+    res_of = {}
+    for f in sorted(fi['fentry']) + fi['pseudo']:
+        for b in fi['regions'][f]: res_of.setdefault(b, f)
+    asm.append('\t.section\t.text.res,"ax",@progbits')
+    nres = 0
+    for b, f in sorted(res_of.items()):
+        if nm_f(f) not in asmset: continue
+        rn = 'R_%05x_%04x' % (((b[0] << 4) + b[1]) & 0xfffff, b[0]); nres += 1
+        asm += ['\t.align\t2', '\t.global\t_%s' % rn, '_%s:' % rn, '\tmov.l\t.ra%d,r1' % nres, '\tmov.l\t.rb%d,r0' % nres, '\tjmp\t@r0', '\tnop',
+                '\t.align\t2', '.ra%d:\t.long\t%s' % (nres, lab(b) + '_' + nm_f(f)), '.rb%d:\t.long\t_gen_enter_res' % nres]
+    asm.append('\t.text')
     # the functions left in C, called from the generated code: A_<name> stores the registers, calls F_<name>, loads them
     for f in left:
         name = nm_f(f)
@@ -1111,19 +1225,21 @@ def main():
             keep.append(rest); continue
         keep.append(p)
     c = head + '\n'.join(keep)
-    for n in asmset: c = c.replace('static void %s(void);' % n, 'void %s(void); void R_%s(void);' % (n, n))
+    for n in asmset: c = c.replace('static void %s(void);' % n, 'void %s(void);' % n)
     c = c.replace('static void F_', 'void F_')        # (the functions left in C: called from the generated code too)
     # the tables: the resume entries of the generated functions are R_<name>
     def fix_res(m):
         n = m.group(3)
-        return '{%s, %s, %s}' % (m.group(1), m.group(2), ('R_' + n) if n in asmset else n)
+        if n not in asmset: return m.group(0)
+        ps, ip = int(m.group(1), 16), int(m.group(2), 16)
+        return '{%s, %s, R_%05x_%04x}' % (m.group(1), m.group(2), ((ps << 4) + ip) & 0xfffff, ps)
     i = c.index('\nconst struct v33_fn { uint16_t ps, ip; void (*f)(void); } v33_fn[]')
-    c = c[:i] + '\n' + ''.join('void %s(void); void R_%s(void);\n' % (n, n) for n in sorted(asmset)) + c[i:]
+    c = c[:i] + '\n' + ''.join('void %s(void);\n' % n for n in sorted(asmset)) + ''.join('void R_%05x_%04x(void);\n' % ((((b[0] << 4) + b[1]) & 0xfffff), b[0]) for b, f in sorted(res_of.items()) if nm_f(f) in asmset) + c[i:]
     i = c.index('const struct v33_fn v33_res[]')
     c = c[:i] + re.sub(r'\{(0x[0-9a-f]+), (0x[0-9a-f]+), (F_\w+)\}', fix_res, c[i:])
     stubs = ['\n/* the instructions done in C (shgen.py) */']
     for lin, (ps, ip, nip, b) in sorted(g.stubs.items()):
-        stubs.append('void S_%05x(void) { struct v33_state v33 = *G; m_ip = 0x%04x; { %s } G->ip = v33.ip; G->CarryVal = v33.CarryVal; G->OverVal = v33.OverVal; G->AuxVal = v33.AuxVal; G->SignVal = v33.SignVal; G->ZeroVal = v33.ZeroVal; G->ParityVal = v33.ParityVal; G->sb[0] = (uint32_t)G->s[0] << 4; G->sb[1] = (uint32_t)G->s[1] << 4; G->sb[3] = (uint32_t)G->s[3] << 4; }' % (lin, nip, b))
+        stubs.append('void S_%05x(void) { struct v33_state v33 = *G; m_ip = 0x%04x; { %s } G->ip = v33.ip; G->CarryVal = v33.CarryVal; G->OverVal = v33.OverVal; G->AuxVal = v33.AuxVal; G->SignVal = v33.SignVal; G->ZeroVal = v33.ZeroVal; G->ParityVal = v33.ParityVal;}' % (lin, nip, b))
     # (the stubs work on the struct: the registers there, the flags in the local copy)
     i = c.index('\n/* the subroutines */')
     c = c[:i] + '\n#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)\n#undef BLOCK_LOAD\n#undef BLOCK_STORE\n#define BLOCK_LOAD do { v33 = *G; } while (0)\n#define BLOCK_STORE do { *G = v33; } while (0)\n#endif\n' + '\n'.join(stubs) + '\n' + c[i:]
