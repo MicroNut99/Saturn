@@ -77,8 +77,10 @@ static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 }
 #else
 static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) { return v33_mem[a ^ 1]; }
+/* (0xC0000-0xFFFEF is plain memory to the game's bus as the checker has it - VRAM, the work RAM, page F's sprite RAM,
+   palette and registers: the picture reads them from here at the end of a frame; below is ROM, above the reset code) */
 static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
-	if (__builtin_expect(a - 0xd0000 < 0x20000, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
+	if (__builtin_expect(a - 0xc0000 < 0x3fff0, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
 }
 /* an address is a segment's base + a 16-bit offset, so below 0x110000: the block has the first 64 KB again after its
    1 MB (the ROM: never written), and an address needs no wrapping to 1 MB to be read. A write past 1 MB goes to
@@ -89,7 +91,7 @@ static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
 	return (uint16_t)(v33_mem[a - 1] | (v33_mem[(a + 1) ^ 1] << 8));
 }
 static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
-	if (__builtin_expect(!(a & 1) && a - 0xd0000 < 0x20000, 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
+	if (__builtin_expect(!(a & 1) && a - 0xc0000 < 0x3ffee, 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
 	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
 }
 #endif
@@ -262,8 +264,10 @@ void v33_nest(uint16_t sp_level);
 	V33_NEST(rps, rip, nb); } BLOCK_LOAD; if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
 #else
 #define V33_CALL_T(call, rps, rip, nb, sts, lds) do { sts { uint16_t sp_ = G->w[SP]; call if (v33_unwind) return; \
-	V33_NEST(rps, rip, nb); } lds if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT(); } while (0)
+	V33_NEST(rps, rip, nb); } lds if (m_s[PS] != (rps) || m_ip != (rip)) V33_EXIT_NF(); } while (0)
 #endif
+/* (an exit after a call that came back elsewhere: the flags are the callee's, in the global struct - not stored) */
+#define V33_EXIT_NF() do { BLOCK_STORE_IRQ; v33_unwind = 1; return; } while (0)
 /* (MOV to a segment register / POP SS keep the interrupt off until after the next instruction: in a block they set
    no_int only as its last instruction, and the next interrupt point uses it up) */
 #ifndef BLOCK_STORE_IRQ

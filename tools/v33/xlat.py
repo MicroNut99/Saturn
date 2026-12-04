@@ -430,6 +430,7 @@ def main():
     IDLE = None
     FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
     RET_ALL[0] = '--ret-all' in a     # every flag live after a return (docs/03-04's rule)
+    NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
     if '--idle' in a: ps, ip = a[a.index('--idle') + 1].split(':'); IDLE = (int(ps, 16), int(ip, 16))   # the game's wait loop: V33_IDLE() there
@@ -474,6 +475,8 @@ FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 SSCONST = [None]
 IRQ_ALL = [False]
 RET_ALL = [False]
+KILL = [None]
+NO_INLINE = [True]; INLINE_BLOCKS = 12; INLINE_INS = 48
 FUNCS_ONLY = [False]
 CNAME = {'C': r'v33\.CarryVal', 'O': r'v33\.OverVal', 'A': r'v33\.AuxVal', 'S': r'v33\.SignVal', 'Z': r'v33\.ZeroVal', 'P': r'v33\.ParityVal',
          'TF': r'v33\.TF', 'IF': r'v33\.IF', 'DF': r'v33\.DF', 'MF': r'v33\.MF', 'NI': r'v33\.no_int', 'ip': r'v33\.ip'}   # (rt.h's names, expanded)
@@ -563,6 +566,7 @@ def write_blocks(o, rom, pcs, pre):
             g |= (rd & set(FLAGS)) - kl
             kl |= (wr - rd) & set(FLAGS)
         gen[b], kill[b] = g, kl
+    KILL[0] = kill
     # a return: the flags live where it can go - where the traces saw it go, and after every call to a subroutine
     # whose region holds it (a subroutine entered other than by a call, or a place not in the list: all live)
     FI[0] = fi = func_info(dec, blocks, pre)
@@ -764,6 +768,22 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     o.write('\n/* the subroutines */\n')
     for f in sorted(fentry): o.write('static void %s(void);\n' % nm_f(f))    # (the pseudo-regions: below)
+    # small subroutines that call nothing and leave only by their return: copied into their callers (--inline)
+    leaf = set()
+    if not NO_INLINE[0]:
+        for g in fentry:
+            r = regions[g]; rs = set(r); ok = len(r) <= INLINE_BLOCKS and g != IDLE
+            n_ins = 0
+            for b in r:
+                seq = blocks[b][0]; last = dec[seq[-1]][0]; lk = seq[-1]; n_ins += len(seq)
+                if b == IDLE or any(dec[k][1] is None for k in seq): ok = False; break
+                if last.kind in ('call', 'ind'): ok = False; break
+                nx = []
+                if last.kind in ('seq', 'jcc'): nx.append((lk[0], last.ip))
+                if last.kind in ('jcc', 'jmp'): nx += last.targets
+                if last.kind not in ('seq', 'jcc', 'jmp', 'ret') or any(t not in rs for t in nx): ok = False; break
+            if ok and n_ins <= INLINE_INS: leaf.add(g)
+    print('xlat: %d small subroutines copied into their callers' % len(leaf))
     nf = 0; nblk = 0; res = {}
     for f in sorted(fentry) + pseudo:
         region = regions[f]
@@ -775,7 +795,11 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
         # the state it loads and stores: what its instructions touch (a field it only reads is never stored; a field
         # it does not touch stays in the global struct, right for its callees and callers) - not with V33_FULLCOPY
         touched, written = {'ip', 'NI', 'IF', 's1'}, {'ip', 'NI'}
+        inl = set()             # the small subroutines this one calls directly (copied in)
         for b in region:
+            seq = blocks[b][0]; last = dec[seq[-1]][0]
+            if last.kind == 'call' and last.targets[0] in leaf and dec[seq[-1]][1] is not None: inl.add(last.targets[0])
+        for b in list(region) + [cb for g in inl for cb in regions[g]]:
             for k in blocks[b][0]:
                 rd, wr = use[k]; touched |= rd | wr; written |= wr
         order = [v for v in VARS if v in touched]
@@ -788,7 +812,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
             lds = ' '.join(ld(v) for v in order if v not in FLAGS or v in fl_live)
             alt = [t for t in alt_ret(fall) if t in inreg]
             if alt:     # (the other return places: a goto there)
-                lds += ' if (m_s[PS] != 0x%04x || m_ip != 0x%04x) switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); }' % (
+                lds += ' if (m_s[PS] != 0x%04x || m_ip != 0x%04x) switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT_NF(); }' % (
                     fall[0], fall[1], ' '.join('case 0x%08xu: goto %s;' % ((t[0] << 16) | t[1], lab(t)) for t in alt))
             return 'V33_CALL_T(%s, 0x%04x, 0x%04x, %d, %s, %s);' % (fn + '();' if re.match(r'^\w+$', fn) else fn, fall[0], fall[1], nb, sts or '(void)0;', lds or '(void)0;')
         out_pre = ['#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)', '#undef BLOCK_LOAD', '#undef BLOCK_STORE',
@@ -799,10 +823,63 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
         # entered at any of its blocks when v33_resume is set (rt_run.c: the dispatcher going on inside a subroutine
         # whose C caller is gone - after an unwind, or the code a top-level call returned to)
         cases = ' '.join('case 0x%08xu: goto %s;' % ((b[0] << 16) | b[1], lab(b)) for b in sorted(region))
-        out = out_pre + ['static void %s(void) { BLOCK_DECL; BLOCK_LOAD;' % nm_f(f),
-               '  if (__builtin_expect(v33_resume, 0)) { v33_resume = 0; switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); } }' % cases,
-               '  goto %s;' % lab(f)]
+        # the flags its normal entry must load: read before written, or stored somewhere (a call, a return, an exit)
+        # on a path where nothing wrote them first (a value it was never given would be stored); the resume path
+        # loads everything (docs/08)
+        kill = KILL[0]; allw = set(v for v in written if v in FLAGS)
+        succ_r, stores, reload = {}, {}, {}
+        for b in region:
+            seq = blocks[b][0]; last = dec[seq[-1]][0]; lk = seq[-1]; fall = (lk[0], last.ip)
+            sc, stx, rl = [], set(), set()
+            def g2(t):
+                if t in inreg: sc.append(t)
+                else: stx.update(allw)
+            if dec[lk][1] is None: stx.update(allw)
+            elif last.kind == 'seq': g2(fall)
+            elif last.kind == 'jcc': g2(last.targets[0]); g2(fall)
+            elif last.kind == 'jmp':
+                if last.targets[0][0] != lk[0]: stx.update(allw)
+                g2(last.targets[0])
+            elif last.kind == 'call' or (last.kind == 'ind' and getattr(last, 'indcall', False)):
+                t = last.targets[0] if last.kind == 'call' else None
+                callee = t if (t is not None and t in fentry) else None
+                fl_live = set(live_in.get(fall, FLAGS)) if fall in blocks else set(FLAGS)
+                need = fl_live | (set(live_in[callee]) if callee in blocks else set(FLAGS))
+                stx.update(allw & need); rl = fl_live
+                g2(fall)
+                for t2 in alt_ret(fall):
+                    if t2 in inreg: sc.append(t2)
+            elif last.kind == 'ind':
+                for t2 in ind_t.get(lk, ()):
+                    if t2 in inreg: sc.append(t2)
+                stx.update(allw)
+            elif last.kind == 'ret':
+                if b in FI[0]['rt']: stx.update(allw & set().union(*[live_in[x] for x in FI[0]['rt'][b]]))
+                else: stx.update(allw)
+            else: stx.update(allw)
+            succ_r[b], stores[b], reload[b] = sc, stx, rl
+        ALLF = set(FLAGS)
+        md_in = {b: (set() if b == f else set(ALLF)) for b in region}
+        ch = True
+        while ch:
+            ch = False
+            for b in region:
+                o_ = md_in[b] | kill[b] | reload[b]
+                for t in succ_r[b]:
+                    if t != f and not md_in[t] <= o_:
+                        n_ = md_in[t] & o_
+                        if n_ != md_in[t]: md_in[t] = n_; ch = True
+        needl = set(live_in.get(f, ALLF)) & ALLF
+        for b in region:
+            needl |= stores[b] - (md_in[b] | kill[b])
+            if b == IDLE: needl |= allw - md_in[b]
+        if inl: needl |= allw
+        ent = ' '.join(ld(v) for v in order if v == 'ip' or (v in FLAGS and v in needl) or v not in FLAGS)
+        out = out_pre + ['static void %s(void) { BLOCK_DECL;' % nm_f(f),
+               '  if (__builtin_expect(v33_resume, 0)) { BLOCK_LOAD; v33_resume = 0; switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); } }' % cases,
+               '  %s goto %s;' % (ent, lab(f))]
         for b in region: res.setdefault(b, f)
+        sites = []
         for b in sorted(region):
             seq, succ, known = blocks[b]
             ok = b in irqpt
@@ -825,6 +902,9 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
                 t = last.targets[0]
                 if t[0] != lk[0]: out.append('  if (m_s[PS] != 0x%04x) V33_EXIT(); %s' % (t[0], go(t)))
                 else: out.append('  ' + go(t))
+            elif last.kind == 'call' and last.targets[0] in inl:
+                n_site = len(sites); sites.append((last.targets[0], fall))
+                out.append('  if (m_s[PS] != 0x%04x) V33_EXIT(); goto I%d_%s;' % (last.targets[0][0], n_site, lab(last.targets[0])))
             elif last.kind == 'call':
                 t = last.targets[0]
                 callee = nm_f(t) if t in fentry else None
@@ -845,6 +925,27 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
                     out.append('  RET_STORE(%s); return;' % (' '.join(st(v) for v in order if v in written and (v not in FLAGS or v in fl)) or '(void)0;'))
                 else: out.append('  BLOCK_STORE; return;')
             else: out.append('  V33_EXIT();')
+        for n_site, (g, fall) in enumerate(sites):
+            for cb in sorted(regions[g]):
+                seq = blocks[cb][0]
+                out.append('I%d_%s:%s V33_COUNT(%d);' % (n_site, lab(cb), (' V33_IRQ_POINT(0x%04x, 0x%04x);' % cb) if cb in irqpt else '', len(seq)))
+                for k in seq:
+                    d, body = dec[k]
+                    if k != seq[-1]: body = body.replace('m_no_interrupt = 1;', '')
+                    out.append('  m_ip = 0x%04x; { %s }' % (d.ip, body))
+                last = dec[seq[-1]][0]; lk = seq[-1]; nx = (lk[0], last.ip)
+                if last.kind == 'seq': out.append('  goto I%d_%s;' % (n_site, lab(nx)))
+                elif last.kind == 'jcc':
+                    t = last.targets[0]
+                    out.append('  if (m_ip == 0x%04x) goto I%d_%s; else goto I%d_%s;' % (t[1], n_site, lab(t), n_site, lab(nx)))
+                elif last.kind == 'jmp':
+                    t = last.targets[0]
+                    if t[0] != lk[0]: out.append('  if (m_s[PS] != 0x%04x) V33_EXIT();' % t[0])
+                    out.append('  goto I%d_%s;' % (n_site, lab(t)))
+                else:       # the return: back to the call's next instruction (or a place it is known to return to)
+                    alts = [t for t in alt_ret(fall) if t in inreg]
+                    out.append('  if (m_s[PS] == 0x%04x && m_ip == 0x%04x) { %s }%s V33_EXIT();' % (fall[0], fall[1], go(fall),
+                               ''.join(' if (m_s[PS] == 0x%04x && m_ip == 0x%04x) goto %s;' % (t[0], t[1], lab(t)) for t in alts)))
         out.append('}')
         o.write('\n'.join(out) + '\n')
         nf += 1; nblk += len(region)

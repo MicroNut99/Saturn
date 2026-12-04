@@ -81,7 +81,7 @@ void jo_main(void)
 	if (*(volatile uint8_t *)0x24ffffff != 0x5c) jo_printf(0, 26, "NO 4 MB RAM CART (ID %x)", (int)*(volatile uint8_t *)0x24ffffff);
 	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
 	v33_tables();
-	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V1");
+	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V2");
 	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
 	for (int k = 0; k < NWIN; k++) {
 		bench_one(k);
