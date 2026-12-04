@@ -1,6 +1,8 @@
 /* satconv.c - the M92's picture as VDP1 / VDP2 data (satconv.h, docs/15). */
 #include "satconv.h"
-#include <string.h>
+/* (no C library on the Saturn's side) */
+static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
+static void sc_cpy(void *d, const void *s, unsigned long n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; }
 
 enum { P_BASE = 2 };                        /* every layer and the sprites; PF2's front dots +1, PF1's front +2 */
 enum { V_FULL = 0, V_LOW = 1, V_HIGH = 2, V_NONE = 3 };   /* a tile's cell: all pens, pens 1-7, pens 8-15, none */
@@ -52,7 +54,8 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	while (o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; return 0; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
-	const uint8_t *src = in->tiles + (size_t)code * 32;
+	static const uint8_t blank[128];
+	const uint8_t *src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
 	uint8_t *d = o->tcell[c];
 	for (int i = 0; i < 32; i++) {
 		uint8_t b = src[i], hi = b >> 4, lo = b & 15;
@@ -75,14 +78,15 @@ static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 	while (o->suse[svict] == o->frame) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; return -1; } }
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) scode_cell[o->skey[c]] = -1;
-	memcpy(o->scell[c], in->sprs + (size_t)code * 128, 128);
+	static const uint8_t blank[128];
+	sc_cpy(o->scell[c], !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : blank, 128);
 	o->skey[c] = (uint32_t)code; o->suse[c] = o->frame; scode_cell[code] = (int16_t)c; o->snew++;
 	return c;
 }
 
 void sc_init(struct sc_out *o)
 {
-	memset(o, 0, sizeof *o);
+	sc_set(o, 0, sizeof *o);
 	for (int i = 0; i < HT; i++) ht_key[i] = 0xffffffffu;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
@@ -111,7 +115,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	ly->nmap = 0;
 	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
 	/* the rows of each map the lines show (to build only those) */
-	uint8_t need[SC_MAPS][64]; memset(need, 0, sizeof need);
+	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
 	for (int s = 0; s < in->nseg; s++) {
 		const struct sc_seg *sg = &in->seg[s];
 		uint16_t mc = sg->ports[12 + L];
@@ -161,7 +165,7 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 	for (int n = 0; n < 4; n++) layer(o, in, n);
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
 	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;
-	struct sc_cmd tmp[SC_MAXCMD]; int n = 0;
+	static struct sc_cmd tmp[SC_MAXCMD]; int n = 0;
 	const uint16_t *src = in->sbuf;
 	for (int layer_ = 0; layer_ < 8; layer_++)
 		for (int offs = 0; offs < in->sprite_list;) {

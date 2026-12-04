@@ -238,7 +238,7 @@ int main(int argc, char **argv)
 		}
 		if (sat) {
 			in.vram = st.vram; in.pal = st.pal; in.sbuf = st.sbuf; in.sprite_list = st.sprite_list;
-			in.tiles = ptiles.data(); in.sprs = psprs.data();
+			in.tiles = ptiles.data(); in.sprs = psprs.data(); in.tidx = in.sidx = nullptr;
 			sc_frame(sc, &in);
 			sat_draw(sc);
 			int off = 0;
@@ -249,6 +249,21 @@ int main(int argc, char **argv)
 			printf("sat %d: %d of 76800 pixels differ from MAME's way; %d new tile cells, %d new sprite cells, %d commands%s%s\n", n, off, sc->tnew, sc->snew, sc->ncmd,
 				sc->warn ? " WARN" : "", sc->tmiss_full || sc->smiss_full ? " CACHE FULL" : "");
 			sat_off += off;
+			if (const char *pp = getenv("M92_SATPPM")) {      // (the model's picture in the colour RAM's colours: <prefix>_<n>.ppm)
+				FILE *f = fopen((std::string(pp) + "_" + std::to_string(n) + ".ppm").c_str(), "wb"); fprintf(f, "P6\n320 240\n255\n");
+				for (int y = 0; y < SC_LINES; y++) for (int x = 0; x < 320; x++) {
+					uint16_t c = sat_idx[y][x] == 0x8000 ? sc->back : sc->cram[sat_idx[y][x] & 0x3ff];
+					int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+					fputc((r << 3) | (r >> 2), f); fputc((g << 3) | (g >> 2), f); fputc((b << 3) | (b >> 2), f);
+				}
+				fclose(f);
+			}
+			if (const char *cf = getenv("M92_SATCODES")) {     // (the graphics a replay needs: every tile and sprite code cached)
+				FILE *f = fopen(cf, "a");
+				for (int i = 0; i < SC_TCELLS; i++) if (sc->tkey[i] != 0xffffffffu) fprintf(f, "t %u\n", sc->tkey[i] >> 2);
+				for (int i = 0; i < SC_SCELLS; i++) if (sc->skey[i] != 0xffffffffu) fprintf(f, "s %u\n", sc->skey[i]);
+				fclose(f);
+			}
 		}
 		wr.apply_frame_end(st, n);
 		if (have) {

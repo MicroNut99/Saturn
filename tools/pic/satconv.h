@@ -28,6 +28,8 @@ struct sc_in {
 	int nseg; struct sc_seg seg[8];
 	const uint8_t *tiles;           /* 65,536 tiles, 32 bytes each: 8 rows of 4 bytes, the left pixel the high nibble */
 	const uint8_t *sprs;            /* 32,768 sprites, 128 bytes each: 16 rows of 8 bytes */
+	const uint16_t *tidx, *sidx;    /* (a pack holding some of them: a code's place in tiles / sprs + 1, 0 if not
+	                                   there - drawn blank; NULL: all of them, in order) */
 };
 
 struct sc_line { uint8_t on, map; int16_t x, y; };   /* x, y: the map's pixel at the line's left edge */
@@ -45,8 +47,9 @@ struct sc_out {
 	struct sc_cmd cmd[SC_MAXCMD]; int ncmd;
 	uint8_t sprio[2];                  /* priority number of a sprite: normal, over everything */
 	/* the caches: cell contents and what they hold */
-	uint8_t tcell[SC_TCELLS][32]; uint32_t tkey[SC_TCELLS]; uint32_t tuse[SC_TCELLS];
-	uint8_t scell[SC_SCELLS][128]; uint32_t skey[SC_SCELLS]; uint32_t suse[SC_SCELLS];
+	/* (the cells 16-byte aligned: they are copied to VRAM by longwords - a misaligned longword is an address error) */
+	uint8_t tcell[SC_TCELLS][32] __attribute__((aligned(16))); uint32_t tkey[SC_TCELLS]; uint32_t tuse[SC_TCELLS];
+	uint8_t scell[SC_SCELLS][128] __attribute__((aligned(16))); uint32_t skey[SC_SCELLS]; uint32_t suse[SC_SCELLS];
 	uint32_t frame;
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;

@@ -54,10 +54,26 @@ int main(int argc, char **argv) {
         }
     }
     long frames = atol(a[2].c_str());
-    for (long i = 0; i < frames; i++) sat->RunFrame();
+    // YMIR_SNAP=<address>,<prefix>: after each frame, the longword at the address; each time it changes to a value not
+    // zero, the picture is written to <prefix>_<value in hex>.ppm (the picture replay disc, docs/16, asks so)
+    uint32_t snap_at = 0, snap_last = 0; std::string snap_pre;
+    if (const char *t = getenv("YMIR_SNAP")) { const char *c = strchr(t, ','); snap_at = strtoul(t, 0, 0); snap_pre = c ? c + 1 : "snap"; }
+    for (long i = 0; i < frames; i++) {
+        sat->RunFrame();
+        if (snap_at) {
+            uint32_t v = sat->mainBus.Peek<uint32>(snap_at);
+            if (v != snap_last && v && !last.empty()) {
+                char nm[512]; snprintf(nm, sizeof nm, "%s_%x.ppm", snap_pre.c_str(), v);
+                FILE *o = fopen(nm, "wb"); fprintf(o, "P6\n%u %u\n255\n", lw, lh);
+                for (uint32_t p : last) { uint8_t c[3] = {(uint8_t)p, (uint8_t)(p >> 8), (uint8_t)(p >> 16)}; fwrite(c, 1, 3, o); }   // (Ymir's pixels: R in the low byte)
+                fclose(o);
+            }
+            snap_last = v;
+        }
+    }
     if (!last.empty()) {
         FILE *o = fopen(a[3].c_str(), "wb"); fprintf(o, "P6\n%u %u\n255\n", lw, lh);
-        for (uint32_t p : last) { uint8_t c[3] = {(uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p}; fwrite(c, 1, 3, o); }
+        for (uint32_t p : last) { uint8_t c[3] = {(uint8_t)p, (uint8_t)(p >> 8), (uint8_t)(p >> 16)}; fwrite(c, 1, 3, o); }   // (Ymir's pixels: R in the low byte)
         fclose(o);
     }
     if (a.size() >= 7) {
