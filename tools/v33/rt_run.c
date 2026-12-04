@@ -15,7 +15,7 @@ uint8_t v33_resume;
 int v33_exit_line;
 #endif
 int v33_no_funcs;                              /* (the PC checker's reference: blocks only) */
-uint16_t v33_idle_ps = 0xffff, v33_idle_ip;   /* the wait loop (as xlat.py --idle) */
+uint16_t v33_idle_ps = 0xffff, v33_idle_ip, v33_idle_ip2 = 0xffff;   /* the wait loop (as xlat.py --idle) */
 struct v33_fn { uint16_t ps, ip; void (*f)(void); };
 struct v33_blk { uint16_t ps, ip, n, irq_ok, live; void (*f)(void); };
 extern const struct v33_fn v33_fn[];
@@ -74,7 +74,11 @@ static void irq_entry(int vector)
 void v33_irq(void)
 {
 	uint16_t rps = m_s[PS], rip = m_ip, rsp = m_w[SP];
-	irq_entry(v33_irq_vector());
+	int vec = v33_irq_vector();
+#ifdef V33_HOST_AT
+	if (vec < 0) { v33_unwind = 1; return; }      /* (the PC host: no interrupt - back to the dispatcher, docs/17) */
+#endif
+	irq_entry(vec);
 	void (*h)(void) = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
 	if (!h) {
 		v33_unwind = 1;
@@ -104,6 +108,9 @@ static void run(int nested, uint16_t level)
 		if (run_stop()) { if (nested) v33_unwind = 1; return; }
 		if (nested && (int16_t)(m_w[SP] - level) >= 0) { v33_unwind = 0; return; }
 		v33_unwind = 0;
+#ifdef V33_HOST_AT
+		if (v33_host_step()) continue;          /* (the PC host: MAME's core runs to MAME's place of an interrupt) */
+#endif
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
 		v33_dispatch_note(m_s[PS], m_ip, v33_exit_line); v33_exit_line = 0;
 #endif
@@ -111,9 +118,9 @@ static void run(int nested, uint16_t level)
 		if (f) { f(); continue; }
 		if (!v33_no_funcs && (f = find_res(m_s[PS], m_ip))) { v33_resume = 1; f(); continue; }
 		const struct v33_blk *b = find_blk(m_s[PS], m_ip);
-		if (b && m_s[PS] == v33_idle_ps && m_ip == v33_idle_ip) v33_idle();
+		if (b && m_s[PS] == v33_idle_ps && (m_ip == v33_idle_ip || m_ip == v33_idle_ip2)) v33_idle();
 		if (b) {
-			if (b->irq_ok) { if (m_no_interrupt) m_no_interrupt = 0; else if (v33_irq_pending()) { irq_entry(v33_irq_vector()); continue; } }
+			if (b->irq_ok) { V33_AT_HOOK(b->ps, b->ip); if (m_no_interrupt) m_no_interrupt = 0; else if (v33_irq_pending()) { int vec = v33_irq_vector(); if (vec >= 0) irq_entry(vec); continue; } }
 #ifdef V33_ICOUNT
 			v33_icount += b->n;
 #endif

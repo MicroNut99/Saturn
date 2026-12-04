@@ -427,7 +427,7 @@ def main():
     a = sys.argv[1:]
     rom = Rom(a[0]); out = a[1]; pre = a[2]; blocks = '--blocks' in a
     global IDLE
-    IDLE = None
+    IDLE = set()
     if '--native' in a: NATIVE.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--native') + 1]) if l.strip())   # functions written by hand (nat/, docs/11)
     if '--local' in a: LOCALF.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--local') + 1]) if l.strip())   # functions whose registers live in the function (docs/11)
     FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
@@ -437,7 +437,7 @@ def main():
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
-    if '--idle' in a: ps, ip = a[a.index('--idle') + 1].split(':'); IDLE = (int(ps, 16), int(ip, 16))   # the game's wait loop: V33_IDLE() there
+    if '--idle' in a: IDLE = set(tuple(int(v, 16) for v in x.split(':')) for x in a[a.index('--idle') + 1].split(','))   # the game's wait loops: V33_IDLE() there (IP set: which)
     pcs = []
     for l in open(pre + '.pcs'):
         l = l.strip()
@@ -820,11 +820,11 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     leaf = set()
     if not NO_INLINE[0]:
         for g in fentry:
-            r = regions[g]; rs = set(r); ok = len(r) <= INLINE_BLOCKS and g != IDLE
+            r = regions[g]; rs = set(r); ok = len(r) <= INLINE_BLOCKS and g not in IDLE
             n_ins = 0
             for b in r:
                 seq = blocks[b][0]; last = dec[seq[-1]][0]; lk = seq[-1]; n_ins += len(seq)
-                if b == IDLE or any(dec[k][1] is None for k in seq): ok = False; break
+                if b in IDLE or any(dec[k][1] is None for k in seq): ok = False; break
                 if last.kind in ('call', 'ind'): ok = False; break
                 nx = []
                 if last.kind in ('seq', 'jcc'): nx.append((lk[0], last.ip))
@@ -920,7 +920,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
         needl = set(live_in.get(f, ALLF)) & ALLF
         for b in region:
             needl |= stores[b] - (md_in[b] | kill[b])
-            if b == IDLE: needl |= allw - md_in[b]
+            if b in IDLE: needl |= allw - md_in[b]
         if inl: needl |= allw
         ent = ' '.join(ld(v) for v in order if v == 'ip' or (v in FLAGS and v in needl) or v not in FLAGS)
         if nm_f(f) in LOCALF:     # (its registers in its local copy, loaded and stored at its edges: rt.h V33_LOC_ON)
@@ -934,7 +934,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
         for b in sorted(region):
             seq, succ, known = blocks[b]
             ok = b in irqpt
-            out.append('%s:%s%s V33_COUNT(%d);' % (lab(b), ' V33_IDLE();' if b == IDLE else '', (' V33_IRQ_POINT(0x%04x, 0x%04x);' % b) if ok else '', len(seq)))
+            out.append('%s:%s%s V33_COUNT(%d);' % (lab(b), (' m_ip = 0x%04x; V33_IDLE();' % b[1]) if b in IDLE else '', (' V33_IRQ_POINT(0x%04x, 0x%04x);' % b) if ok else '', len(seq)))
             for k in seq:
                 d, body = dec[k]
                 lin = ((k[0] << 4) + k[1]) & 0xfffff

@@ -990,7 +990,8 @@ class Gen:
             a.lab(lab(b))
             self.dirty = set()
             a.cat('block')
-            if b == an['idle']:
+            if b in an['idle']:
+                self.imm('r0', b[1]); self.st_g('ip', 'w')      # (which wait loop: v33_idle() reads IP)
                 self.ccall('_v33_idle')
                 if not self.count:      # (the game build: the wait may end the run - v33_unwind, IP the wait's)
                     st = a.new('t'); a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bf', st)

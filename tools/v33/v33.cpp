@@ -3,7 +3,11 @@
 // execute loop's body; MAME's device framework (state export, save states, address spaces) is left out.
 #include "v33.h"
 
+#ifdef V33_QUIET
+#define logerror(...) ((void)0)
+#else
 #define logerror(...) fprintf(stderr, __VA_ARGS__)
+#endif
 
 #include "mame/necpriv.ipp"
 

@@ -301,7 +301,15 @@ void v33_nest(uint16_t sp_level);
 #ifndef BLOCK_STORE_IRQ
 #define BLOCK_STORE_IRQ BLOCK_STORE            /* (xlat.py's functions: all but the flags, dead at an interrupt point) */
 #endif
-#define V33_IRQ_POINT(ps, ip) do { if (m_no_interrupt) m_no_interrupt = 0; \
+#ifdef V33_HOST_AT                             /* (the PC host, docs/17: each interrupt point reached - to give an
+                                                  interrupt MAME took outside the wait loops where MAME took it) */
+void v33_host_at(uint16_t ps, uint16_t ip);
+int v33_host_step(void);
+#define V33_AT_HOOK(ps, ip) v33_host_at(ps, ip)
+#else
+#define V33_AT_HOOK(ps, ip) ((void)0)
+#endif
+#define V33_IRQ_POINT(ps, ip) do { V33_AT_HOOK(ps, ip); if (m_no_interrupt) m_no_interrupt = 0; \
 	else if (v33_irq_pending()) { m_ip = (ip); BLOCK_STORE_IRQ; v33_irq(); if (v33_unwind) return; BLOCK_LOAD; } } while (0)
 
 /* hand-written functions (nat/, docs/11): the same work as the translation, with the registers in locals and no
