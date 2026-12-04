@@ -32,7 +32,9 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    345 k SH-2 instructions in the worst frame. docs/05: the whole game's code (`tools/m1/coverage.lua`,
    `covpcs.py`): 24,724 instructions, 3.46 MB of SH-2 code - too big for RAM-H; 369 k in the worst frame. docs/06:
    on Ymir's SH-2 (`ymir_build.sh`, `xcheck_ymir`, ymir-core built as a library): 460-701 k cycles in the worst frame.
-   The owner's Saturn BIOS files (3 Dec) are uploads only - never committed.
+   The owner's Saturn BIOS files (3 Dec) are uploads only - never committed. docs/07: the timing disc (`tools/bench`,
+   Jo Engine's toolchain from the owner's `joengine-master`; `tools/ymir/ymir_run` boots discs in Ymir); kits go to
+   the owner's `S:\!\Saturn\work_claude\` (game data: never committed). A frame in 320-pixel modes is ~447 k cycles.
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

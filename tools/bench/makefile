@@ -1,0 +1,18 @@
+# The timing build (docs/07): Jo Engine's makefile; the translated code (gen_sat.c from xlat.py --funcs-only) and
+# rt_run.c are compiled apart (no LTO) by build.sh and linked in. JO_ENGINE_SRC_DIR / COMPILER_DIR: a Jo Engine copy.
+JO_COMPILE_WITH_VIDEO_MODULE = 0
+JO_COMPILE_WITH_TGA_MODULE = 0
+JO_COMPILE_WITH_AUDIO_MODULE = 0
+JO_COMPILE_WITH_3D_MODULE = 0
+JO_COMPILE_WITH_EFFECTS_MODULE = 0
+JO_COMPILE_WITH_STORYBOARD_MODULE = 0
+JO_COMPILE_WITH_DUAL_CPU_MODULE = 0
+JO_COMPILE_WITH_RAM_CARD_MODULE = 0
+JO_DEBUG = 0
+JO_GAME_TITLE = RTYPE LEO SATURN TIMING
+JO_GAME_VERSION = V0.001
+SRCS = main.c bench_glue.c
+CCFLAGS += -ffreestanding -I$(V33_DIR) -DV33_SAT -DV33_ICOUNT -DV33_SS_CONST=0xe000 -Wno-error
+include $(COMPILER_DIR)/COMMON/jo_engine_makefile
+LIBS := gen_sat.o rt_run.o $(LIBS)
+LDFLAGS += -Wl,--defsym,_v33_mem=0x026f0000

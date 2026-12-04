@@ -1,0 +1,58 @@
+// ymir_run.cpp - Ymir (ymir-core) without a window: boots a disc with the owner's BIOS, runs it a number of frames,
+// writes the last picture (PPM) and, if asked, words of the Saturn's memory. R-Type Leo Saturn, docs/07.
+//
+//   ymir_run <BIOS> <disc .cue/.iso> <frames> <out.ppm> [<address> <longwords> <dump.txt>] [--cart]
+//
+// --cart: the 4 MB RAM cart in the slot (the owner's console has one).
+#include <ymir/sys/saturn.hpp>
+#include <ymir/media/loader/loader.hpp>
+#include <ymir/hw/cart/cart_impl_dram.hpp>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <vector>
+#include <string>
+
+static std::vector<uint32_t> last; static uint32_t lw, lh; static uint64_t nframes;
+static void frame_done(uint32_t *fb, uint32_t w, uint32_t h, void *) {
+    last.assign(fb, fb + (size_t)w * h); lw = w; lh = h; nframes++;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 5) { fprintf(stderr, "usage: ymir_run <BIOS> <disc> <frames> <out.ppm> [<addr> <n> <dump>] [--cart]\n"); return 2; }
+    bool cart = false; std::vector<std::string> a;
+    for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--cart")) cart = true; else a.push_back(argv[i]); }
+    std::ifstream f(a[0], std::ios::binary);
+    std::vector<uint8_t> ipl((std::istreambuf_iterator<char>(f)), {});
+    if (ipl.size() != ymir::sys::kIPLSize) { fprintf(stderr, "ymir_run: the BIOS is %zu bytes, not 512 KB\n", ipl.size()); return 2; }
+    auto sat = std::make_unique<ymir::Saturn>();
+    std::array<uint8, ymir::sys::kIPLSize> b; memcpy(b.data(), ipl.data(), b.size()); sat->LoadIPL(b);
+    if (cart) sat->InsertCartridge<ymir::cart::DRAM32MbitCartridge>();
+    ymir::media::Disc disc;
+    if (!ymir::media::LoadDisc(a[1], disc, true, [](auto, std::string m) { fprintf(stderr, "disc: %s\n", m.c_str()); })) {
+        fprintf(stderr, "ymir_run: cannot load %s\n", a[1].c_str()); return 2;
+    }
+    sat->LoadDisc(std::move(disc));
+    sat->EnableSH2CacheEmulation(true);
+    sat->VDP.SetSoftwareRenderCallback({nullptr, frame_done});
+    {   // the BIOS's settings as set once (else it stops at its language and clock screens)
+        ymir::smpc::PersistentSMPCData pd{}; pd.STE = true; pd.SMEM = {0, 0, 0, 0};
+        sat->SMPC.LoadPersistentData(pd);
+    }
+    sat->Reset(true);
+    long frames = atol(a[2].c_str());
+    for (long i = 0; i < frames; i++) sat->RunFrame();
+    if (!last.empty()) {
+        FILE *o = fopen(a[3].c_str(), "wb"); fprintf(o, "P6\n%u %u\n255\n", lw, lh);
+        for (uint32_t p : last) { uint8_t c[3] = {(uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p}; fwrite(c, 1, 3, o); }
+        fclose(o);
+    }
+    if (a.size() >= 7) {
+        uint32_t ad = strtoul(a[4].c_str(), 0, 0); int n = atoi(a[5].c_str());
+        FILE *o = fopen(a[6].c_str(), "w");
+        for (int i = 0; i < n; i++) fprintf(o, "%08x %08x\n", ad + 4 * i, sat->mainBus.Peek<uint32>(ad + 4 * i));
+        fclose(o);
+    }
+    printf("ymir_run: %ld frames run, %llu pictures, the last %ux%u\n", frames, (unsigned long long)nframes, lw, lh);
+    return 0;
+}

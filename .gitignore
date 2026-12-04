@@ -13,3 +13,4 @@ dumps/
 *.png
 *.ppm
 __pycache__/
+tools/bench/out/

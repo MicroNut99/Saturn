@@ -386,8 +386,24 @@ int main(int argc, char **argv)
 		v33_tables();
 		v33_no_funcs = !getenv("FUNC");
 		if (getenv("IDLE")) { v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; }
+		// EXPORT=<file> (FUNC=1 IDLE=1): the window for the Saturn's timing build (tools/bench): the state, the V33's
+		// memory, the I/O log, the interrupt schedule and the registers at the end, big-endian (bench/bench.c reads it)
+		FILE *ex = getenv("EXPORT") ? fopen(getenv("EXPORT"), "wb") : nullptr;
+		auto be32 = [&](uint32_t v) { uint8_t b[4] = {(uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v}; fwrite(b, 1, 4, ex); };
+		auto regs = [&]() { for (int i = 0; i < 8; i++) be32(v33.w[i]); for (int i = 0; i < 4; i++) be32(v33.s[i]); be32(v33.ip);
+			be32((uint32_t)v33.SignVal); be32(v33.AuxVal); be32(v33.OverVal); be32(v33.ZeroVal); be32(v33.CarryVal); be32(v33.ParityVal);
+			be32(v33.TF); be32(v33.IF); be32(v33.DF); be32(v33.MF); be32(v33.no_int); };
+		if (ex) {
+			std::vector<const io_ev *> ev; for (auto &e : bus.io) if (e.k != 'F') ev.push_back(&e);
+			be32(0x52544c42); be32(1); be32((uint32_t)v33_stop_at); be32((uint32_t)irq_sched.size()); be32((uint32_t)ev.size());
+			regs();                                                  // 24 words
+			for (auto &q : irq_sched) { be32((uint32_t)q.first); be32((uint32_t)q.second); }
+			for (auto *e : ev) be32((uint32_t)(e->k == 'W') << 24 | (e->port & 0xff) << 16 | (e->data & 0xffff));
+			for (uint32_t i = 0; i < 0x110000; i++) fputc(bus.mem[(i ^ 1) & 0xfffff], ex);   // as the SH-2 holds it
+		}
 		if (getenv("SHF")) sh_func_run(getenv("SHF"));
 		else v33_run(pol_stop);
+		if (ex) { regs(); fclose(ex); }                              // the end: 24 words
 		pol_note("end");
 		if (getenv("DISPLOG")) { FILE *f = fopen(getenv("DISPLOG"), "w"); for (auto &d : disp_n) fprintf(f, "%04x:%04x %ld\n", d.first >> 16, d.first & 0xffff, d.second);
 			for (auto &e : exit_n) fprintf(f, "line %d %ld\n", e.first, e.second); fclose(f); }

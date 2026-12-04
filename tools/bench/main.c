@@ -1,0 +1,96 @@
+/* main.c - R-Type Leo Saturn, the timing build (docs/07): runs the translated V33 code over the test windows the PC
+   checker exported (W*.BIN on the CD: never in the repository - game data) and shows, for each, the SH-2 cycles of
+   its busiest frame, measured with the master SH-2's FRT. Jo Engine (johannes-fetz/joengine) for the boot, the CD and
+   the text. */
+#include <jo/jo.h>
+#include "rt.h"
+#include "bench.h"
+
+extern const uint32_t *bw_irq, *bw_io; extern uint32_t bw_nirq, bw_iirq, bw_nio, bw_iio, bw_bad;
+extern uint32_t bw_tick[]; extern uint8_t bw_vec[];
+extern uint16_t v33_idle_ps, v33_idle_ip;
+void v33_tables(void);
+void bench_run(void);
+void bench_frt_start(void);
+
+volatile struct bench_out bench_out __attribute__((used));
+static const char *const wins[] = { "W29552.BIN", "W37400.BIN", "W61680.BIN", "W49592.BIN", "W6029.BIN", "W43135.BIN",
+	"W53648.BIN", "W24315.BIN", "W33362.BIN", "W16264.BIN", "W3704.BIN", "W15957.BIN" };
+#define NWIN ((int)(sizeof wins / sizeof wins[0]))
+#define STAGE ((uint8_t *)0x22500000)          /* (the cart, without the cache) */
+#define V33MEM_NC ((uint8_t *)0x226f0000)      /* v33_mem (0x026F0000) without the cache */
+
+static uint32_t be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void regs_in(const uint8_t *p)
+{
+	for (int i = 0; i < 8; i++) v33.w[i] = be(p + 4 * i);
+	for (int i = 0; i < 4; i++) v33.s[i] = be(p + 32 + 4 * i);
+	v33.ip = (uint16_t)be(p + 48);
+	v33.SignVal = (int32_t)be(p + 52); v33.AuxVal = be(p + 56); v33.OverVal = be(p + 60); v33.ZeroVal = be(p + 64);
+	v33.CarryVal = be(p + 68); v33.ParityVal = be(p + 72);
+	v33.TF = (uint8_t)be(p + 76); v33.IF = (uint8_t)be(p + 80); v33.DF = (uint8_t)be(p + 84); v33.MF = (uint8_t)be(p + 88);
+	v33.no_int = (uint8_t)be(p + 92);
+}
+static int regs_same(const uint8_t *p)
+{
+	for (int i = 0; i < 8; i++) if (v33.w[i] != be(p + 4 * i)) return 0;
+	for (int i = 0; i < 4; i++) if (v33.s[i] != be(p + 32 + 4 * i)) return 0;
+	return v33.ip == (uint16_t)be(p + 48);
+}
+static void purge_cache(void) { volatile uint8_t *ccr = (volatile uint8_t *)0xfffffe92; *ccr = (uint8_t)(*ccr | 0x10); }
+
+static void bench_one(int k)
+{
+	volatile struct bench_win *r = &bench_out.w[k];
+	int len = 0;
+	r->id = k;
+	if (!jo_fs_read_file_ptr(wins[k], STAGE, &len) || be(STAGE) != 0x52544c42) { r->ok = 2; return; }
+	uint32_t stop = be(STAGE + 8), nirq = be(STAGE + 12), nio = be(STAGE + 16);
+	const uint8_t *p = STAGE + 20;
+	regs_in(p); p += 24 * 4;
+	bw_irq = (const uint32_t *)p; bw_nirq = nirq; p += 8 * nirq;
+	bw_io = (const uint32_t *)p; bw_nio = nio; p += 4 * nio;
+	for (uint32_t i = 0; i < 0x110000; i += 4) *(uint32_t *)(V33MEM_NC + i) = *(const uint32_t *)(p + i);
+	const uint8_t *end = p + 0x110000;
+	purge_cache();
+	bw_iirq = bw_iio = bw_bad = 0;
+	v33_icount = 0; v33_stop_at = stop; v33_irq_at = nirq ? bw_irq[0] : 0xffffffffu;
+	v33_unwind = 0; v33_resume = 0;
+	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c;
+	uint32_t sr; __asm__ volatile ("stc sr,%0" : "=r"(sr)); __asm__ volatile ("ldc %0,sr" :: "r"(sr | 0xf0));
+	bench_frt_start();
+	bench_run();
+	__asm__ volatile ("ldc %0,sr" :: "r"(sr));
+	/* frames: from one vector-10 interrupt to the next (the first one partial, not counted) */
+	uint32_t n = bw_iirq < BENCH_MAXIRQ ? bw_iirq : BENCH_MAXIRQ, cur = 0, nf = 0, worst = 0, sum = 0, total = 0, seen = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		cur += bw_tick[i]; total += bw_tick[i];
+		if (bw_vec[i] == 10) { if (seen) { nf++; sum += cur; if (cur > worst) worst = cur; } seen = 1; cur = 0; }
+	}
+	r->frames = nf; r->worst = worst * 32; r->mean = nf ? sum / nf * 32 : 0; r->total = total * 32;
+	r->ok = regs_same(end) && bw_bad == 0; r->bad = bw_bad; r->nirq = bw_iirq;
+}
+
+void jo_main(void)
+{
+	jo_core_init(JO_COLOR_Black);
+	/* the 4 MB RAM cart, enabled here and kept away from jo_malloc() (its RAM_CARD module would hand it out) */
+	*(volatile uint16_t *)0x257efffe = 1;
+	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
+	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
+	if (*(volatile uint8_t *)0x24ffffff != 0x5c) jo_printf(0, 26, "NO 4 MB RAM CART (ID %x)", (int)*(volatile uint8_t *)0x24ffffff);
+	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
+	v33_tables();
+	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V1");
+	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
+	for (int k = 0; k < NWIN; k++) {
+		bench_one(k);
+		volatile struct bench_win *r = &bench_out.w[k];
+		jo_printf(0, 3 + k, "%-11s %7d %7d %s", wins[k], (int)r->worst, (int)r->mean, r->ok == 1 ? "OK" : r->ok == 2 ? "NO FILE" : "NG");
+	}
+	bench_out.done = 1;
+	jo_printf(0, 4 + NWIN, "A FRAME: 447,000 CYCLES (320 PX MODE)");
+	jo_printf(0, 5 + NWIN, "(THE PC CHECKER'S COUNT INCLUDED, ~15%%)");
+	jo_printf(0, 7 + NWIN, "PLEASE PHOTOGRAPH THIS SCREEN");
+	jo_core_run();
+}
