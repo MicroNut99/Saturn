@@ -377,20 +377,22 @@ class Gen:
         if d or len(m.regs) > 1: a.I('extu.w\tr1,r1')
         a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg), 'add\tr1,r0')
         return MEMSS
-    def rd_mem(self, base, w, dst, lazy=False):
-        """a read at r0 (kept) into dst (not r0, r1); lazy: a word left sign-extended (dst marked dirty)"""
+    def rd_mem(self, base, w, dst, lazy=False, sx=False):
+        """a read at r0 (kept) into dst (not r0, r1); lazy: a word left sign-extended (dst marked dirty); sx: a word
+        sign-extended (for a compare with a sign-extended constant)"""
         a = self.a
         if not w:
             a.I('xor\t#1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'xor\t#1,r0', 'extu.b\t%s,%s' % (dst, dst)); return
         odd = a.new('o'); back = a.new('b')
         a.I('tst\t#1,r0'); a.br('bf', odd)
         a.I('mov.w\t@(r0,%s),%s' % (base, dst))
-        if lazy: self.dirty.add(dst)
+        if sx: pass
+        elif lazy: self.dirty.add(dst)
         else: a.I('extu.w\t%s,%s' % (dst, dst)); self.dirty.discard(dst)
         a.lab(back)
         self.cold.append([('lab', odd)] + [('i', t) for t in (
             'add\t#-1,r0', 'mov.b\t@(r0,%s),%s' % (base, dst), 'extu.b\t%s,%s' % (dst, dst), 'add\t#3,r0',
-            'mov.l\tr1,@-r15', 'mov.b\t@(r0,%s),r1' % base, 'shll8\tr1', 'or\tr1,%s' % dst, 'extu.w\t%s,%s' % (dst, dst),
+            'mov.l\tr1,@-r15', 'mov.b\t@(r0,%s),r1' % base, 'shll8\tr1', 'or\tr1,%s' % dst, '%s\t%s,%s' % ('exts.w' if sx else 'extu.w', dst, dst),
             'mov.l\t@r15+,r1', 'add\t#-2,r0')] + [('bra', back)])
         # (an odd word: low byte at a, high at a + 1 - each byte at its address ^ 1)
     def wr_mem(self, base, w, src):
@@ -669,6 +671,16 @@ class Gen:
         mask = 'extu.w' if w else 'extu.b'
         if isinstance(src, Mem) and isinstance(dst, Mem): raise Unsupported('mem mem')
         cin = op in ('adc', 'sbb')
+        if op in ('cmp', 'test') and w and isinstance(dst, Mem) and isinstance(src, Imm) and not fl and fuse is not None:
+            # a memory word against a constant: both sign-extended (the order of 16-bit values, signed or not, is
+            # kept by sign-extension), so the word needs no extension; a test: the constant zero-extended
+            b = self.ea(dst); self.rd_mem(b, 1, 'r2', sx=True)
+            v = src.v & 0xffff
+            if op == 'test':
+                self.imm('r3', v); return self.fuse_test(fuse, 'r2', 'r3', 1)
+            if -128 <= s16(v) <= 127: a.I('mov\t#%d,r3' % s16(v))
+            else: a.lit('r3', s16(v) & 0xffffffff)
+            return self.fuse_cmp(fuse, 'r2', 'r3', 1, sx=True)
         if cin: self.flag_bit('C', 'r4')            # (MAME: src += CF; the carry first: it needs r0)
         # the source: r3 (or a word register itself); a memory source leaves r0 free again
         self._src_at = len(a.items)
@@ -737,8 +749,11 @@ class Gen:
         self.a.I('mov\t%s,r3' % r); return 'r3'
 
     # ---- fused conditions: T and the branch, from registers (fuse = (cond nibble, flags read))
-    def fuse_cmp(self, fuse, d, s, w):
+    def fuse_cmp(self, fuse, d, s, w, sx=False):
         a = self.a; c = fuse[0]; base, inv = c >> 1, c & 1
+        if sx and base in (6, 7):      # (sign-extended already)
+            a.I('cmp/gt\t%s,%s' % (d, s) if base == 6 else 'cmp/ge\t%s,%s' % (d, s))
+            return 'bf' if inv else 'bt'
         if base == 1: a.I('cmp/hi\t%s,%s' % (d, s)); t = True          # C: s > d
         elif base == 2: a.I('cmp/eq\t%s,%s' % (s, d)); t = True        # Z
         elif base == 3: a.I('cmp/hs\t%s,%s' % (d, s)); t = True        # C|Z: s >= d

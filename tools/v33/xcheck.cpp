@@ -78,10 +78,10 @@ static long n_fallback = 0;
 
 extern "C" {
 uint8_t rb(uint32_t a) { return bus.read_byte(a); }
-unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out, v33_st_sp_odd;
+unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out, v33_st_sp_odd, v33_st_rw_odd_e;
 static FILE *wrlog_f() { static FILE *f = getenv("WRLOG") ? fopen(getenv("WRLOG"), "w") : nullptr; return f; }   // (WRLOG=<file>: every V33 memory write, to find where two builds part)
 void wb(uint32_t a, uint8_t d) { if (wrlog_f()) fprintf(wrlog_f(), "%05x %02x\n", a & 0xfffff, d); v33_st_wb++; if ((a & 0xfffff) < 0xc0000 || (a & 0xfffff) >= 0xffff0 || a >= 0x100000) v33_st_wb_out++; bus.write_byte(a, d); }
-static struct st_print { ~st_print() { if (getenv("STATS")) fprintf(stderr, "stats: rw %lu (odd %lu), ww %lu (odd %lu), byte writes %lu (outside the RAM %lu), push/pop at an odd SP %lu\n", v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out, v33_st_sp_odd); } } st_print_;
+static struct st_print { ~st_print() { if (getenv("STATS")) fprintf(stderr, "stats: rw %lu (odd %lu), ww %lu (odd %lu), byte writes %lu (outside the RAM %lu), push/pop at an odd SP %lu, odd reads in page E %lu\n", v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out, v33_st_sp_odd, v33_st_rw_odd_e); } } st_print_;
 uint16_t io_rw(uint32_t p) { return bus.io_rw(p); }
 uint8_t io_rb(uint32_t p) { return bus.io_rb(p); }
 void io_ww(uint32_t p, uint16_t d) { bus.io_ww(p, d); }

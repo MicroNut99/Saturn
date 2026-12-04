@@ -115,12 +115,12 @@ static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 uint8_t rb(uint32_t a);
 void wb(uint32_t a, uint8_t d);
 #ifdef V33_STATS                               /* (the PC checker: how often a word is odd, a write outside the RAM) */
-extern unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd;
+extern unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_rw_odd_e;
 #define V33_ST(x) (x++)
 #else
 #define V33_ST(x) ((void)0)
 #endif
-static inline uint16_t rw(uint32_t a) { V33_ST(v33_st_rw); if (a & 1) V33_ST(v33_st_rw_odd); return (uint16_t)(rb(a & 0xfffff) | (rb((a + 1) & 0xfffff) << 8)); }
+static inline uint16_t rw(uint32_t a) { V33_ST(v33_st_rw); if (a & 1) { V33_ST(v33_st_rw_odd); if ((a & 0xf0000) == 0xe0000) V33_ST(v33_st_rw_odd_e); } return (uint16_t)(rb(a & 0xfffff) | (rb((a + 1) & 0xfffff) << 8)); }
 static inline void ww(uint32_t a, uint16_t d) { V33_ST(v33_st_ww); if (a & 1) V33_ST(v33_st_ww_odd); wb(a & 0xfffff, (uint8_t)d); wb((a + 1) & 0xfffff, (uint8_t)(d >> 8)); }
 #endif
 uint16_t io_rw(uint32_t p);
