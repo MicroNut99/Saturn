@@ -65,16 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 13:00)
+## Pick up here (4 Dec 2026, 13:15)
 
-- **The console ran V4** (owner's video): boot, title, menu, coin, Area 1 play - "felt good". Problems: no audio; the
-  title's bands; the two-ship intro after START wrong; a freeze ~17 s into Area 1 (picture and effects stopped).
-- **Committed since (5d040bb, not on a disc yet):** layers the game disables hidden (BGON / line windows - fixes the
-  title in Ymir); the palette uploaded at the upload (MAME's timing); the SCSP's 68000 in an idle loop (likely the
-  silence); a stop report page (photograph it if it freezes); `ghost_build.sh` (the whole PC check equals MAME:
-  154,762 interrupts); m92m's sound answers alternate 00h / 13h; Jo's VDP1 buffers at 64; ymir_run YMIR_PROF.
-- **Open:** the intro (MAME, coin 600 / start 700, no fire: frames ~820-930 two ships + blue speed lines; our build in
-  Ymir shows only stars - not found yet; `rtwork/mref/cs.lua` captures it, m92ref's model draws it right, so the game
-  build's state differs: check the sprite list / sctl, F9800 writes). Then build V5 (`hot_v5.txt` hot list),
-  `make_disc.sh` on the owner's PC, kit `work_claude\game_v5`, docs/22.
-- Work lists backed up at `S:\!\Saturn\work_claude\work_backup_20261204.tgz` (hot lists, game2/3 coverage, scripts).
+- docs/22: V4 on the console, game V5 (kit `work_claude\game_v5`, built on the owner's PC). Waiting for the console:
+  the sound (the 68000's idle loop), the title, the intro, and the stop report page if it freezes.
+- The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN; gfx_all = gfxuse2 + gfx_cs +
+  gfx_at). The build's data folder: `rtwork/gamecd5`; the hot list `rtwork/sat/hot_v5.txt`; run.sh takes `GAMECD`,
+  `HOTLIST`, `TRACKS`, `YMIR_*`.
+- Memory: the cart's cold code ends 0x025A6778 (G.BIN at 0x025B0000), G.BIN ends 0x027EFD54 (hash keys 0x027F8000);
+  RAM-H ~11 KB free; VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x65000-0x7FBxx G2.BIN.
+- Next: the console's answers; the 59 intro instructions on the core (`rtwork/ghost/cov5.pcs`) into the coverage.

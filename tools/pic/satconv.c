@@ -69,6 +69,15 @@ static void ht_del(uint32_t k)
 		ht_key[h] = ht_key[j]; ht_cell[h] = ht_cell[j]; h = j;
 	}
 }
+/* (a code's rank in an RTG2 bitmap: -1 if the pack has it not) */
+static uint32_t be32p(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static int pop32(uint32_t v) { v = v - ((v >> 1) & 0x55555555u); v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u); return (int)((((v + (v >> 4)) & 0x0f0f0f0fu) * 0x01010101u) >> 24); }
+static int code_rank(const uint8_t *bm, const uint8_t *rk, int c)
+{
+	uint32_t w = be32p(bm + 4 * (c >> 5)); int b = 31 - (c & 31);
+	if (!((w >> b) & 1)) return -1;
+	return (int)(rk[2 * (c >> 5)] << 8 | rk[2 * (c >> 5) + 1]) + (b == 31 ? 0 : pop32(w >> (b + 1)));
+}
 static unsigned tvict = 1;
 
 static int refmode;               /* (the layers keep src[]: tuse[] is a cell's reference count, not its frame) */
@@ -84,7 +93,9 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
 	static const uint8_t blank[128];
-	const uint8_t *src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
+	const uint8_t *src;
+	if (in->tbm) { int r = code_rank(in->tbm, in->trk, code); src = r < 0 ? blank : in->tiles + (unsigned long)r * 32; }
+	else src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
 	union { uint8_t b[32]; uint32_t w[8]; } t;
 	for (int i = 0; i < 32; i++) {
 		uint8_t b = src[i], hi = b >> 4, lo = b & 15;
@@ -111,8 +122,11 @@ static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
 	static const uint32_t blank[32];
-	if (in->soff && in->sidx && in->sidx[code]) {
-		const uint32_t *z = (const uint32_t *)(in->sprs + in->soff[in->sidx[code] - 1]);
+	long zoff = -1;
+	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code); if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
+	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
+	if (zoff >= 0) {
+		const uint32_t *z = (const uint32_t *)(in->sprs + zoff);
 		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
 		for (int q = 0; q < 4; q++) {
 			const uint8_t *zb = (const uint8_t *)z++;
@@ -126,7 +140,7 @@ static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 			z += (n + 3) >> 2;
 		}
 	} else {
-		const uint8_t *src = !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
+		const uint8_t *src = in->sbm || (in->soff && in->sidx) ? (const uint8_t *)blank : !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
 		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
 		for (int i = 0; i < 32; i++) d[i] = ((const uint32_t *)src)[i];   /* (the packs are 4-byte aligned) */
 	}

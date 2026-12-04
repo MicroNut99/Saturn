@@ -122,7 +122,10 @@ static void upload(void)
 	/* the colours as they are now, at the blank after the next frame: MAME shows a frame's pens with the palette after
 	   the frame that follows (tools/pic/m92ref.cpp's rule - the intro's glow, written black and bright in turn each
 	   frame, stays black; the title's colour cycle in step) */
-	{ const volatile uint16_t *pal = (const volatile uint16_t *)(V33MEM + 0xf8800);
+	{ /* (its 128 cache lines purged one by one - the associative purge area - then read through the cache: a read
+	     without the cache costs ~60 cycles a word, 60 k a picture) */
+	  for (uint32_t a = (uint32_t)V33MEMC + 0xf8800; a < (uint32_t)V33MEMC + 0xf9000; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
+	  const uint16_t *pal = (const uint16_t *)(V33MEMC + 0xf8800);
 	  for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = (uint16_t)(pal[i] & 0x7fff);
 	  *(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] & 0x7fff); }
 	for (int n = 0; n < 2; n++) {
@@ -201,16 +204,21 @@ static void report(int who)
 	gm_report(who, v, 12);
 }
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
+static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
 static void slave_main(void)
 {
 	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);
 	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); *(volatile uint32_t *)NC(&gm_stat[14]) = sp; }   /* (which CPU: its stack) */
 	const uint8_t *g = (const uint8_t *)GM_G_AT;
 	uint32_t nt = *(const uint32_t *)(g + 4), ns = *(const uint32_t *)(g + 8);
-	IN.tidx = (const uint16_t *)(g + 16); IN.sidx = IN.tidx + 65536;
-	IN.tiles = g + 16 + 2 * (65536 + 32768);
-	IN.soff = (const uint32_t *)(IN.tiles + nt * 32); IN.sprs = (const uint8_t *)(IN.soff + ns);
-	sc_tables((uint32_t *)GM_HT_KEY, (uint16_t *)GM_HT_CELL);   /* (the slave's alone: through its cache) */
+	/* RTG2 (pack_game.py, docs/22): the tile codes' bitmap and ranks, the tiles, the packed sprites in the cart; the
+	   sprite codes' bitmap, ranks, map and offsets in VDP2 VRAM (G2.BIN) */
+	(void)ns;
+	IN.tbm = g + 16; IN.trk = g + 16 + 8192; IN.tiles = g + 16 + 8192 + 4096; IN.sprs = IN.tiles + nt * 32;
+	{ const uint8_t *g2 = (const uint8_t *)GM_G2_VRAM; uint32_t nsc = 0;
+	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
+	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
+	sc_tables((uint32_t *)GM_HT_KEY, ht_cell_h);   /* (the slave's alone: the keys through its cache, the cells in RAM-H) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
 	/* (what each name was made from - names made again only where the M92's map changed: the slave's alone, through
@@ -280,6 +288,10 @@ void jo_main(void)
 	jo_printf(2, 3, "READING SND.BIN");
 	if (!jo_fs_read_file_ptr("SND.BIN", v, &len)) len = 0;
 	jo_printf(2, 4, "EFFECTS %d ", gm_snd_init(len ? v : 0, len));
+	/* the sprites' index to VDP2 VRAM, through the V33's memory too (G2.BIN, pack_game.py) */
+	jo_printf(2, 3, "READING G2.BIN ");
+	if (!jo_fs_read_file_ptr("G2.BIN", v, &len) || len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
+	for (int i = 0; i < len; i += 2) *(volatile uint16_t *)(GM_G2_VRAM + i) = (uint16_t)(v[i] << 8 | v[i + 1]);
 	jo_printf(2, 3, "READING PRG.BIN");
 	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;
 	if (!jo_fs_read_file_ptr("PRG.BIN", v, &len) || len != 0xc0010) { jo_printf(2, 4, "NO PRG.BIN"); jo_core_run(); return; }
@@ -288,7 +300,7 @@ void jo_main(void)
 	jo_printf(2, 3, "READING COLD.BIN");
 	if (!jo_fs_read_file_ptr("COLD.BIN", (void *)NC(0x02400000), &len) || (uint32_t)len > GM_G_AT - 0x02400000u) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
 	jo_printf(2, 3, "READING G.BIN   ");
-	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x5254475A || (uint32_t)len > 0x027F0000u - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
+	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732 || (uint32_t)len > GM_HT_KEY - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
 	jo_printf(2, 4, "FILES READ");
 	gm_save_init();                                           /* (the high scores saved before: save.c) */
 	vdp_init();

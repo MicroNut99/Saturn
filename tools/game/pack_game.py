@@ -5,7 +5,9 @@ data: they go to the work folder and the kit, never into the repository). R-Type
   PRG.BIN  the V33's program ROM as the Saturn keeps the V33's memory (rt.h V33_SAT: each 16-bit word's two bytes
            swapped, so an even word is one big-endian load): 0x00000-0xBFFFF, then the 16 reset bytes (0xFFFF0) -
            loaded to v33_mem (the low work RAM) at 0 and 0xFFFF0.
-  G.BIN    the graphics the whole game uses (gfxuse.txt, tools/pic/gfxuse.lua), satconv's pack (satconv.h):
+  G.BIN    the graphics the whole game uses (gfxuse.txt, tools/pic/gfxuse.lua), satconv's pack (satconv.h) - RTG2:
+           the tile codes' bitmap and ranks, the tiles in code order, the packed sprites (the cart); G2.BIN the sprite
+           codes' bitmap, ranks, each code's sprite and the sprites' offsets (VDP2 VRAM 0x65000). Older notes:
              "RTGZ", tiles n, sprites n, sprite data bytes;
              tidx[65536] (u16: a tile code's place + 1, 0 = blank / not used), sidx[32768] (the same for sprites);
              the tiles (32 bytes each, distinct ones once);
@@ -55,21 +57,32 @@ def zpack(x):
 tc, sc = set(), set()
 for l in open(use):
     k, c = l.split()[:2]; (tc if k == 't' else sc).add(int(c))
-tidx = [0] * 65536; tiles = []; tseen = {}
-for c in sorted(tc):
-    x = tile(c)
-    if not any(x): continue
-    if x not in tseen: tseen[x] = len(tiles); tiles.append(x)
-    tidx[c] = tseen[x] + 1
-sidx = [0] * 32768; soff = []; sdata = bytearray(); sseen = {}
+# (RTG2, docs/22: the codes the game uses by a bitmap and the count of set bits before each 32 - the direct tables of
+# 65,536 / 32,768 entries no longer fit in the cart with the intro's and the attract mode's graphics)
+def bitmap(codes, n):
+    bm = [0] * (n // 32); rk = [0] * (n // 32)
+    for c in codes: bm[c >> 5] |= 1 << (31 - (c & 31))
+    s = 0
+    for i in range(n // 32): rk[i] = s; s += bin(bm[i]).count('1')
+    return bm, rk
+tcodes = sorted(c for c in tc if any(tile(c)))
+tbm, trk = bitmap(tcodes, 65536)
+tiles = [tile(c) for c in tcodes]                        # (in code order: the rank is the tile; no sharing)
+scodes = []; smap = []; soff = []; sdata = bytearray(); sseen = {}
 for c in sorted(sc):
     x = spr(c)
     if not any(x): continue
     if x not in sseen: sseen[x] = len(soff); soff.append(len(sdata)); sdata += zpack(x)
-    sidx[c] = sseen[x] + 1
-g = bytearray(b'RTGZ') + struct.pack('>III', len(tiles), len(soff), len(sdata))
-g += struct.pack('>65536H', *tidx) + struct.pack('>32768H', *sidx)
+    scodes.append(c); smap.append(sseen[x])
+sbm, srk = bitmap(scodes, 32768)
+g = bytearray(b'RTG2') + struct.pack('>III', len(tiles), len(soff), len(sdata))
+g += struct.pack('>2048I', *tbm) + struct.pack('>2048H', *trk)
 for x in tiles: g += x
-g += struct.pack('>%dI' % len(soff), *soff) + sdata
+g += sdata
+g2 = bytearray(struct.pack('>1024I', *sbm) + struct.pack('>1024H', *srk) + struct.pack('>%dH' % len(smap), *smap))
+while len(g2) & 3: g2 += b'\0'
+g2 += struct.pack('>%dI' % len(soff), *soff)
+assert len(g2) <= 0x80000 - 0x65000, 'G2.BIN past VDP2 VRAM: %d' % len(g2)
 open(os.path.join(out, 'G.BIN'), 'wb').write(g)
-print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprites in %d bytes)' % (0xc0010, len(g), len(tiles), len(soff), len(sdata)))
+open(os.path.join(out, 'G2.BIN'), 'wb').write(g2)
+print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprite codes, %d sprites in %d bytes); G2.BIN %d bytes' % (0xc0010, len(g), len(tiles), len(scodes), len(soff), len(sdata), len(g2)))

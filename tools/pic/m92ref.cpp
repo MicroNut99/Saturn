@@ -245,21 +245,17 @@ int main(int argc, char **argv)
 		if (sat) {
 			in.vram = st.vram; in.pal = st.pal; in.sbuf = st.sbuf; in.sprite_list = st.sprite_list;
 			in.tiles = ptiles.data(); in.sprs = psprs.data(); in.tidx = in.sidx = nullptr; in.soff = nullptr;
-			if (const char *gp = getenv("M92_GPACK")) {   // (the game disc's G.BIN, tools/game/pack_game.py: what the Saturn has)
-				static std::vector<uint8_t> g; static std::vector<uint16_t> ti, si; static std::vector<uint32_t> so; static std::vector<uint8_t> sd;
-				if (g.empty()) {
-					FILE *f = fopen(gp, "rb"); uint8_t b[65536]; size_t k; while ((k = fread(b, 1, sizeof b, f)) > 0) g.insert(g.end(), b, b + k); fclose(f);
-					auto be32 = [&](size_t o) { return (uint32_t)g[o] << 24 | g[o + 1] << 16 | g[o + 2] << 8 | g[o + 3]; };
-					uint32_t nt = be32(4), ns = be32(8), nd = be32(12); size_t o = 16;
-					ti.resize(65536); si.resize(32768);
-					for (int i = 0; i < 65536; i++, o += 2) ti[i] = (uint16_t)(g[o] << 8 | g[o + 1]);
-					for (int i = 0; i < 32768; i++, o += 2) si[i] = (uint16_t)(g[o] << 8 | g[o + 1]);
-					size_t tiles_at = o; o += (size_t)nt * 32;
-					so.resize(ns); for (uint32_t i = 0; i < ns; i++, o += 4) so[i] = be32(o);
-					sd.assign(g.begin() + o, g.begin() + o + nd);
-					ptiles.assign(g.begin() + tiles_at, g.begin() + tiles_at + (size_t)nt * 32);
-				}
-				in.tiles = ptiles.data(); in.tidx = ti.data(); in.sidx = si.data(); in.soff = so.data(); in.sprs = sd.data();
+			if (const char *gp = getenv("M92_GPACK")) {   // (the game disc's G.BIN + G2.BIN, tools/game/pack_game.py's RTG2: what the Saturn has)
+				static std::vector<uint8_t> g, g2;
+				auto ld = [](const std::string &p) { std::vector<uint8_t> v; FILE *f = fopen(p.c_str(), "rb"); uint8_t b[65536]; size_t k; while ((k = fread(b, 1, sizeof b, f)) > 0) v.insert(v.end(), b, b + k); fclose(f); return v; };
+				if (g.empty()) { std::string p(gp); g = ld(p); g2 = ld(p.substr(0, p.rfind('/') + 1) + "G2.BIN"); }
+				auto be32 = [&](size_t o) { return (uint32_t)g[o] << 24 | g[o + 1] << 16 | g[o + 2] << 8 | g[o + 3]; };
+				uint32_t nt = be32(4), ns = be32(8);
+				size_t o = 16; in.tbm = &g[o]; o += 8192; in.trk = &g[o]; o += 4096; in.tiles = &g[o]; o += (size_t)nt * 32; in.sprs = &g[o];
+				size_t q = 0; in.sbm = &g2[q]; q += 4096; in.srk = &g2[q]; q += 2048; in.smap = &g2[q];
+				size_t nsc = 0; for (int i = 0; i < 1024; i++) { uint32_t w = (uint32_t)g2[4 * i] << 24 | g2[4 * i + 1] << 16 | g2[4 * i + 2] << 8 | g2[4 * i + 3]; nsc += __builtin_popcount(w); }
+				q += 2 * nsc; q = (q + 3) & ~(size_t)3; in.soff2 = &g2[q]; (void)ns;
+				in.tidx = in.sidx = nullptr; in.soff = nullptr;
 			}
 			sc_frame(sc, &in);
 			sat_draw(sc);
