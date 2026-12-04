@@ -14,3 +14,4 @@ dumps/
 *.ppm
 __pycache__/
 tools/bench/out/
+tools/pictest/out/
