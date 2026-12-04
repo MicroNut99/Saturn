@@ -49,3 +49,16 @@ The same disc as V1 with this code: `S:\!\Saturn\work_claude\timing_v2\` (`game.
 In Ymir, the first window takes 501,216 cycles (V1: 555,776), and all 12 are OK.
 
 Running V1 and V2 on the console shows how much of the gain is real.
+
+## 5. The console's first run (V2, the owner's photo, 3 Dec 22:11)
+
+**Every window said NO FILE, and the screen's last line read "NO 4 MB RAM CART (ID ff)".**
+- The cart did not answer: its ID byte (0x24FFFFFF) read 0xFF after the same set-up libyaul's `dram_cart_init` does.
+  A Sega 4 MB cart reads 0x5C.
+- With no cart RAM, the windows (loaded into the cart) could not be read back, so all of them failed. No timing came
+  out.
+
+**Timing build V3** (`work_claude\timing_v3\`, `game.bin` md5 `5f47c5c4...`):
+- It shows the cart's ID read before and after the enable write, and a write / read test at four places in its 4 MB.
+- It stops if the test fails.
+- Ymir with the cart: "CART ID 5c / 5c, RAM TEST 4 OF 4", all 12 windows OK.

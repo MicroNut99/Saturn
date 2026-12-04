@@ -74,14 +74,22 @@ static void bench_one(int k)
 void jo_main(void)
 {
 	jo_core_init(JO_COLOR_Black);
-	/* the 4 MB RAM cart, enabled here and kept away from jo_malloc() (its RAM_CARD module would hand it out) */
+	/* the 4 MB RAM cart (as libyaul's dram_cart_init), enabled here and kept away from jo_malloc() (its RAM_CARD module
+	   would hand it out). V3: its ID read before and after, and a write / read test of its RAM, shown */
+	uint8_t id0 = *(volatile uint8_t *)0x24ffffff;
 	*(volatile uint16_t *)0x257efffe = 1;
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	if (*(volatile uint8_t *)0x24ffffff != 0x5c) jo_printf(0, 26, "NO 4 MB RAM CART (ID %x)", (int)*(volatile uint8_t *)0x24ffffff);
+	uint8_t id1 = *(volatile uint8_t *)0x24ffffff;
+	static const uint32_t at[4] = { 0x22400000, 0x22500000, 0x22600000, 0x227ffff0 };
+	int ramok = 0;
+	for (int i = 0; i < 4; i++) *(volatile uint32_t *)at[i] = 0x5a5a0000u + i;
+	for (int i = 0; i < 4; i++) ramok += *(volatile uint32_t *)at[i] == 0x5a5a0000u + (uint32_t)i;
+	jo_printf(0, 26, "CART ID %x / %x, RAM TEST %d OF 4", (int)id0, (int)id1, ramok);
+	if (ramok != 4) { jo_printf(0, 27, "NO WORKING 4 MB RAM CART: STOPPED"); jo_core_run(); return; }
 	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
 	v33_tables();
-	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V2");
+	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V3");
 	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
 	for (int k = 0; k < NWIN; k++) {
 		bench_one(k);
