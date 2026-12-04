@@ -11,7 +11,7 @@ w=[int(l.split()[1],16) for l in open(sys.argv[1])]
 print("done", w[1])
 for k in range(w[2]):
     id_, fr, worst, mean, tot, ok, bad, nirq = w[3+8*k:11+8*k]
-    print("%2d %8d %8d %s" % (k, worst, mean, {1:"OK",2:"NO FILE",3:"OVER"}.get(ok,"NG")))
+    print("%2d %8d %8d %s  frames %d bad %x irqs %d" % (k, worst, mean, {1:"OK",2:"NO FILE",3:"OVER"}.get(ok,"NG"), fr, bad, nirq))
 mb=w[131:141]
 print("mem x100  miss hit write:", mb[0:3], mb[3:6], mb[6:9], "empty", mb[9])
 EOF

@@ -478,6 +478,7 @@ VARS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 's0', 's1', 's2', 's3', 
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 RET_UNSEEN = [False]
 EXIT_DEAD = [False]
+LIVE_OUT = [None]
 UNK_ONLY = set()
 SSCONST = [None]
 IRQ_ALL = [False]
@@ -649,14 +650,17 @@ def write_blocks(o, rom, pcs, pre):
         while changed:
             changed = False
             for b, (seq, succ, known) in blocks.items():
-                if exit_dead and b in UNK_ONLY: out = set().union(*[live_in[x] for x in succ if x in blocks])
-                elif exit_dead and dec[seq[-1]][0].kind == 'ind' and fi['ind_t'].get(seq[-1]):
-                    out = set().union(*[live_in[x] for x in fi['ind_t'][seq[-1]] if x in blocks])   # (where the traces saw it go)
-                else: out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
-                if b in rt: out = set().union(*[live_in[x] for x in rt[b]])
+                out = live_out_of(b, seq, succ, known, live_in, exit_dead)
                 li = gen[b] | (out - kill[b])
                 if li != live_in[b]: live_in[b] = li; changed = True
         return live_in
+    def live_out_of(b, seq, succ, known, live_in, exit_dead):
+        if exit_dead and b in UNK_ONLY: out = set().union(*[live_in[x] for x in succ if x in blocks])
+        elif exit_dead and dec[seq[-1]][0].kind == 'ind' and fi['ind_t'].get(seq[-1]):
+            out = set().union(*[live_in[x] for x in fi['ind_t'][seq[-1]] if x in blocks])   # (where the traces saw it go)
+        else: out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
+        if b in rt: out = set().union(*[live_in[x] for x in rt[b]])
+        return out
     # (--exit-dead: no flag live on a way out to code the traces never ran - a build with no interpreter for such
     # code; the interrupt points are still chosen by the full rule, so they stay where the checker's build has them)
     live_in = liveness(False)
@@ -682,6 +686,7 @@ def write_blocks(o, rom, pcs, pre):
             if d is not None and d[0].kind == 'ind': heads.add(tuple(int(v, 16) for v in y.split(':')))
     irqpt = set(b for b in blocks if b in heads and not (live_in[b] & set(FLAGS)))
     if EXIT_DEAD[0]: live_in = liveness(True)
+    LIVE_OUT[0] = {b: live_out_of(b, *blocks[b], live_in, EXIT_DEAD[0]) for b in blocks}   # (shgen.py)
     nb = ninsn = 0; o.write('\n/* the blocks */\n'); names = []; safe = 0
     for b, (seq, succ, known) in sorted(blocks.items()):
         ps, ip = b
@@ -806,7 +811,7 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     sets v33_unwind and returns; every caller then returns too, up to v33_run(), which goes on from the state's PS:IP."""
     fi = FI[0]
     fentry, ind_t, alt_ret, regions, pseudo = fi['fentry'], fi['ind_t'], fi['alt_ret'], fi['regions'], fi['pseudo']
-    ANALYSIS[0] = dict(dec=dec, blocks=blocks, entry=entry, live_in=live_in, use=use, irqpt=irqpt, fi=fi, idle=IDLE)   # (shgen.py, docs/12)
+    ANALYSIS[0] = dict(dec=dec, blocks=blocks, entry=entry, live_in=live_in, live_out=LIVE_OUT[0], use=use, irqpt=irqpt, fi=fi, idle=IDLE)   # (shgen.py, docs/12)
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return 'L_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     o.write('\n/* the subroutines */\n')

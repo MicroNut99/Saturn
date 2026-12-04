@@ -5,7 +5,7 @@ set -e
 H=$(cd "$(dirname "$0")" && pwd); J=$(cd "$1" && pwd); V=$(cd "$H/../v33" && pwd)
 O=$H/out; mkdir -p $O/cd; cp $H/main.c $H/bench_glue.c $H/bench.h $H/makefile $O/; cp "$3"/W*.BIN $O/cd/
 CC=$J/Compiler/LINUX/bin/sh-none-elf-gcc-8.2.0
-F="-O2 -m2 -ffreestanding $EXTRA -DV33_SAT -DV33_ICOUNT -DV33_HBITS=13 -I$V"
+F="-O2 -m2 -ffreestanding $EXTRA -DV33_SAT $(case "$EXTRA" in *BENCH_GAME*) ;; *) echo -DV33_ICOUNT;; esac) -DV33_HBITS=13 -I$V"
 # (the compiled code is kept in out/cache by the flags and the source: the configurations only move it)
 if [ -d "$2" ]; then
   # (a folder: shgen.py's output, docs/12 - gen.s and gen_c.c, with its runtime, linked into one object)

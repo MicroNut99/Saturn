@@ -15,6 +15,7 @@ struct v33_state {
 	int32_t SignVal;
 	uint32_t AuxVal, OverVal, ZeroVal, CarryVal, ParityVal;
 	uint8_t TF, IF, DF, MF, no_int;
+	uint8_t irq_pend;              /* (shgen.py's game build: v33_irq_flag, beside no_int - one word read checks both) */
 	uint32_t sb[4];                /* (shgen.py's code: each segment's base, s[i] << 4, kept beside it - docs/12) */
 	uint32_t icount, stop_at, irq_at, icount2, stop_at2;   /* (shgen.py's build: the checker's count here, near GBR - docs/12) */
 };

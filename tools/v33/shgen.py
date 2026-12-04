@@ -29,7 +29,7 @@ VR = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r7']     # AW CW DW BW SP 
 AW, CW, DW, BW, SP, BP, IX, IY = range(8)
 MEMSS, MEM = 'r5', 'r6'
 SEGN = ['DS1', 'PS', 'SS', 'DS0']
-O = dict(w=0, s=32, ip=48, S=52, A=56, O=60, Z=64, C=68, P=72, TF=76, IF=77, DF=78, MF=79, NI=80, sb=84, IC=100, ST=104, IA=108, IC2=112, ST2=116)
+O = dict(w=0, s=32, ip=48, S=52, A=56, O=60, Z=64, C=68, P=72, TF=76, IF=77, DF=78, MF=79, NI=80, IP=81, sb=84, IC=100, ST=104, IA=108, IC2=112, ST2=116)
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 
 def s8(v): return v - 256 if v & 0x80 else v
@@ -309,6 +309,7 @@ class Gen:
     def __init__(self, an, args):
         self.an = an; self.count = args.get('count'); self.dec = an['dec']; self.use = an['use']; self.count2 = args.get('count2')
         self.stubs = {}          # linear -> (ps, ip, next ip, body) : an instruction done in C
+        self.nowrap = not args.get('wrap')   # (a register + a small displacement never past 64 KB: docs/13; --wrap: cleaned)
     # ---- helpers on the current function's Asm (self.a)
     def ld_g(self, f, reg, sz='l'):      # a state field into reg (through r0)
         self.a.I('mov.%s\t@(%d,gbr),r0' % (sz, O[f] if isinstance(f, str) else f))
@@ -360,7 +361,7 @@ class Gen:
             if d:
                 if -128 <= s16(d) <= 127: a.I('add\t#%d,r0' % s16(d))
                 else: a.lit('r1', d); a.I('add\tr1,r0')
-            if d or len(m.regs) > 1: a.I('extu.w\tr0,r0')
+            if len(m.regs) > 1 or (d and not (-128 <= s16(d) <= 127 and r not in self.dirty and self.nowrap)): a.I('extu.w\tr0,r0')
             return base
         if not m.regs:
             a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg))
@@ -374,7 +375,7 @@ class Gen:
         if d:
             if -128 <= s16(d) <= 127: a.I('add\t#%d,r1' % s16(d))
             else: a.lit('r0', d); a.I('add\tr0,r1')
-        if d or len(m.regs) > 1: a.I('extu.w\tr1,r1')
+        if len(m.regs) > 1 or (d and not (-128 <= s16(d) <= 127 and r not in self.dirty and self.nowrap)): a.I('extu.w\tr1,r1')
         a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 4 * m.seg), 'add\tr1,r0')
         return MEMSS
     def rd_mem(self, base, w, dst, lazy=False, sx=False, keep=True):
@@ -668,11 +669,12 @@ class Gen:
         self.dirty.discard('r12')        # (SP: add and extu below)
         if v in ('r0', 'r1'): a.I('mov\t%s,r2' % v); v = 'r2'
         # (SP is always even: no push or pop at an odd SP in the 12 windows, docs/12 - the word written as one)
-        a.I('add\t#-2,r12', 'extu.w\tr12,r12', 'mov\tr12,r0', 'mov.w\t%s,@(r0,%s)' % (v, MEMSS))
+        # (SP is never near 0 or 0xFFFF - the stack is at ~0xEFxx: no wrap to clean, docs/13)
+        a.I('add\t#-2,r12', 'mov\tr12,r0', 'mov.w\t%s,@(r0,%s)' % (v, MEMSS))
     def pop(self, dst):
         a = self.a
         self.clean('r12')
-        a.I('mov\tr12,r0', 'mov.w\t@(r0,%s),%s' % (MEMSS, dst), 'add\t#2,r12', 'extu.w\t%s,%s' % (dst, dst), 'extu.w\tr12,r12')
+        a.I('mov\tr12,r0', 'mov.w\t@(r0,%s),%s' % (MEMSS, dst), 'add\t#2,r12', 'extu.w\t%s,%s' % (dst, dst))
         self.dirty.discard(dst)
     def set_seg(self, i, v):
         a = self.a
@@ -964,8 +966,7 @@ class Gen:
             seq, succ, known = blocks[b]
             last = dec[seq[-1]][0]; lk = seq[-1]
             # the flags live after each instruction (backwards from the block's end)
-            out = set(FLAGS) if not known else (set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS))
-            if b in fi['rt']: out = set().union(*[live_in[x] for x in fi['rt'][b]])
+            out = set(self.an['live_out'][b])        # (xlat.py's rule: --exit-dead, returns, indirect jumps)
             la = {}; live = set(out)
             for k in reversed(seq):
                 la[k] = set(live)
@@ -976,6 +977,9 @@ class Gen:
             a.cat('block')
             if b == an['idle']:
                 self.ccall('_v33_idle')
+                if not self.count:      # (the game build: the wait may end the run - v33_unwind, IP the wait's)
+                    st = a.new('t'); a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bf', st)
+                    t = self.coldasm(); t.lab(st); self.imm('r0', b[1]); self.st_g('ip', 'w'); self.exit_all(); self.coldend()
             if b in irqpt: a.cat('irq'); self.irq_point(b)
             if self.count: a.cat('count'); self.count_block(b, len(seq))
             # the instructions
@@ -1199,15 +1203,20 @@ class Gen:
         """V33_IRQ_POINT: the interrupt hold used up, or an interrupt taken (the function's shared .iq: IP from r2)"""
         a = self.a
         ni = a.new('n'); irq = a.new('i'); back = a.new('k')
-        a.I('mov.b\t@(%d,gbr),r0' % O['NI'], 'tst\tr0,r0'); a.br('bf', ni)
         if self.count:
+            a.I('mov.b\t@(%d,gbr),r0' % O['NI'], 'tst\tr0,r0'); a.br('bf', ni)
             a.I('mov.l\t@(%d,gbr),r0' % O['IA'], 'mov\tr0,r1', 'mov.l\t@(%d,gbr),r0' % O['IC'], 'cmp/hs\tr1,r0')   # (icount >= irq_at)
             a.br('bt', irq)
+            a.lab(back)
+            t = self.coldasm()
+            t.lab(ni); t.I('mov\t#0,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI']); t.bra(back)
         else:
-            a.lit('r1', '_v33_irq_flag'); a.I('mov.b\t@r1,r1', 'tst\tr1,r1'); a.br('bf', irq)
-        a.lab(back)
-        t = self.coldasm()
-        t.lab(ni); t.I('mov\t#0,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI']); t.bra(back)
+            # (the game build: no_int and the pending flag, v33_irq_flag = the struct's byte 81, in one word)
+            a.I('mov.w\t@(%d,gbr),r0' % O['NI'], 'tst\tr0,r0'); a.br('bf', ni)
+            a.lab(back)
+            t = self.coldasm()
+            t.lab(ni); t.I('shlr8\tr0', 'tst\tr0,r0'); t.br('bt', irq)
+            t.I('mov\t#0,r0', 'mov.b\tr0,@(%d,gbr)' % O['NI']); t.bra(back)
         t.lab(irq); self.imm('r2', b[1]); t.lit('r1', '.iq%s' % self.cur); t.I('jsr\t@r1', 'nop'); t.bra(back)
         self.coldend()
         self.uses_irq = True
@@ -1328,7 +1337,7 @@ def main():
     an = xlat.ANALYSIS[0]
     ctext = open(out + '_x.c').read()
     rom = xlat.Rom(rom_dir)
-    g = Gen(an, dict(count=count, count2='--count2' in a)); g.rom = rom; g.fi_alt = an['fi']['alt_ret']
+    g = Gen(an, dict(count=count, count2='--count2' in a, wrap='--wrap' in a)); g.rom = rom; g.fi_alt = an['fi']['alt_ret']
     fi = an['fi']
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return '.L%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])

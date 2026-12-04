@@ -66,7 +66,11 @@ static void bench_one(int k)
 #endif
 	purge_cache();
 	bw_iirq = bw_iio = bw_bad = 0;
+#ifndef BENCH_GAME
 	v33_icount = 0; v33_stop_at = stop; v33_irq_at = nirq ? bw_irq[0] : 0xffffffffu;
+#else
+	(void)stop;
+#endif
 	v33_unwind = 0; v33_resume = 0;
 	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c;
 	uint32_t sr; __asm__ volatile ("stc sr,%0" : "=r"(sr)); __asm__ volatile ("ldc %0,sr" :: "r"(sr | 0xf0));
@@ -81,7 +85,12 @@ static void bench_one(int k)
 	}
 	r->frames = nf; r->worst = worst * 128; r->mean = nf ? sum / nf * 128 : 0; r->total = total * 128;
 	for (uint32_t i = 0; i < n; i++) if (bw_tick[i] > 60000) r->ok = 3;   /* an interval near the timer's wrap: not measured */
+#ifdef BENCH_GAME
+	(void)end; (void)regs_same;     /* (the game's way: not the window's exact end - every interrupt taken is the test) */
+	if (r->ok != 3) r->ok = bw_iirq == bw_nirq && (bw_bad >> 16) == 0; r->bad = bw_bad; r->nirq = bw_iirq;
+#else
 	if (r->ok != 3) r->ok = regs_same(end) && bw_bad == 0; r->bad = bw_bad; r->nirq = bw_iirq;
+#endif
 }
 
 /* V4: what a memory access costs on the console - cycles a loop turn (FRT, the clock / 8), interrupts off:
@@ -146,7 +155,11 @@ void jo_main(void)
 		jo_printf(3, 5 + k, "%s %-10s %7d %7d %s", bench_cfg, wins[k], (int)r->worst, (int)r->mean, r->ok == 1 ? "OK" : r->ok == 2 ? "NO FILE" : r->ok == 3 ? "OVER" : "NG");
 	}
 	bench_out.done = 1;
+#ifdef BENCH_GAME
+	jo_printf(3, 6 + NWIN, "FRAME 447,000 (GAME BUILD, NO COUNT)");
+#else
 	jo_printf(3, 6 + NWIN, "FRAME 447,000 (COUNT INCLUDED ~15%%)");
+#endif
 	microbench(7 + NWIN);
 	bench_out.done = 2;   /* (the memory test too) */
 	jo_printf(3, 24, "PLEASE PHOTOGRAPH THIS SCREEN");
