@@ -15,3 +15,8 @@ dumps/
 __pycache__/
 tools/bench/out/
 tools/pictest/out/
+# (Git matches case: the upper-case names too)
+*.BIN
+*.ISO
+*.CUE
+*.rgb
