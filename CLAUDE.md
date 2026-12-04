@@ -41,6 +41,9 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    5-14 % of the console - use it instead of a disc for each placement. All code in RAM-H: 1.09 M cycles at worst.
    docs/11: hand-written functions (`tools/v33/nat/`, `xlat.py --native`; the translation `<name>_x` takes over at
    interrupt points and jumps out); byte registers, no write test. 1.05 M cycles at worst in the model.
+   docs/12: our own code generator (`tools/v33/shgen.py`, `shgen_build.sh`, `shgen_rt.s`; bench `build.sh <jo> <dir>`):
+   every function as SH-2 assembly, checked with `xcheck SHF=<dir>` in all 12 windows; `--exit-dead`; page E in RAM-H
+   (`V33_EPAGE`). 591 k cycles at worst in the model, count included.
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.
