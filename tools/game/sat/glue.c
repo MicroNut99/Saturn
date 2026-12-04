@@ -37,7 +37,7 @@ static uint16_t in_port(uint32_t p)
 	switch (p & 0xfe) {
 	case 0x00: return gm_pad1;
 	case 0x02: return gm_coins | 0x0080;
-	case 0x04: return 0xffbf;
+	case 0x04: return gm_dsw();                          /* (the menu's DIP switches: menu.c) */
 	default: return 0xffff;
 	}
 }

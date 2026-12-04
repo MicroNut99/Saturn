@@ -1,0 +1,250 @@
+/* menu.c - R-Type Leo Saturn, the game build (docs/21): the pad, and the options menu (R-Type Leo 32X MD+FX's, its
+   docs/08, 41, 48-50). On the master, in the program's frame hook (main.c):
+   - the pad: A / C fire (button 1), B the force (button 2), X / Y / Z a coin; START tapped = player 1's start (sent
+     when let go); START held half a second = the menu, the game paused (the master waits in its hook; the picture
+     stands, the music's level down, the effects off).
+   - the menu: RESUME, LIVES / DIFFICULTY / CONTINUE / DEMO SOUNDS (the board's DIP switches, MAME's settings, read by
+     the game when it starts one), the cheats of MiSTer's R-Type Leo (World).mra (poked each frame of a game a player
+     started: never on the title or in the demo - MD+FX docs/48, 50), AUTOFIRE, CREDITS. Kept with the high scores
+     (save.c).
+   The menu is drawn over the picture by VDP1: a box and 8 x 8 characters (a font of our own, after the sprite cells),
+   in three colours of the colour RAM's last banks (put back by the next picture). */
+#include <jo/jo.h>
+#include "game.h"
+
+#define VDP1_VRAM ((volatile uint8_t *)0x25C00000)
+#define VDP2_CRAM ((volatile uint16_t *)0x25F00000)
+extern volatile uint32_t gm_stat[16];
+#define NCV(p) ((volatile uint32_t *)((uint32_t)(p) | 0x20000000u))
+/* (the menu runs seldom: its code and font in the cart, .cold - RAM-H is full) */
+#define COLD __attribute__((section(".cold.menu"), noinline))
+#define COLDD __attribute__((section(".cold.menud")))
+#define FONT_AT 0x70000                     /* (VDP1 VRAM: the sprite cells end at 0x60000) */
+#define BANK_W 63                           /* colour banks: white, yellow, grey (entry 1); 63's entry 2 the box */
+#define BANK_Y 62
+#define BANK_G 61
+
+/* ---- the options (save.c keeps them) */
+uint8_t gm_opt[8];                          /* lives, difficulty, no continue, demo sounds off, cheats (bits), autofire */
+enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO };
+/* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
+uint16_t gm_dsw(void)
+{
+	return (uint16_t)(0xffbf ^ (gm_opt[O_LIVES] & 3) ^ (gm_opt[O_DIFF] & 3) << 2 ^ (gm_opt[O_NOCONT] & 1) << 5 ^ (gm_opt[O_NODEMO] & 1) << 6);
+}
+struct pk { uint32_t a; uint8_t v; };
+struct cheat { const char *name; struct pk p[2]; };
+static const struct cheat cheats[] = {
+	{ "INFINITE LIVES", { { 0xE229A, 0x06 }, { 0, 0 } } },
+	{ "INVULNERABLE", { { 0xE286A, 0x60 }, { 0xE27FD, 0x80 } } },
+	{ "MAXIMUM POWER", { { 0xE2855, 0x38 }, { 0, 0 } } },
+};
+#define N_CHEAT 3
+#define GAME_STATE 0xE229Du
+
+/* ---- the font: 5 x 7, our own */
+static const char fchars[] COLDD = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-.:/!()";
+static const char *const fbits[] COLDD = {
+	".....|.....|.....|.....|.....|.....|.....",
+	".###.|#...#|#..##|#.#.#|##..#|#...#|.###.", "..#..|.##..|..#..|..#..|..#..|..#..|.###.", ".###.|#...#|....#|..##.|.#...|#....|#####",
+	"####.|....#|....#|.###.|....#|....#|####.", "...#.|..##.|.#.#.|#..#.|#####|...#.|...#.", "#####|#....|####.|....#|....#|#...#|.###.",
+	".###.|#....|#....|####.|#...#|#...#|.###.", "#####|....#|...#.|..#..|.#...|.#...|.#...", ".###.|#...#|#...#|.###.|#...#|#...#|.###.",
+	".###.|#...#|#...#|.####|....#|....#|.###.",
+	".###.|#...#|#...#|#####|#...#|#...#|#...#", "####.|#...#|#...#|####.|#...#|#...#|####.", ".###.|#...#|#....|#....|#....|#...#|.###.",
+	"####.|#...#|#...#|#...#|#...#|#...#|####.", "#####|#....|#....|####.|#....|#....|#####", "#####|#....|#....|####.|#....|#....|#....",
+	".###.|#...#|#....|#.###|#...#|#...#|.####", "#...#|#...#|#...#|#####|#...#|#...#|#...#", ".###.|..#..|..#..|..#..|..#..|..#..|.###.",
+	"..###|...#.|...#.|...#.|...#.|#..#.|.##..", "#...#|#..#.|#.#..|##...|#.#..|#..#.|#...#", "#....|#....|#....|#....|#....|#....|#####",
+	"#...#|##.##|#.#.#|#.#.#|#...#|#...#|#...#", "#...#|##..#|#.#.#|#..##|#...#|#...#|#...#", ".###.|#...#|#...#|#...#|#...#|#...#|.###.",
+	"####.|#...#|#...#|####.|#....|#....|#....", ".###.|#...#|#...#|#...#|#.#.#|#..#.|.##.#", "####.|#...#|#...#|####.|#.#..|#..#.|#...#",
+	".####|#....|#....|.###.|....#|....#|####.", "#####|..#..|..#..|..#..|..#..|..#..|..#..", "#...#|#...#|#...#|#...#|#...#|#...#|.###.",
+	"#...#|#...#|#...#|#...#|#...#|.#.#.|..#..", "#...#|#...#|#...#|#.#.#|#.#.#|##.##|#...#", "#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#",
+	"#...#|#...#|.#.#.|..#..|..#..|..#..|..#..", "#####|....#|...#.|..#..|.#...|#....|#####",
+	"...#.|..#..|.#...|#....|.#...|..#..|...#.", ".#...|..#..|...#.|....#|...#.|..#..|.#...", ".....|.....|.....|#####|.....|.....|.....",
+	".....|.....|.....|.....|.....|.##..|.##..", ".....|.##..|.##..|.....|.##..|.##..|.....", "....#|...#.|...#.|..#..|.#...|.#...|#....",
+	"..#..|..#..|..#..|..#..|..#..|.....|..#..", "...#.|..#..|.#...|.#...|.#...|..#..|...#.", ".#...|..#..|...#.|...#.|...#.|..#..|.#...",
+};
+COLD static void font_init(void)
+{
+	for (unsigned k = 0; k < sizeof fchars - 1; k++) {
+		volatile uint8_t *d = VDP1_VRAM + FONT_AT + k * 32;
+		const char *s = fbits[k];
+		for (int y = 0; y < 8; y++) for (int x = 0; x < 4; x++) {
+			int a = 0, b = 0;
+			if (y < 7) { a = 2 * x < 5 && s[y * 6 + 2 * x] == '#'; b = 2 * x + 1 < 5 && s[y * 6 + 2 * x + 1] == '#'; }
+			d[y * 4 + x] = (uint8_t)(a << 4 | b);
+		}
+	}
+}
+COLD static int fidx(char c) { for (int k = 0; fchars[k]; k++) if (fchars[k] == c) return k; return 0; }
+
+/* ---- the VDP1 list: ours after the game's end mark */
+static volatile uint16_t *cmd0, *cmd;       /* (the game's end mark; where ours go) */
+COLD static void put_box(int x0, int y0, int x1, int y1)
+{
+	volatile uint16_t *c = cmd; cmd += 16;
+	c[0] = 0x0004; c[1] = 0; c[2] = 0x00C0; c[3] = (uint16_t)(0x4000 | (BANK_W << 4) | 2); c[4] = 0; c[5] = 0;
+	c[6] = (uint16_t)x0; c[7] = (uint16_t)y0; c[8] = (uint16_t)x1; c[9] = (uint16_t)y0; c[10] = (uint16_t)x1; c[11] = (uint16_t)y1;
+	c[12] = (uint16_t)x0; c[13] = (uint16_t)y1;
+}
+COLD static void put_text(int x, int y, const char *s, int bank)
+{
+	for (; *s; s++, x += 8) {
+		if (*s == ' ') continue;
+		volatile uint16_t *c = cmd; cmd += 16;
+		c[0] = 0; c[1] = 0; c[2] = 0x0080; c[3] = (uint16_t)(0x4000 | bank << 4);
+		c[4] = (uint16_t)((FONT_AT + fidx(*s) * 32) >> 3); c[5] = 0x0108; c[6] = (uint16_t)x; c[7] = (uint16_t)y;
+	}
+}
+
+/* ---- the menu */
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_CREDITS, M_N };
+static const char *const lives_name[4] = { "3", "2", "4", "5" };
+static const char *const diff_name[4] = { "NORMAL", "EASY", "HARD", "VERY EASY" };
+COLD static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
+COLD static void line(char *b, const char *name, const char *val)
+{
+	char *p = cat(b, name);
+	while (p - b < 17) *p++ = ' ';
+	*p = 0;
+	if (val) { p = cat(p, "< "); p = cat(p, val); cat(p, " >"); }
+}
+COLD static void draw(int sel, int credits)
+{
+	cmd = cmd0;
+	put_box(24, 24, 296, 216);
+	char b[48];
+	if (credits) {
+		put_text(48, 48, "R-TYPE LEO SATURN", BANK_Y);
+		put_text(48, 72, "IREM 1992 - THE ARCADE GAME", BANK_W);
+		put_text(48, 88, "ITS PROGRAM TRANSLATED TO", BANK_W);
+		put_text(48, 100, "THE SATURN SH-2", BANK_W);
+		put_text(48, 124, "PORTED BY MICRONUT99", BANK_Y);
+		put_text(48, 148, "MUSIC - THE SOUNDTRACK", BANK_W);
+		put_text(48, 160, "EFFECTS - MAME", BANK_W);
+		put_text(48, 192, "B - BACK", BANK_G);
+	} else {
+		put_text(40, 32, "OPTIONS", BANK_Y);
+		for (int i = 0; i < M_N; i++) {
+			const char *nm = "", *v = 0;
+			switch (i) {
+			case M_RESUME: nm = "RESUME"; break;
+			case M_LIVES: nm = "LIVES"; v = lives_name[gm_opt[O_LIVES] & 3]; break;
+			case M_DIFF: nm = "DIFFICULTY"; v = diff_name[gm_opt[O_DIFF] & 3]; break;
+			case M_CONT: nm = "CONTINUE"; v = gm_opt[O_NOCONT] ? "OFF" : "ON"; break;
+			case M_DEMO: nm = "DEMO SOUNDS"; v = gm_opt[O_NODEMO] ? "OFF" : "ON"; break;
+			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
+			case M_CREDITS: nm = "CREDITS"; break;
+			default: nm = cheats[i - M_CHEAT].name; v = (gm_opt[O_CHEATS] >> (i - M_CHEAT)) & 1 ? "ON" : "OFF"; break;
+			}
+			char *p = cat(b, i == sel ? "> " : "  ");
+			line(p, nm, v);
+			put_text(40, 52 + i * 12, b, i == sel ? BANK_Y : BANK_W);
+		}
+		put_text(40, 200, "LIVES ETC. FROM THE NEXT GAME", BANK_G);
+	}
+	cmd[0] = 0x8000;
+}
+
+/* the pad's keys this frame and the last */
+static uint32_t keys, keys_was;
+static uint32_t read_keys(void)
+{
+	uint32_t k = 0;
+	static const jo_gamepad_keys ks[] = { JO_KEY_UP, JO_KEY_DOWN, JO_KEY_LEFT, JO_KEY_RIGHT, JO_KEY_A, JO_KEY_B, JO_KEY_C, JO_KEY_X, JO_KEY_Y, JO_KEY_Z, JO_KEY_START };
+	for (unsigned i = 0; i < sizeof ks / sizeof ks[0]; i++) if (jo_is_pad1_key_pressed(ks[i])) k |= 1u << i;
+	return k;
+}
+enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_A = 16, K_B = 32, K_C = 64, K_X = 128, K_Y = 256, K_Z = 512, K_START = 1024 };
+#define PRESSED(k) ((keys & (k)) && !(keys_was & (k)))
+
+void __jo_input_frame_start(void);
+void gm_snd_push(uint8_t c);
+COLD static void menu_run(void)
+{
+	/* the slave done with the picture it has (its last upload stands; ours go after it) */
+	for (uint32_t t = 0; *NCV(&gm_stat[0]) != *NCV(&gm_frame_no) && t < 2000000; t++) { }
+	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
+	for (int i = 0; i < 2100 && !(c[0] & 0x8000); i++) c += 16;
+	cmd0 = c;
+	uint16_t keep[3 * 16];
+	for (int b = 0; b < 3; b++) for (int i = 0; i < 16; i++) keep[b * 16 + i] = VDP2_CRAM[(BANK_G + b) * 16 + i];
+	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x2842;
+	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
+	gm_snd_push(0xFE);                          /* (snd.c: the music's level down, the effects off) */
+	uint8_t was[8]; for (int i = 0; i < 8; i++) was[i] = gm_opt[i];
+	int sel = 0, credits = 0, redraw = 1;
+	keys_was = 0xffffffffu;                     /* (START still held: not taken again) */
+	for (;;) {
+		if (redraw) { draw(sel, credits); redraw = 0; }
+		uint32_t v = *NCV(&gm_vbl);
+		while (*NCV(&gm_vbl) == v) { }
+		__jo_input_frame_start();
+		keys = read_keys();
+		if (credits) { if (PRESSED(K_B | K_A | K_C | K_START)) { credits = 0; redraw = 1; } keys_was = keys; continue; }
+		if (PRESSED(K_UP)) { sel = (sel + M_N - 1) % M_N; redraw = 1; }
+		if (PRESSED(K_DOWN)) { sel = (sel + 1) % M_N; redraw = 1; }
+		int d = PRESSED(K_RIGHT) || PRESSED(K_A) || PRESSED(K_C) ? 1 : PRESSED(K_LEFT) ? -1 : 0;
+		int go = PRESSED(K_A) || PRESSED(K_C) || PRESSED(K_START);
+		if (PRESSED(K_B)) break;                    /* (B: back to the game) */
+		if (d || go) {
+			redraw = 1;
+			if (sel == M_RESUME && go) break;
+			if (sel == M_CREDITS && go) credits = 1;
+			if (d) switch (sel) {
+			case M_LIVES: gm_opt[O_LIVES] = (uint8_t)((gm_opt[O_LIVES] + 4 + d) & 3); break;
+			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
+			case M_CONT: gm_opt[O_NOCONT] ^= 1; break;
+			case M_DEMO: gm_opt[O_NODEMO] ^= 1; break;
+			case M_AUTO: gm_opt[O_AUTO] ^= 1; break;
+			default: if (sel >= M_CHEAT && sel < M_CHEAT + N_CHEAT) gm_opt[O_CHEATS] ^= (uint8_t)(1 << (sel - M_CHEAT)); break;
+			}
+		}
+		keys_was = keys;
+	}
+	cmd0[0] = 0x8000;
+	for (int b = 0; b < 3; b++) for (int i = 0; i < 16; i++) VDP2_CRAM[(BANK_G + b) * 16 + i] = keep[b * 16 + i];
+	gm_snd_push(0xFF);                          /* (the music's level back) */
+	int ch = 0; for (int i = 0; i < 8; i++) if (gm_opt[i] != was[i]) ch = 1;
+	if (ch) gm_save_options();
+	/* (B or RESUME still held: not a fire or start) */
+	for (;;) {
+		uint32_t v = *NCV(&gm_vbl);
+		while (*NCV(&gm_vbl) == v) { }
+		__jo_input_frame_start();
+		if (!(read_keys() & (K_A | K_B | K_C | K_START))) break;
+	}
+}
+
+/* ---- each of the program's frames (main.c's hook) */
+static int st_held, st_send, real_game, af;
+void gm_menu_init(void) { font_init(); }
+void gm_pad_frame(void)
+{
+	__jo_input_frame_start();
+	keys = read_keys();
+	uint16_t p = 0xffff, c = 0xffff;
+	if (keys & K_RIGHT) p &= ~0x01;
+	if (keys & K_LEFT) p &= ~0x02;
+	if (keys & K_DOWN) p &= ~0x04;
+	if (keys & K_UP) p &= ~0x08;
+	if (keys & K_B) p &= ~0x40;                     /* (button 2: the force) */
+	af = (af + 1) & 7;
+	if ((keys & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x80;   /* (button 1: fire; AUTOFIRE: 7.5 a second) */
+	if (keys & (K_X | K_Y | K_Z)) c &= ~0x04;       /* (a coin) */
+	if (keys & K_START) {
+		if (++st_held == 30) { menu_run(); st_held = -1000000; keys_was = 0; return; }
+	} else {
+		if (st_held > 0 && st_held < 30) st_send = 6;  /* (a tap: player 1's start, six frames) */
+		st_held = 0;
+	}
+	if (st_send) { st_send--; c &= ~0x01; }
+	gm_pad1 = p; gm_coins = c;
+	keys_was = keys;
+	/* the cheats: in a game a player started (the demo is in play too, but never shows the ship's launch, state 9) */
+	if (!gm_opt[O_CHEATS] || !gm_save_ready()) return;
+	int st = gm_peek(GAME_STATE);
+	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
+	if (st != 1 || !real_game) return;
+	for (int k = 0; k < N_CHEAT; k++) if ((gm_opt[O_CHEATS] >> k) & 1)
+		for (int j = 0; j < 2; j++) if (cheats[k].p[j].a) gm_poke(cheats[k].p[j].a, cheats[k].p[j].v);
+}

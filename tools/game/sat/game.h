@@ -25,6 +25,19 @@ int gm_snd_init(const uint8_t *snd_bin, int len);
 void gm_snd_service(void);
 extern volatile uint32_t gm_snd_stat[4];
 
+/* the high scores in the backup RAM (save.c, docs/21) */
+void gm_save_init(void);
+void gm_save_step(uint32_t n);
+extern volatile uint32_t gm_save_stat;
+void gm_save_options(void);
+int gm_save_ready(void);
+uint8_t gm_peek(uint32_t a);                       /* (a byte of the V33's page E) */
+void gm_poke(uint32_t a, uint8_t d);
+/* the pad and the options menu (menu.c) */
+void gm_menu_init(void);
+void gm_pad_frame(void);
+uint16_t gm_dsw(void);
+
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025B0000u
 /* satconv's hash table in the cart after the graphics; what each map name was made from (4 layers x 2 maps x 16 KB)

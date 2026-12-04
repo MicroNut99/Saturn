@@ -154,6 +154,8 @@ void gm_snd_service(void)
 		uint8_t c = *(volatile uint8_t *)((uint32_t)&q_cmd[r & 63] | 0x20000000u);
 		r++;
 		gm_snd_stat[0]++; gm_snd_stat[3] = c;
+		if (c == 0xFE) { cd_level(0); fx_stop_all(); continue; }      /* (the menu: paused - menu.c) */
+		if (c == 0xFF) { cd_level(cd_volume); continue; }
 		if (c == 0x20) { song_stop(); fx_stop_all(); continue; }      /* (stop: the song and the effects - MAME) */
 		if (c == 0x21) { if (cur) fade_at = (int)*NCV(&gm_vbl); continue; }   /* (the song fades out over ~7 s) */
 		int k = -1;

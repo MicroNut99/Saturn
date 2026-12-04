@@ -62,4 +62,5 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    model. Kit `work_claude\game_v2`. Next: the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save. docs/20: game V3, the sound (`snd.c`; the
    effects `tools/snd/rec.sh` + `pack_snd.py` -> SND.BIN; the disc with the songs `tools/snd/make_disc.sh`, run on the
-   owner's PC). Kit `work_claude\game_v3`.
+   owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
+   `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).

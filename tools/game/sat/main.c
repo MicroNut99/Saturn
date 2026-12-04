@@ -183,28 +183,14 @@ static void slave_main(void)
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
 		gm_stat[5] = (uint32_t)(uint16_t)(t1 - t0) * 128; gm_stat[15] = (uint32_t)(uint16_t)(t3 - t2) * 128;   /* (cycles: convert, upload) */
-		gm_stat[1]++; gm_stat[6] = (gm_snd_stat[0] & 0xfff) << 20 | (gm_snd_stat[2] & 0xff) << 12 | (gm_snd_stat[1] & 0xfff);   /* (the sound: commands, songs, effects) */ gm_stat[13] = (uint32_t)SC.snew << 16 | (uint32_t)SC.tnew;
+		gm_stat[1]++; gm_stat[6] = (gm_snd_stat[0] & 0xfff) << 20 | (gm_snd_stat[2] & 0xff) << 12 | (gm_snd_stat[1] & 0xfff);   /* (the sound: commands, songs, effects) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
 }
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static void pads(void)
-{
-	__jo_input_frame_start();
-	uint16_t p = 0xffff, c = 0xffff;
-	if (jo_is_pad1_key_pressed(JO_KEY_RIGHT)) p &= ~0x01;
-	if (jo_is_pad1_key_pressed(JO_KEY_LEFT)) p &= ~0x02;
-	if (jo_is_pad1_key_pressed(JO_KEY_DOWN)) p &= ~0x04;
-	if (jo_is_pad1_key_pressed(JO_KEY_UP)) p &= ~0x08;
-	if (jo_is_pad1_key_pressed(JO_KEY_B)) p &= ~0x40;            /* (button 2: the force) */
-	if (jo_is_pad1_key_pressed(JO_KEY_A) || jo_is_pad1_key_pressed(JO_KEY_C)) p &= ~0x80;   /* (button 1: fire) */
-	if (jo_is_pad1_key_pressed(JO_KEY_START)) c &= ~0x01;
-	if (jo_is_pad1_key_pressed(JO_KEY_X) || jo_is_pad1_key_pressed(JO_KEY_Y) || jo_is_pad1_key_pressed(JO_KEY_Z)) c &= ~0x04;   /* (a coin) */
-	gm_pad1 = p; gm_coins = c;
-}
-/* (the pads: read on the master as each of the program's frames starts - glue.c) */
-void gm_frame_hook(void) { pads(); }
+/* (the pad and the menu, the high scores: as each of the program's frames starts - glue.c; menu.c, save.c) */
+void gm_frame_hook(void) { static uint32_t n; gm_pad_frame(); gm_save_step(++n); }   /* (and the high scores' save: save.c) */
 
 void jo_main(void)
 {
@@ -229,7 +215,9 @@ void jo_main(void)
 	jo_printf(2, 3, "READING G.BIN   ");
 	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x5254475A || (uint32_t)len > 0x027F0000u - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
 	jo_printf(2, 4, "FILES READ");
+	gm_save_init();                                           /* (the high scores saved before: save.c) */
 	vdp_init();
+	gm_menu_init();
 	gm_stat[7] = 1;
 	jo_core_exec_on_slave(slave_main);
 	gm_stat[7] = 2;

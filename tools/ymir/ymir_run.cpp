@@ -13,8 +13,18 @@
 #include <fstream>
 #include <vector>
 #include <string>
+#include <set>
 
 static std::vector<uint32_t> last; static uint32_t lw, lh; static uint64_t nframes;
+// YMIR_PAD="<from>-<to>:<keys>,...": pad 1's keys held over those frames (S start, A B C X Y Z, U D L R) - the tests
+// of the menu and the game without a person (docs/21)
+struct PadSpan { long a, b; uint16_t k; }; static std::vector<PadSpan> pad_spans; static long cur_frame;
+static void pad_report(ymir::peripheral::PeripheralReport &r, void *) {
+    using B = ymir::peripheral::Button;
+    uint16_t down = 0;
+    for (auto &s : pad_spans) if (cur_frame >= s.a && cur_frame <= s.b) down |= s.k;
+    if (r.type == ymir::peripheral::PeripheralType::ControlPad) r.report.controlPad.buttons = (B)((uint16_t)B::All & ~down);
+}
 static FILE *wav; static uint64_t wav_n;
 static void sample_out(sint16 l, sint16 r, void *) { if (wav) { int16_t s[2] = {l, r}; fwrite(s, 2, 2, wav); wav_n++; } }
 static void frame_done(uint32_t *fb, uint32_t w, uint32_t h, void *) {
@@ -36,6 +46,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "ymir_run: cannot load %s\n", a[1].c_str()); return 2;
     }
     sat->LoadDisc(std::move(disc));
+    // YMIR_BUP=<file>: the internal backup RAM kept in a file (32 KB; made if missing) - the save between runs (docs/21)
+    if (const char *t = getenv("YMIR_BUP")) {
+        if (FILE *e = fopen(t, "rb")) fclose(e); else { FILE *n = fopen(t, "wb"); std::vector<char> z(32768); fwrite(z.data(), 1, z.size(), n); fclose(n); }
+        std::error_code ec; sat->LoadInternalBackupMemoryImage(t, false, ec);
+        if (ec) fprintf(stderr, "ymir_run: backup RAM %s: %s\n", t, ec.message().c_str());
+    }
     sat->EnableSH2CacheEmulation(true);
     sat->VDP.SetSoftwareRenderCallback({nullptr, frame_done});
     {   // the BIOS's settings as set once (else it stops at its language and clock screens)
@@ -44,6 +60,26 @@ int main(int argc, char **argv) {
     }
     // YMIR_WAV=<file>: the SCSP's output, 44,100 Hz stereo 16 bits (docs/20: the sound)
     if (const char *t = getenv("YMIR_WAV")) { wav = fopen(t, "wb"); fseek(wav, 44, SEEK_SET); sat->SCSP.SetSampleCallback({nullptr, sample_out}); }
+    if (const char *t = getenv("YMIR_PAD")) {
+        using B = ymir::peripheral::Button;
+        std::string s(t); size_t i = 0;
+        while (i < s.size()) {
+            size_t j = s.find(',', i); if (j == std::string::npos) j = s.size();
+            std::string e = s.substr(i, j - i); long a, b; char ks[32];
+            if (sscanf(e.c_str(), "%ld-%ld:%31s", &a, &b, ks) == 3) {
+                uint16_t k = 0;
+                for (char *p = ks; *p; p++) switch (*p) {
+                case 'S': k |= (uint16_t)B::Start; break; case 'A': k |= (uint16_t)B::A; break; case 'B': k |= (uint16_t)B::B; break;
+                case 'C': k |= (uint16_t)B::C; break; case 'X': k |= (uint16_t)B::X; break; case 'Y': k |= (uint16_t)B::Y; break;
+                case 'Z': k |= (uint16_t)B::Z; break; case 'U': k |= (uint16_t)B::Up; break; case 'D': k |= (uint16_t)B::Down; break;
+                case 'L': k |= (uint16_t)B::Left; break; case 'R': k |= (uint16_t)B::Right; break; }
+                pad_spans.push_back({a, b, k});
+            }
+            i = j + 1;
+        }
+        sat->SMPC.GetPeripheralPort1().ConnectControlPad();
+        sat->SMPC.GetPeripheralPort1().SetPeripheralReportCallback({nullptr, pad_report});
+    }
     sat->Reset(true);
     // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory
     // (docs/10: calibrated with the timing disc's own memory test against the console's photos)
@@ -58,12 +94,21 @@ int main(int argc, char **argv) {
         }
     }
     long frames = atol(a[2].c_str());
+    std::set<long> shots;
+    if (const char *t = getenv("YMIR_SHOT")) { const char *p = t; while (*p) { shots.insert(strtol(p, (char **)&p, 10)); if (*p == ',') p++; else break; } }
     // YMIR_SNAP=<address>,<prefix>: after each frame, the longword at the address; each time it changes to a value not
     // zero, the picture is written to <prefix>_<value in hex>.ppm (the picture replay disc, docs/16, asks so)
     uint32_t snap_at = 0, snap_last = 0; std::string snap_pre;
     if (const char *t = getenv("YMIR_SNAP")) { const char *c = strchr(t, ','); snap_at = strtoul(t, 0, 0); snap_pre = c ? c + 1 : "snap"; }
     for (long i = 0; i < frames; i++) {
+        cur_frame = i;
         sat->RunFrame();
+        if (!shots.empty() && shots.count(i) && !last.empty()) {   // (YMIR_SHOT=<frame>,...: the picture at those frames)
+            char nm[512]; snprintf(nm, sizeof nm, "shot_%ld.ppm", i);
+            FILE *o = fopen(nm, "wb"); fprintf(o, "P6\n%u %u\n255\n", lw, lh);
+            for (uint32_t p : last) { uint8_t c[3] = {(uint8_t)p, (uint8_t)(p >> 8), (uint8_t)(p >> 16)}; fwrite(c, 1, 3, o); }
+            fclose(o);
+        }
         if (snap_at) {
             uint32_t v = sat->mainBus.Peek<uint32>(snap_at);
             if (v != snap_last && v && !last.empty()) {
