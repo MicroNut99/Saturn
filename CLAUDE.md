@@ -46,6 +46,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    (`V33_EPAGE`). 591 k cycles at worst in the model, count included.
    docs/13: the game build (`SHGEN_GAME=1`, bench `EXTRA=-DBENCH_GAME`; `rtwork/sat/gm.sh`): 10 of 12 windows within
    a frame in the model, the two busiest 507-509 k (~13 % over).
-3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
+3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME. Begun 4 Dec: docs/14
+   (`tools/pic`: `capture.lua` in MAME -> `m92ref.cpp` re-makes MAME's picture, 0 pixels off in 12 windows; the
+   ROMs extracted to the work folder; `M92_STATS=1` what the game uses; the plan for NBG0-3 and VDP1).
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

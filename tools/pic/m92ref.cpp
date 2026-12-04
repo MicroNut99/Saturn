@@ -48,6 +48,10 @@ static void decode(const std::string &rd)
 // the screen bitmap (512 x 256, MAME's: visible x 80-399, y 8-247), the priority bitmap
 static uint16_t bmp[256][512];
 static uint8_t pri[256][512];
+// (for the statistics, M92_STATS: each pixel's source - 0 the backdrop, 1 + 2 * PF + front, 7 a sprite, 8 a sprite over
+// everything - the tile priority there, and a sprite pixel hidden by a front tile)
+static uint8_t srcl[256][512], tpri[256][512], shid[256][512], frontl[256][512];
+static long grpseen[3][3];
 
 static void draw_layer(const M92State &st, int L, int y0, int y1, int pass)
 {
@@ -80,6 +84,8 @@ static void draw_layer(const M92State &st, int L, int y0, int y1, int pass)
 			if ((m >> pen) & 1) continue;
 			bmp[sy][sx] = (uint16_t)((attr & 0x3f) * 16 + pen);
 			pri[sy][sx] |= (uint8_t)pass;
+			srcl[sy][sx] = (uint8_t)(1 + 2 * L + pass); tpri[sy][sx] = pri[sy][sx];
+			if (sx >= 80 && sx < 400 && sy >= 8 && sy < 248) { grpseen[L][grp]++; if (pass) frontl[sy][sx] |= (uint8_t)(1 << L); }
 		}
 	}
 }
@@ -117,7 +123,8 @@ static void draw_sprites(const M92State &st, int y0, int y1)
 								if (!pen) continue;
 								// (drawgfx's prio_transpen: the mask's bit 31 always on - a pixel another sprite has
 								// covered, 31, keeps it: the first sprite drawn is in front)
-								if (((1u << (pri[sy][sx] & 0x1f)) & ((uint32_t)pm | 0x80000000u)) == 0) bmp[sy][sx] = (uint16_t)(color * 16 + pen);
+								if (((1u << (pri[sy][sx] & 0x1f)) & ((uint32_t)pm | 0x80000000u)) == 0) { bmp[sy][sx] = (uint16_t)(color * 16 + pen); srcl[sy][sx] = (uint8_t)(pm ? 7 : 8); }
+								else if (pri[sy][sx] != 31) shid[sy][sx] = 1;
 								pri[sy][sx] = 31;
 							}
 						}
@@ -132,7 +139,7 @@ static void draw_sprites(const M92State &st, int y0, int y1)
 static void update(const M92State &st, int y0, int y1)      // (MAME's screen_update_m92 on lines y0-y1)
 {
 	if (y0 > y1) return;
-	for (int y = y0; y <= y1; y++) for (int x = 0; x < 512; x++) { bmp[y][x] = 0; pri[y][x] = 0; }
+	for (int y = y0; y <= y1; y++) for (int x = 0; x < 512; x++) { bmp[y][x] = 0; pri[y][x] = 0; srcl[y][x] = 0; tpri[y][x] = 0; shid[y][x] = 0; frontl[y][x] = 0; }
 	const char *only = getenv("M92_ONLY");     // (a debugging aid: "s" sprites only, "0".."2" one playfield)
 	for (int L = 2; L >= 0; L--) if (!only || only[0] == '0' + L) { draw_layer(st, L, y0, y1, 0); draw_layer(st, L, y0, y1, 1); }
 	if (!only || only[0] == 's') draw_sprites(st, y0, y1);
@@ -162,11 +169,11 @@ int main(int argc, char **argv)
 	for (int n = 1; n <= nf; n++) {
 		// the frame's lines: at each line's start the raster position is compared (MAME's scanline timer); a match, and
 		// line 248 (the VBLANK), draw the lines since the last one with the state as it is then
-		int last = 0;
+		int last = 0, nseg = 0;
 		for (int line = 0; line <= 248; line++) {
 			wr.apply_until(st, n, line * 512);
-			if (line == 248) { update(st, last, 247); last = 248; break; }
-			if (line == st.raster()) { update(st, last, line); last = line + 1; }
+			if (line == 248) { update(st, last, 247); last = 248; nseg++; break; }
+			if (line == st.raster()) { update(st, last, line); last = line + 1; nseg++; }
 		}
 		wr.apply_frame_end(st, n);
 		if (have) {
@@ -188,6 +195,21 @@ int main(int argc, char **argv)
 				}
 				fclose(f);
 			}
+		}
+		if (getenv("M92_STATS")) {
+			int c[9] = {}, quirk = 0, hidden = 0;
+			for (int y = 8; y < 248; y++) for (int x = 80; x < 400; x++) {
+				c[srcl[y][x]]++;
+				if (shid[y][x]) { hidden++; if (srcl[y][x] >= 1 && srcl[y][x] <= 6 && !((srcl[y][x] - 1) & 1)) quirk++; }
+			}
+			int pf1b_over_front = 0;
+			for (int y = 8; y < 248; y++) for (int x = 80; x < 400; x++) if (srcl[y][x] == 1 && (frontl[y][x] & 6)) pf1b_over_front++;
+			printf("groups (pixels drawn) PF1 %ld %ld %ld PF2 %ld %ld %ld PF3 %ld %ld %ld | PF1 back over a lower front %d | rows %d %d %d wide %d %d %d\n",
+				grpseen[0][0], grpseen[0][1], grpseen[0][2], grpseen[1][0], grpseen[1][1], grpseen[1][2], grpseen[2][0], grpseen[2][1], grpseen[2][2], pf1b_over_front,
+				!!(st.master(0) & 0x40), !!(st.master(1) & 0x40), !!(st.master(2) & 0x40), !!(st.master(0) & 4), !!(st.master(1) & 4), !!(st.master(2) & 4));
+			for (auto &g : grpseen) for (auto &v : g) v = 0;
+			printf("stats %d: backdrop %d | PF3 b %d f %d | PF2 b %d f %d | PF1 b %d f %d | spr %d top %d | spr hidden %d, under a back pixel %d | segments %d\n",
+				n, c[0], c[5], c[6], c[3], c[4], c[1], c[2], c[7], c[8], hidden, quirk, nseg);
 		}
 		memcpy(prev, bmp, sizeof prev); have = true;
 	}
