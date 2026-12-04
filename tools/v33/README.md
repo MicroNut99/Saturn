@@ -12,6 +12,7 @@
 | `rt_run.c` | the dispatcher, the interrupt entry, the nested dispatcher (functions, docs/04) |
 | `sh2sim.h` | a small SH-2 interpreter (counts instructions exactly) |
 | `sh_build.sh`, `sh_glue.c`, `sh_stubs.s` | the SH-2 build for `xcheck SH=1`; `FUNC=1` for `SHF=1` (`COUNT2=1`: the count's own cost) |
+| `sh2ymir.h`, `ymir_build.sh` | the SH-2 build on Ymir's SH-2, in cycles (`xcheck_ymir`; `YMIR_SLOW=1` Ymir's slower timings, `YMIR_NOCACHE=1`) |
 | `covpcs.py` | the whole game's instructions from `tools/m1/coverage.lua`'s trace (a fifo) |
 | `reach.py` | what a recursive descent through the ROM can reach (an upper bound) |
 | `shcost.py` | the SH-2 instructions a frame, from `xcheck`'s block counts |

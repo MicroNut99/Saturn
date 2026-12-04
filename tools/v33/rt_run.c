@@ -30,7 +30,10 @@ void v33_dispatch_note(uint16_t ps, uint16_t ip, int line);   /* (the PC checker
 #endif
 
 /* lookups: an open-addressing hash of PS:IP */
-#define HBITS 15
+#ifndef V33_HBITS
+#define V33_HBITS 15
+#endif
+#define HBITS V33_HBITS
 static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS], h_res[1 << HBITS];
 static unsigned hash(uint32_t k) { return (k * 2654435761u) >> (32 - HBITS); }
 void v33_tables(void)

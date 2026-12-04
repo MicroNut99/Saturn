@@ -26,3 +26,12 @@ __attribute__((optimize("no-tree-loop-distribute-patterns")))
 void *memset(void *d, int c, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
 __attribute__((optimize("no-tree-loop-distribute-patterns")))
 void *memcpy(void *d, const void *s, unsigned long n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }
+
+/* a byte write outside the V33's RAM fast path (rt.h wb): as the PC checker's bus does it - the ROM and the reset
+   area ignore it, the rest is plain memory (the Saturn's will also hand page F, the video's, to the picture) */
+void v33_wb_slow(uint32_t a, uint8_t d)
+{
+	a &= 0xfffff;
+	if (a < 0xc0000 || a >= 0xffff0) return;
+	v33_mem[a ^ 1] = d;
+}

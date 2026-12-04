@@ -39,7 +39,8 @@ struct sh2sim {
 	void exec_slot(uint32_t addr) {   // the instruction in a delay slot (it may not branch)
 		uint32_t save = PC; PC = addr; one(fetch(addr), true); PC = save;
 	}
-	void step() { if (prof && (PC - prof_base) / 2 < prof_n) prof[(PC - prof_base) / 2]++; uint16_t op = fetch(PC); one(op, false); }
+	FILE *tr = nullptr; uint64_t tr_n = 0;
+	void step() { if (tr && tr_n) { tr_n--; fprintf(tr, "%08x", PC); for (int i = 0; i < 16; i++) fprintf(tr, " %x", R[i]); fprintf(tr, "\n"); } if (prof && (PC - prof_base) / 2 < prof_n) prof[(PC - prof_base) / 2]++; uint16_t op = fetch(PC); one(op, false); }
 
 	void bad(uint16_t op) { fprintf(stderr, "sh2sim: an instruction %04x at %08x not done\n", op, PC); exit(3); }
 

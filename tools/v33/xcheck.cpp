@@ -12,7 +12,11 @@
 #include <map>
 #include <cstddef>
 #include <algorithm>
+#ifdef XCHECK_YMIR
+#include "sh2ymir.h"
+#else
 #include "sh2sim.h"
+#endif
 
 extern "C" {
 #include "rt.h"
@@ -135,12 +139,30 @@ extern "C" void v33_fallback(uint32_t linear) {
 }
 
 // SH=<dir with gen_sh.bin / gen_sh.sym> (tools/v33/sh_build.sh): the blocks run as the SH-2 build, on sh2sim
+#ifdef XCHECK_YMIR
+// -DXCHECK_YMIR: the SH-2 build runs on Ymir's SH-2 (sh2ymir.h): RAM-H 1 MB, the V33's memory in the 4 MB RAM cart
+static sh2ymir sh;
+static std::vector<uint8_t> shmem;
+static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x100000, V33_AT = 0x02400000;
+#else
 static sh2sim sh;
 static std::vector<uint8_t> shmem;                      // 0x06000000.. : the program, its data, its stack
-static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x1000000, V33_AT = 0x02000000;
+static const uint32_t SH_BASE = 0x06000000, SH_SIZE = 0x1000000;
+static const uint32_t V33_AT = getenv("XCHECK_V33_AT") ? (uint32_t)strtoul(getenv("XCHECK_V33_AT"), 0, 0) : 0x02000000;
+#endif
 static std::map<std::string, uint32_t> shsym;
 static uint32_t sh_v33, sh_page;
+static bool ymir_dirty;            // (Ymir: the host wrote its memory - the caches are purged before it runs on)
 static uint64_t sh_ins_blocks = 0, sh_mem_blocks = 0;
+#ifdef XCHECK_YMIR
+static uint8_t sh_rd8(uint32_t a) { return sh.peek8(a); }
+static void sh_wr8(uint32_t a, uint8_t v) {
+	if (a - V33_AT < 0x110000) bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v);
+	sh.poke8(a, v);
+	if (a - V33_AT < 0x10000) sh.poke8(a + 0x100000, v);     // (the first 64 KB again after 1 MB)
+	ymir_dirty = true;
+}
+#else
 static uint8_t sh_rd8(uint32_t a) {
 	if (a - SH_BASE < SH_SIZE) return shmem[a - SH_BASE];
 	if (a - V33_AT < 0x110000) return bus.mem[((a - V33_AT) ^ 1) & 0xfffff];    // (rt.h: the bytes of each word swapped; the first 64 KB again after 1 MB)
@@ -151,6 +173,7 @@ static void sh_wr8(uint32_t a, uint8_t v) {
 	if (a - V33_AT < 0x110000) { bus.write_byte(((a - V33_AT) ^ 1) & 0xfffff, v); return; }
 	fprintf(stderr, "xcheck: the SH-2 wrote %08x (PC %08x)\n", a, sh.PC); exit(3);
 }
+#endif
 static void put16(uint32_t a, uint16_t v) { sh_wr8(a, v >> 8); sh_wr8(a + 1, (uint8_t)v); }
 static void put32(uint32_t a, uint32_t v) { put16(a, v >> 16); put16(a + 2, (uint16_t)v); }
 static uint16_t get16(uint32_t a) { return (uint16_t)(sh_rd8(a) << 8 | sh_rd8(a + 1)); }
@@ -184,7 +207,11 @@ static void sh_func_idle();
 static void sh_trap(int n) {
 	uint32_t a = sh.R[4], d = sh.R[5];
 	switch (n) {
+#ifdef XCHECK_YMIR
+	case 1: sh_wr8(V33_AT + ((a & 0xfffff) ^ 1), (uint8_t)d); break;
+#else
 	case 1: bus.write_byte(a, (uint8_t)d); break;
+#endif
 	case 2: sh.R[0] = bus.io_rw(a); break;
 	case 3: sh.R[0] = bus.io_rb(a); break;
 	case 4: bus.io_ww(a, (uint16_t)d); break;
@@ -214,6 +241,9 @@ static void sh_func_irq() {
 }
 static void sh_func_idle() {
 	v33_icount = get32(sym("_v33_icount")); state_from_sh();
+#ifdef XCHECK_YMIR
+	for (uint32_t a = ((uint32_t)v33.s[SS] << 4) + 0x32, i = 0; i < 2; i++) bus.mem[a + i] = sh_rd8(V33_AT + ((a + i) ^ 1));
+#endif
 	v33_idle();
 	put32(sym("_v33_icount"), (uint32_t)v33_icount);
 }
@@ -225,6 +255,7 @@ static void sh_func_run(const char *d) {
 	put32(sym("_v33_icount"), 0); put32(sym("_v33_stop_at"), (uint32_t)v33_stop_at); shf_set_irq_at();
 	put16(sym("_v33_idle_ps"), v33_idle_ps); put16(sym("_v33_idle_ip"), v33_idle_ip);
 	sh.call(sym("_v33_tables"));
+	if (getenv("SHTRACE")) { sh.tr = fopen("shtrace.txt", "w"); sh.tr_n = strtoull(getenv("SHTRACE"), 0, 0); }
 	uint64_t i0 = sh.n_ins, m0 = sh.n_mem; shf_last_ins = i0;
 	std::vector<uint32_t> prof;
 	if (getenv("SHPROF")) { prof.assign(SH_SIZE / 2, 0); sh.prof = prof.data(); sh.prof_base = SH_BASE; sh.prof_n = SH_SIZE / 2; }
@@ -246,12 +277,33 @@ static void sh_func_run(const char *d) {
 		fclose(g); sh.prof = nullptr;
 	}
 	state_from_sh(); v33_icount = get32(sym("_v33_icount"));
+#ifdef XCHECK_YMIR
+	for (uint32_t i = 0; i < 0x100000; i++) bus.mem[i] = sh_rd8(V33_AT + (i ^ 1));
+	printf("xcheck SHF (Ymir): %llu SH-2 instructions, %llu cycles, the caches purged %llu times\n", (unsigned long long)sh.n_steps, (unsigned long long)sh.n_ins, (unsigned long long)sh.n_purge);
+#endif
 	if (shlog) { fprintf(shlog, "end %llu %llu\n", (unsigned long long)(v33_icount - shf_last_icount), (unsigned long long)(sh.n_ins - shf_last_ins)); fclose(shlog); }
 	printf("xcheck SHF: the SH-2 ran %llu V33 instructions in %llu instructions (%llu memory accesses), %.1f a V33 instruction\n",
 	       (unsigned long long)v33_icount, (unsigned long long)(sh.n_ins - i0), (unsigned long long)(sh.n_mem - m0), (double)(sh.n_ins - i0) / std::max<uint64_t>(v33_icount, 1));
 }
 static bool sh_load(const std::string &d) {
 	auto bin = load(d + "/gen_sh.bin");
+#ifdef XCHECK_YMIR
+	{   // the IPL (YMIR_IPL=<file>, not needed: the code runs from its own entry), the program, the V33's memory
+		std::vector<uint8_t> ipl; if (getenv("YMIR_IPL")) ipl = load(getenv("YMIR_IPL"));
+		sh.init(ipl.size() == 512 * 1024 ? ipl.data() : nullptr, !getenv("YMIR_NOCACHE"), getenv("YMIR_SLOW") != nullptr);
+		for (size_t i = 0; i < bin.size(); i++) sh.poke8(SH_BASE + 0x4000 + i, bin[i]);
+		for (uint32_t i = 0; i < 0x110000; i++) sh.poke8(V33_AT + i, bus.mem[(i ^ 1) & 0xfffff]);
+		FILE *f = fopen((d + "/gen_sh.sym").c_str(), "r"); char line[256];
+		while (fgets(line, sizeof line, f)) { unsigned a; char t, nm[200]; if (sscanf(line, "%x %c %199s", &a, &t, nm) == 3) shsym[nm] = a; }
+		fclose(f);
+		// the .bss: zero (Ymir's RAM starts zeroed? make sure)
+		if (shsym.count("__bss_start") && shsym.count("_end")) for (uint32_t a = shsym["__bss_start"]; a < shsym["_end"]; a++) sh.poke8(a, 0);
+		sh_v33 = shsym["_v33"]; sh_page = shsym["_v33_mem"];
+		if (sh_page != V33_AT) { fprintf(stderr, "xcheck: the build's V33 memory is at %08x, not %08x\n", sh_page, V33_AT); exit(2); }
+		sh.trap = sh_trap; sh.dirty = &ymir_dirty; sh.R[15] = SH_BASE + SH_SIZE - 16;
+		return sh_v33 && sh_page;
+	}
+#else
 	shmem.assign(SH_SIZE, 0);
 	memcpy(shmem.data() + 0x4000, bin.data(), bin.size());
 	FILE *f = fopen((d + "/gen_sh.sym").c_str(), "r"); char line[256];
@@ -262,6 +314,7 @@ static bool sh_load(const std::string &d) {
 	sh.rd8 = sh_rd8; sh.wr8 = sh_wr8; sh.trap = sh_trap;
 	memset(sh.R, 0, sizeof sh.R); sh.R[15] = SH_BASE + SH_SIZE - 16; sh.SR = 0xf0; sh.GBR = sh.VBR = sh.MACH = sh.MACL = 0;
 	return sh_v33 && sh_page;
+#endif
 }
 static uint32_t sh_addr_of(uint16_t ps, uint16_t ip) {
 	char nm[64]; snprintf(nm, sizeof nm, "_B_%05x_%04x", ((ps << 4) + ip) & 0xfffff, ps);
