@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <string>
+#include <cstdlib>
 
 struct sh2ymir {
 	std::unique_ptr<ymir::Saturn> sat;
@@ -33,6 +35,17 @@ struct sh2ymir {
 			b.SetAccessCycles(0x020'0000, 0x02F'FFFF, 8, 8, 8, 8, 16, 16);
 			b.SetAccessCycles(0x200'0000, 0x4FF'FFFF, 4, 4, 4, 4, 8, 8);
 			b.SetAccessCycles(0x600'0000, 0x7FF'FFFF, 8, 8, 8, 8, 8, 8);
+		}
+		// YMIR_T="start-end:read:write,...": the console's memory model (docs/10), as tools/ymir/ymir_run
+		if (const char *t = getenv("YMIR_T")) {
+			std::string s(t); size_t i = 0;
+			while (i < s.size()) {
+				size_t j = s.find(',', i); if (j == std::string::npos) j = s.size();
+				unsigned lo, hi, r, w;
+				if (sscanf(s.substr(i, j - i).c_str(), "%x-%x:%u:%u", &lo, &hi, &r, &w) == 4)
+					sat->mainBus.SetAccessCycles(lo, hi, r, w, r, w, r, w);
+				i = j + 1;
+			}
 		}
 		sat->EnableSH2CacheEmulation(cache);
 		auto &p = sat->masterSH2.GetProbe();

@@ -9,6 +9,7 @@
 #include <ymir/hw/cart/cart_impl_dram.hpp>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <vector>
 #include <string>
@@ -40,6 +41,18 @@ int main(int argc, char **argv) {
         sat->SMPC.LoadPersistentData(pd);
     }
     sat->Reset(true);
+    // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory
+    // (docs/10: calibrated with the timing disc's own memory test against the console's photos)
+    if (const char *t = getenv("YMIR_T")) {
+        std::string s(t); size_t i = 0;
+        while (i < s.size()) {
+            size_t j = s.find(',', i); if (j == std::string::npos) j = s.size();
+            unsigned lo, hi, r, w;
+            if (sscanf(s.substr(i, j - i).c_str(), "%x-%x:%u:%u", &lo, &hi, &r, &w) == 4)
+                sat->mainBus.SetAccessCycles(lo, hi, r, w, r, w, r, w);
+            i = j + 1;
+        }
+    }
     long frames = atol(a[2].c_str());
     for (long i = 0; i < frames; i++) sat->RunFrame();
     if (!last.empty()) {

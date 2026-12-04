@@ -18,8 +18,7 @@ volatile struct bench_out bench_out __attribute__((used));
 #ifndef BENCH_CFG_ID
 #define BENCH_CFG_ID 0
 #endif
-static const char *const bench_cfg = BENCH_CFG_ID == 1 ? "A" : BENCH_CFG_ID == 2 ? "B" : BENCH_CFG_ID == 3 ? "C" :
-	BENCH_CFG_ID == 4 ? "D" : BENCH_CFG_ID == 5 ? "E" : "-";
+static const char bench_cfg[2] = { BENCH_CFG_ID >= 1 && BENCH_CFG_ID <= 26 ? 'A' + BENCH_CFG_ID - 1 : '-', 0 };
 static const char *const wins[] = { "W29552.BIN", "W37400.BIN", "W61680.BIN", "W49592.BIN", "W6029.BIN", "W43135.BIN",
 	"W53648.BIN", "W24315.BIN", "W33362.BIN", "W16264.BIN", "W3704.BIN", "W15957.BIN" };
 #define NWIN ((int)(sizeof wins / sizeof wins[0]))
@@ -111,9 +110,10 @@ static void microbench(int y)
 	for (int r = 0; r < 3; r++) {
 		uint32_t a = mb_run(0, rd[r]), b = mb_run(1, rd[r]), c = mb_run(2, wr[r]);
 		jo_printf(3, y + 1 + r, "%s %s %5d %5d %5d", bench_cfg, nm[r], (int)a, (int)b, (int)c);
-		mb_t[3 * r] = a; mb_t[3 * r + 1] = b;
+		mb_t[3 * r] = a; mb_t[3 * r + 1] = b; bench_out.mb[3 * r] = a; bench_out.mb[3 * r + 1] = b; bench_out.mb[3 * r + 2] = c;
 	}
-	jo_printf(3, y + 4, "%s EMPTY LOOP %d", bench_cfg, (int)mb_run(3, 0));
+	bench_out.mb[9] = mb_run(3, 0);
+	jo_printf(3, y + 4, "%s EMPTY LOOP %d", bench_cfg, (int)bench_out.mb[9]);
 }
 
 void jo_main(void)
@@ -144,6 +144,7 @@ void jo_main(void)
 	bench_out.done = 1;
 	jo_printf(3, 6 + NWIN, "FRAME 447,000 (COUNT INCLUDED ~15%%)");
 	microbench(7 + NWIN);
+	bench_out.done = 2;   /* (the memory test too) */
 	jo_printf(3, 24, "PLEASE PHOTOGRAPH THIS SCREEN");
 	jo_core_run();
 }

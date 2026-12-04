@@ -1,0 +1,52 @@
+diff --git a/libs/ymir-core/include/ymir/hw/sh2/sh2.hpp b/libs/ymir-core/include/ymir/hw/sh2/sh2.hpp
+index 7695a48..f6a559e 100644
+--- a/libs/ymir-core/include/ymir/hw/sh2/sh2.hpp
++++ b/libs/ymir-core/include/ymir/hw/sh2/sh2.hpp
+@@ -681,6 +681,7 @@ private:
+     // Raw opcodes fetched from memory.
+     // The CPU always does aligned 32-bit instruction fetches pulling in a pair of 16-bit instructions.
+     uint32 m_fetchedOpcodes;
++    uint64 m_fetchPenalty = 0; // (R-Type Leo Saturn docs/10: instruction fetch miss cycles)
+ 
+     static constexpr uint8 kWBRegNone = 0xFF;
+     static constexpr uint8 kWBRegPR = 0x10;
+diff --git a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
+index cdd3af0..ac02ea1 100644
+--- a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
++++ b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
+@@ -459,6 +459,7 @@ FLATTEN uint64 SH2::Advance(uint64 cycles, uint64 spilloverCycles) {
+ 
+         // TODO: choose between interpreter (cached or uncached) and JIT recompiler
+         m_cyclesExecuted += InterpretNext<debug, emulateCache>();
++        m_cyclesExecuted += std::exchange(m_fetchPenalty, 0);
+ 
+         // Check for breakpoints and watchpoints and validate PC in debug tracing mode
+         if constexpr (debug) {
+@@ -522,6 +523,7 @@ FLATTEN uint64 SH2::Step() {
+     AdvanceWDT<false>();
+     AdvanceFRT<false>();
+     m_cyclesExecuted = InterpretNext<debug, emulateCache>();
++    m_cyclesExecuted += std::exchange(m_fetchPenalty, 0);
+     AdvanceDMA<debug, emulateCache>(m_cyclesExecuted);
+     return m_cyclesExecuted;
+ }
+@@ -671,6 +673,9 @@ T SH2::MemRead(uint32 address) {
+                     if (!IsValidCacheWay(way)) {
+                         // Cache miss
+                         way = m_cache.SelectWay<instrFetch>(address);
++                        if constexpr (instrFetch) {
++                            m_fetchPenalty += m_bus.GetAccessCycles<uint32, false>(address & 0x7FFFFFF);
++                        }
+                         if (IsValidCacheWay(way)) {
+                             // Fill line
+                             const uint32 baseAddress = address & ~0xF;
+@@ -708,6 +713,9 @@ T SH2::MemRead(uint32 address) {
+         if constexpr (peek) {
+             return m_bus.Peek<T>(address & 0x7FFFFFF);
+         } else {
++            if constexpr (instrFetch) {
++                m_fetchPenalty += m_bus.GetAccessCycles<uint32, false>(address & 0x7FFFFFF);
++            }
+             return m_bus.Read<T>(address & 0x7FFFFFF);
+         }
+     case 0b010: // associative purge
