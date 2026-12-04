@@ -110,6 +110,7 @@ COLD static void line(char *b, const char *name, const char *val)
 }
 COLD static void draw(int sel, int credits)
 {
+	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
 	cmd = cmd0;
 	put_box(24, 24, 296, 216);
 	char b[48];
@@ -254,6 +255,7 @@ void gm_pad_frame(void)
 COLD static char *hx(char *p, uint32_t v, int n) { for (int i = n - 1; i >= 0; i--) *p++ = "0123456789ABCDEF"[(v >> (4 * i)) & 15]; *p = 0; return p; }
 COLD void gm_report(int who, const uint32_t *v, int n)
 {
+	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
 	static const char *const nm[] = { "V33 PS:IP", "MASTER AT", "SLAVE AT", "M92 FRAMES", "PICTURES", "VBLANKS",
 	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG" };
 	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;

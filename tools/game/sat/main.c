@@ -116,6 +116,7 @@ static void vdp_init(void)
 #define V33MEMC ((const uint8_t *)GM_V33)
 static struct sc_out SC;
 static struct sc_in IN;
+volatile int gm_vdp1_dirty = 1;               /* (menu.c: its own commands were drawn in the list) */
 static void upload(void)
 {
 	struct sc_out *o = &SC;
@@ -126,12 +127,19 @@ static void upload(void)
 	     without the cache costs ~60 cycles a word, 60 k a picture) */
 	  for (uint32_t a = (uint32_t)V33MEMC + 0xf8800; a < (uint32_t)V33MEMC + 0xf9000; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
 	  const uint16_t *pal = (const uint16_t *)(V33MEMC + 0xf8800);
-	  for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = (uint16_t)(pal[i] & 0x7fff);
+	  static uint16_t sh[1024]; static int sh_ok;              /* (colour RAM written only where it changed: a B-bus write is slow) */
+	  for (int i = 0; i < 1024; i++) { uint16_t v = (uint16_t)(pal[i] & 0x7fff); if (v != sh[i] || !sh_ok) { sh[i] = v; VDP2_CRAM[i] = v; } }
+	  sh_ok = 1;
 	  *(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] & 0x7fff); }
 	for (int n = 0; n < 2; n++) {
 		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
 		const struct sc_layer *ly = &o->nbg[n];
-		for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
+		static uint32_t lsh[2][SC_LINES][2];                  /* (the tables as written: a line changed is written, docs/24) */
+		for (int k = 0; k < SC_LINES; k++) {
+			uint32_t a = (uint32_t)(ly->line[k].x & 1023) << 16, b = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16;
+			if (a != lsh[n][k][0] || gm_vdp1_dirty) { lsh[n][k][0] = a; lt[2 * k] = a; }
+			if (b != lsh[n][k][1] || gm_vdp1_dirty) { lsh[n][k][1] = b; lt[2 * k + 1] = b; }
+		}
 	}
 	{
 #define MP4(i) ((uint16_t)((i) | (i) << 8))
@@ -159,7 +167,7 @@ static void upload(void)
 		uint16_t bgon = 0x0800, wctl[4] = { 0, 0, 0, 0 }; int used = 0, wl[2] = { -1, -1 };
 		for (int n = 0; n < 4; n++) {
 			const struct sc_layer *ly = &o->nbg[n];
-			int non = 0; for (int k = 0; k < SC_LINES; k++) non += ly->line[k].on;
+			int non = ly->non;
 			if (!non) continue;
 			bgon |= (uint16_t)(1 << n);
 			if (non == SC_LINES) continue;
@@ -178,13 +186,19 @@ static void upload(void)
 		}
 		VDP2_REG(0x020) = bgon; VDP2_REG(0x0D0) = (uint16_t)(wctl[0] | wctl[1] << 8); VDP2_REG(0x0D2) = (uint16_t)(wctl[2] | wctl[3] << 8);
 	}
+	/* (a slot that held a sprite command keeps its constant words - link, mode, size: not written again unless the menu
+	   or the stop report drew over the list, gm_vdp1_dirty; docs/24) */
+	static int cmax;
+	if (gm_vdp1_dirty) { cmax = 0; gm_vdp1_dirty = 0; }
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
 	for (int i = 0; i < o->ncmd; i++, c += 16) {
 		const struct sc_cmd *k = &o->cmd[i];
-		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0)); c[1] = 0;
-		c[2] = 0x0080; c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3); c[5] = 0x0210;
+		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0));
+		if (i >= cmax) { c[1] = 0; c[2] = 0x0080; c[5] = 0x0210; }
+		c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3);
 		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
 	}
+	if (o->ncmd > cmax) cmax = o->ncmd;
 	c[0] = 0x8000;
 }
 /* (the slave's own free-running timer, the clock / 128) */

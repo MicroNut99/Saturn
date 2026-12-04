@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
     if (const char *t = getenv("YMIR_PROF")) {
         std::string s(t); size_t k = s.find(','); prof_file = s.substr(0, k);
         if (k != std::string::npos) { prof_from = atol(s.c_str() + k + 1); size_t k2 = s.find(',', k + 1); if (k2 != std::string::npos) prof_to = atol(s.c_str() + k2 + 1); }
-        sat->EnableDebugTracing(true); sat->masterSH2.UseTracer(&prof);
+        sat->EnableDebugTracing(true); if (getenv("YMIR_PROF_SLAVE")) sat->slaveSH2.UseTracer(&prof); else sat->masterSH2.UseTracer(&prof);   // (YMIR_PROF_SLAVE=1: the slave instead)
     }
     sat->Reset(true);
     // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory

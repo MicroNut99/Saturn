@@ -53,6 +53,7 @@ struct sc_layer {
 	/* (with src: each map row's last look - the columns shown, the base and two checksums of their entries; a row
 	   whose look is the same is not gone through again) */
 	uint32_t sig[SC_MAPS][64][3];
+	int non;                        /* (the lines on: the upload's BGON and windows) */
 	uint8_t prio, special, opaque;     /* priority number; special priority per dot (codes 8-15); colour 0 drawn */
 };
 struct sc_cmd { int16_t x, y; uint16_t colr; uint16_t cell; uint8_t flip; };   /* colr: priority bit 14, colour bank */

@@ -188,6 +188,8 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
 	/* the rows of each map the lines show (to build only those) */
 	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
+	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
+	ly->non = 0;
 	for (int s = 0; s < in->nseg; s++) {
 		const struct sc_seg *sg = &in->seg[s];
 		uint16_t mc = sg->ports[12 + L];
@@ -197,24 +199,22 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		for (m = 0; m < ly->nmap; m++) if (ly->base[m] == base) break;
 		if (m == ly->nmap) { if (m == SC_MAPS) { o->warn |= 2; continue; } ly->base[m] = (uint8_t)base; ly->nmap++; }
 		int scrolly = sg->ports[4 * L], scrollx = sg->ports[4 * L + 2];
-		for (int sy = sg->y0; sy <= sg->y1; sy++) {
-			int k = sy - 8;
-			if (k < 0 || k >= SC_LINES) continue;
-			struct sc_line *ln = &ly->line[k];
-			ln->on = 1; ln->map = (uint8_t)m;
-			ln->x = (int16_t)((80 - 2 * L + scrollx) & 511);
-			ln->y = (int16_t)((sy + 128 + scrolly) & 511);
-			need[m][ln->y >> 3] = 1;
+		/* (a part's lines at once: X the same on each, Y one more a line; the rows it shows marked by row, not by line;
+		   the column the lines start at kept for the names below - docs/24) */
+		int k0 = sg->y0 - 8, k1 = sg->y1 - 8;
+		if (k0 < 0) k0 = 0;
+		if (k1 > SC_LINES - 1) k1 = SC_LINES - 1;
+		if (k0 > k1) continue;
+		int x = (80 - 2 * L + scrollx) & 511, y = (k0 + 8 + 128 + scrolly) & 511, y0 = y;
+		for (struct sc_line *ln = &ly->line[k0], *le = &ly->line[k1]; ln <= le; ln++) {
+			ly->non += !ln->on; ln->on = 1; ln->map = (uint8_t)m; ln->x = (int16_t)x; ln->y = (int16_t)y;
+			y = (y + 1) & 511;
 		}
+		for (int r = 0, nr = ((y0 & 7) + (k1 - k0 + 1) + 7) >> 3; r < nr; r++) need[m][((y0 >> 3) + r) & 63] = 1;
+		int c0 = x >> 3;
+		xm[m] = xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;
 	}
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
-	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
-	for (int k = 0; k < SC_LINES; k++) {
-		const struct sc_line *ln = &ly->line[k];
-		if (!ln->on) continue;
-		int c0 = ln->x >> 3;
-		xm[ln->map] = xm[ln->map] == -1 ? c0 : xm[ln->map] == c0 ? c0 : 64;
-	}
 	for (int m = 0; m < ly->nmap; m++) {
 		int base = ly->base[m] * 0x2000;
 		int c0 = xm[m] < 0 || xm[m] >= 64 ? 0 : xm[m], nc = xm[m] < 0 || xm[m] >= 64 ? 64 : 41;
@@ -225,7 +225,12 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
 			if (srow) {             /* (the row as it was last time: nothing to do) */
 				uint32_t s1 = 0, s2 = 0;
-				for (int i = 0, c = c0; i < nc; i++, c = (c + 1) & 63) { uint32_t key = SC_PAIR(row + 2 * c); s1 += key; s2 = (s2 << 5 | s2 >> 27) ^ key; }
+				/* (two runs - to the row's end, then from its start - no wrap in the loop; a rotate by one: the SH-2 has
+				   no barrel shifter, a rotate by 5 cost five instructions an entry - docs/24) */
+				{ int n1 = nc < 64 - c0 ? nc : 64 - c0;
+				  const uint16_t *p = row + 2 * c0, *pe = p + 2 * n1;
+				  for (; p < pe; p += 2) { uint32_t key = SC_PAIR(p); s1 += key; s2 = (s2 << 1 | s2 >> 31) ^ key; }
+				  for (p = row, pe = row + 2 * (nc - n1); p < pe; p += 2) { uint32_t key = SC_PAIR(p); s1 += key; s2 = (s2 << 1 | s2 >> 31) ^ key; } }
 				uint32_t *sg = ly->sig[m][r];
 				if (sg[0] == tag && sg[1] == s1 && sg[2] == s2) continue;
 				sg[0] = tag; sg[1] = s1; sg[2] = s2;
@@ -260,8 +265,10 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 void sc_frame(struct sc_out *o, const struct sc_in *in)
 {
 	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->snew = o->tmiss_full = o->smiss_full = 0; o->warn = 0;
+#ifndef SC_NO_CRAM                         /* (the game build reads the palette itself at the upload: main.c) */
 	for (int i = 0; i < 1024; i++) o->cram[i] = in->pal[i] & 0x7fff;
 	o->back = o->cram[0];
+#endif
 #ifdef SC_PROF
 	sc_prof[0] = sc_prof_clock();
 	for (int n = 0; n < 4; n++) { layer(o, in, n); sc_prof[1 + n] = sc_prof_clock(); }
