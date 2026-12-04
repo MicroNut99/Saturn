@@ -62,3 +62,36 @@ Running V1 and V2 on the console shows how much of the gain is real.
 - It shows the cart's ID read before and after the enable write, and a write / read test at four places in its 4 MB.
 - It stops if the test fails.
 - Ymir with the cart: "CART ID 5c / 5c, RAM TEST 4 OF 4", all 12 windows OK.
+
+## 6. The console's numbers (the owner's photo, 3 Dec 22:23)
+
+The cart had not been working properly (the owner: 30-year-old hardware). With it working, all 12 windows are OK on
+the console.
+
+| window (area) | console, busiest | console, mean | Ymir (V2/V3), busiest | console / Ymir |
+|---|---|---|---|---|
+| 29,552 (3) | 1,252,960 | 1,246,272 | 501,088 | 2.5 |
+| 37,400 (4) | **1,438,240** | 1,384,416 | 497,536 | 2.9 |
+| 61,680 (6) | 1,380,320 | 1,149,216 | 486,976 | 2.8 |
+| 49,592 (5) | 1,380,800 | 1,143,648 | 462,352 | 3.0 |
+| 6,029 (1) | 1,045,440 | 963,744 | 394,944 | 2.6 |
+| 43,135 (5) | 1,072,032 | 916,032 | 393,568 | 2.7 |
+| 53,648 (6) | 627,520 | 603,872 | 198,048 | 3.2 |
+| 24,315 (3) | 542,112 | 522,304 | 187,488 | 2.9 |
+| 33,362 (4) | 623,424 | 614,272 | 191,872 | 3.2 |
+| 16,264 (2) | 607,648 | 333,856 | 187,264 | 3.2 |
+| 3,704 (1) | 352,768 | 324,288 | 127,424 | 2.8 |
+| 15,957 (2) | 437,312 | 106,272 | 129,600 | 3.4 |
+
+SH-2 cycles (the FRT at the clock / 32), with the checker's count. **The console needs 2.5-3.4 times what Ymir says.**
+- The busiest frame takes 3.2 frames' worth of time (447,000 cycles a frame), the quietest windows 0.8-1.4.
+- As built, the translated game would run at about a third of full speed in its busiest scenes.
+
+Ymir's fast access times (2 cycles everywhere) are far from the machine's. The likely costs:
+- the V33's memory in the cart (every access over the A-bus);
+- the code in the low work RAM;
+- cache misses with this much code.
+
+**Timing build V4** (`work_claude\timing_v4\`, `game.bin` md5 `77de44bb...`) adds what one access costs on the
+console: a read that misses the cache, a read that hits, and a 16-bit write, in RAM-H, the low work RAM and the cart.
+Those numbers decide where the code and the V33's memory go next.

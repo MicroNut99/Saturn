@@ -71,6 +71,41 @@ static void bench_one(int k)
 	r->ok = regs_same(end) && bw_bad == 0; r->bad = bw_bad; r->nirq = bw_iirq;
 }
 
+/* V4: what a memory access costs on the console - cycles a loop turn (FRT, the clock / 8), interrupts off:
+   a read that misses the cache (16-byte steps over 64 KB), a read that hits (2-byte steps over 1 KB, again and again),
+   a 16-bit write (2-byte steps), an empty turn. Each 4,096 turns. */
+static uint16_t hw_buf[2048] __attribute__((aligned(16)));
+static uint32_t mb_t[8];
+#define FRT8() ({ uint8_t h_ = *(volatile uint8_t *)0xfffffe12; (uint16_t)(h_ << 8 | *(volatile uint8_t *)0xfffffe13); })
+static uint32_t mb_run(int kind, uintptr_t base)
+{
+	volatile uint8_t *tcr = (volatile uint8_t *)0xfffffe16; *tcr = (uint8_t)(*tcr & ~3);   /* the clock / 8 */
+	uint32_t sr; __asm__ volatile ("stc sr,%0" : "=r"(sr)); __asm__ volatile ("ldc %0,sr" :: "r"(sr | 0xf0));
+	purge_cache();
+	uint32_t acc = 0; uint16_t t0 = FRT8();
+	if (kind == 0) for (uint32_t i = 0; i < 4096; i++) acc += *(volatile uint16_t *)(base + (i << 4));
+	else if (kind == 1) for (uint32_t i = 0; i < 4096; i++) acc += *(volatile uint16_t *)(base + ((i << 1) & 1023));
+	else if (kind == 2) for (uint32_t i = 0; i < 4096; i++) *(volatile uint16_t *)(base + ((i << 1) & 1023)) = (uint16_t)i;
+	else for (uint32_t i = 0; i < 4096; i++) __asm__ volatile ("" ::: "memory");
+	uint16_t t1 = FRT8();
+	__asm__ volatile ("ldc %0,sr" :: "r"(sr));
+	(void)acc;
+	return (uint32_t)(uint16_t)(t1 - t0) * 8 * 100 / 4096;     /* cycles a turn x 100 */
+}
+static void microbench(int y)
+{
+	static const char *const nm[3] = { "RAM-H", "RAM-L", "CART " };
+	const uintptr_t rd[3] = { 0x06004000, 0x00200000, 0x02400000 };       /* (the program, the low work RAM's code, the cart) */
+	const uintptr_t wr[3] = { (uintptr_t)hw_buf, 0x002f0000, 0x02600000 };
+	jo_printf(0, y, "CYC x100  MISS   HIT WRITE");
+	for (int r = 0; r < 3; r++) {
+		uint32_t a = mb_run(0, rd[r]), b = mb_run(1, rd[r]), c = mb_run(2, wr[r]);
+		jo_printf(0, y + 1 + r, "%s %5d %5d %5d", nm[r], (int)a, (int)b, (int)c);
+		mb_t[3 * r] = a; mb_t[3 * r + 1] = b;
+	}
+	jo_printf(0, y + 4, "EMPTY LOOP %d", (int)mb_run(3, 0));
+}
+
 void jo_main(void)
 {
 	jo_core_init(JO_COLOR_Black);
@@ -89,7 +124,7 @@ void jo_main(void)
 	if (ramok != 4) { jo_printf(0, 27, "NO WORKING 4 MB RAM CART: STOPPED"); jo_core_run(); return; }
 	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
 	v33_tables();
-	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V3");
+	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V4");
 	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
 	for (int k = 0; k < NWIN; k++) {
 		bench_one(k);
@@ -97,8 +132,8 @@ void jo_main(void)
 		jo_printf(0, 3 + k, "%-11s %7d %7d %s", wins[k], (int)r->worst, (int)r->mean, r->ok == 1 ? "OK" : r->ok == 2 ? "NO FILE" : "NG");
 	}
 	bench_out.done = 1;
-	jo_printf(0, 4 + NWIN, "A FRAME: 447,000 CYCLES (320 PX MODE)");
-	jo_printf(0, 5 + NWIN, "(THE PC CHECKER'S COUNT INCLUDED, ~15%%)");
-	jo_printf(0, 7 + NWIN, "PLEASE PHOTOGRAPH THIS SCREEN");
+	jo_printf(0, 4 + NWIN, "FRAME 447,000 (COUNT INCLUDED ~15%%)");
+	microbench(5 + NWIN);
+	jo_printf(0, 11 + NWIN, "PLEASE PHOTOGRAPH THIS SCREEN");
 	jo_core_run();
 }
