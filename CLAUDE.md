@@ -67,7 +67,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 
 ## Pick up here (4 Dec 2026, 16:30)
 
-- docs/24: the slave's picture cost (satconv, the upload; uncommitted to a kit: the next kit carries it). Sprites
+- docs/24: the slave's picture cost (satconv, the upload; not in a kit yet: the next kit carries it). Sprites
   (~129 k cycles a picture) are the slave's largest part.
 - docs/22-23: game V6 (kit `work_claude\game_v6`, built on the owner's PC; its loading screen says V5). Waiting for the
   console: the sound, the title, the intro, the stop report if it freezes.
