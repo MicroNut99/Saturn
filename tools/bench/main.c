@@ -14,6 +14,12 @@ void bench_run(void);
 void bench_frt_start(void);
 
 volatile struct bench_out bench_out __attribute__((used));
+/* V5: one disc a configuration (build.sh EXTRA=-DBENCH_CFG_ID=n, docs/09) */
+#ifndef BENCH_CFG_ID
+#define BENCH_CFG_ID 0
+#endif
+static const char *const bench_cfg = BENCH_CFG_ID == 1 ? "A" : BENCH_CFG_ID == 2 ? "B" : BENCH_CFG_ID == 3 ? "C" :
+	BENCH_CFG_ID == 4 ? "D" : BENCH_CFG_ID == 5 ? "E" : "-";
 static const char *const wins[] = { "W29552.BIN", "W37400.BIN", "W61680.BIN", "W49592.BIN", "W6029.BIN", "W43135.BIN",
 	"W53648.BIN", "W24315.BIN", "W33362.BIN", "W16264.BIN", "W3704.BIN", "W15957.BIN" };
 #define NWIN ((int)(sizeof wins / sizeof wins[0]))
@@ -52,6 +58,9 @@ static void bench_one(int k)
 	bw_io = (const uint32_t *)p; bw_nio = nio; p += 4 * nio;
 	for (uint32_t i = 0; i < 0x110000; i += 4) *(uint32_t *)(V33MEM_NC + i) = *(const uint32_t *)(p + i);
 	const uint8_t *end = p + 0x110000;
+#ifdef V33_EPAGE
+	for (uint32_t i = 0; i < V33_HWSIZE; i += 4) *(uint32_t *)(v33_e + i) = *(const uint32_t *)(p + V33_HWLO + i);
+#endif
 	purge_cache();
 	bw_iirq = bw_iio = bw_bad = 0;
 	v33_icount = 0; v33_stop_at = stop; v33_irq_at = nirq ? bw_irq[0] : 0xffffffffu;
@@ -124,7 +133,7 @@ void jo_main(void)
 	if (ramok != 4) { jo_printf(0, 27, "NO WORKING 4 MB RAM CART: STOPPED"); jo_core_run(); return; }
 	bench_out.magic = 0x42454e43; bench_out.done = 0; bench_out.nwin = NWIN;
 	v33_tables();
-	jo_printf(0, 0, "R-TYPE LEO SATURN - TIMING V4");
+	jo_printf(0, 0, "RTYPE LEO SATURN TIMING V5 %s", bench_cfg);
 	jo_printf(0, 1, "SH-2 CYCLES: BUSIEST FRAME / MEAN");
 	for (int k = 0; k < NWIN; k++) {
 		bench_one(k);
