@@ -65,13 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 13:15)
+## Pick up here (4 Dec 2026, 14:05)
 
-- docs/22: V4 on the console, game V5 (kit `work_claude\game_v5`, built on the owner's PC). Waiting for the console:
-  the sound (the 68000's idle loop), the title, the intro, and the stop report page if it freezes.
-- The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN; gfx_all = gfxuse2 + gfx_cs +
-  gfx_at). The build's data folder: `rtwork/gamecd5`; the hot list `rtwork/sat/hot_v5.txt`; run.sh takes `GAMECD`,
-  `HOTLIST`, `TRACKS`, `YMIR_*`.
-- Memory: the cart's cold code ends 0x025A6778 (G.BIN at 0x025B0000), G.BIN ends 0x027EFD54 (hash keys 0x027F8000);
-  RAM-H ~11 KB free; VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x65000-0x7FBxx G2.BIN.
-- Next: the console's answers; the 59 intro instructions on the core (`rtwork/ghost/cov5.pcs`) into the coverage.
+- docs/22-23: game V6 (kit `work_claude\game_v6`, built on the owner's PC; its loading screen says V5). Waiting for the
+  console: the sound, the title, the intro, the stop report if it freezes.
+- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd5 HOTLIST=rtwork/sat/hot_v5.txt`
+  (`TRACKS=` the test tones for Ymir); the PC check `tools/game/ghost_build.sh <roms> <cover> <out>`, logs `glog2`
+  (step 1), `glog3`, `glog4` (`NOPOKE=1`).
+- The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN).
+- Memory: the cart is full (cold 0x025B67C8, G.BIN 0x025B8000-0x027F7D54, hash keys 0x027F8000); RAM-H ~11 KB free;
+  VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x30000-0x3FFFF free, 0x65000- G2.BIN; VDP1 VRAM 0x70800- free.

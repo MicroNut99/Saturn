@@ -40,7 +40,7 @@ void gm_pad_frame(void);
 uint16_t gm_dsw(void);
 
 #define GM_V33 0x00200000u
-#define GM_G_AT 0x025B0000u
+#define GM_G_AT 0x025B8000u
 /* satconv's hash table in the cart after the graphics; what each map name was made from (4 layers x 2 maps x 16 KB)
    in the V33's memory where R-Type Leo has nothing: C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in
    RAM-H) */

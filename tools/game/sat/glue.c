@@ -72,14 +72,14 @@ static int is_call(void)
 	return 0;
 }
 #ifdef GM_FBLOG                               /* (a test: where the fallback is entered, how often and how long - docs/22) */
-struct fbl { uint32_t a, n, ins; } gm_fbl[1024];
+struct fbl { uint32_t a, n, ins; } gm_fbl[256];
 #endif
 void v33_fallback(uint32_t linear)
 {
 	(void)linear;
 #ifdef GM_FBLOG
-	uint32_t fa = (uint32_t)v33.s[PS] << 16 | v33.ip, f0 = gm_fallbacks; int fi = (int)((fa * 2654435761u) >> 22), fk = 0;
-	while (gm_fbl[fi].n && gm_fbl[fi].a != fa && ++fk < 1024) fi = (fi + 1) & 1023;
+	uint32_t fa = (uint32_t)v33.s[PS] << 16 | v33.ip, f0 = gm_fallbacks; int fi = (int)((fa * 2654435761u) >> 24), fk = 0;
+	while (gm_fbl[fi].n && gm_fbl[fi].a != fa && ++fk < 256) fi = (fi + 1) & 255;
 #endif
 	WHERE(2); gm_fb_from = (uint32_t)v33.s[PS] << 16 | v33.ip;
 	int call = is_call();

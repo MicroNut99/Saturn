@@ -208,7 +208,7 @@ static void snapshot(void)
 // the pokes of play_inputs.lua (made by MAME at a frame's end, before that frame's vblank interrupt)
 static void pokes(u32 fr)
 {
-	if (fr <= 1200) return;
+	if (fr <= 1200 || getenv("NOPOKE")) return;   // (NOPOKE=1: a log of another play, without play_inputs' cheats)
 	bus.mem[0xe229a] = 6; bus.mem[0xe286a] = 0x60; bus.mem[0xe27fd] = 0x80; bus.mem[0xe2855] = 0x38;
 }
 
