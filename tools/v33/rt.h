@@ -86,9 +86,17 @@ static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) { return v33_mem[a ^ 1]; }
 /* (0xC0000-0xFFFEF is plain memory to the game's bus as the checker has it - VRAM, the work RAM, page F's sprite RAM,
    palette and registers: the picture reads them from here at the end of a frame; below is ROM, above the reset code) */
+#ifdef V33_WCHECK
 static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
 	if (__builtin_expect(a - 0xc0000 < 0x3fff0, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
 }
+#define V33_WOK(a) ((a) - 0xc0000 < 0x3ffee)
+#else
+/* (no test: the game writes only its RAM - none of the 12 windows writes outside 0xC0000-0xFFFEF, docs/11; the PC
+   checker's bus still ignores such a write, so a translation that made one would show there) */
+static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) { v33_mem[a ^ 1] = d; }
+#define V33_WOK(a) 1
+#endif
 /* an address is a segment's base + a 16-bit offset, so below 0x110000: the block has the first 64 KB again after its
    1 MB (the ROM: never written), and an address needs no wrapping to 1 MB to be read. A write past 1 MB goes to
    v33_wb_slow(), which wraps it. */
@@ -98,7 +106,7 @@ static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
 	return (uint16_t)(v33_mem[a - 1] | (v33_mem[(a + 1) ^ 1] << 8));
 }
 static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
-	if (__builtin_expect(!(a & 1) && a - 0xc0000 < 0x3ffee, 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
+	if (__builtin_expect(!(a & 1) && V33_WOK(a), 1)) { *(uint16_t *)(v33_mem + a) = d; return; }
 	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
 }
 #endif
@@ -106,8 +114,14 @@ static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 #define V33_WRAP(a) ((a) & 0xfffff)
 uint8_t rb(uint32_t a);
 void wb(uint32_t a, uint8_t d);
-static inline uint16_t rw(uint32_t a) { return (uint16_t)(rb(a & 0xfffff) | (rb((a + 1) & 0xfffff) << 8)); }
-static inline void ww(uint32_t a, uint16_t d) { wb(a & 0xfffff, (uint8_t)d); wb((a + 1) & 0xfffff, (uint8_t)(d >> 8)); }
+#ifdef V33_STATS                               /* (the PC checker: how often a word is odd, a write outside the RAM) */
+extern unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd;
+#define V33_ST(x) (x++)
+#else
+#define V33_ST(x) ((void)0)
+#endif
+static inline uint16_t rw(uint32_t a) { V33_ST(v33_st_rw); if (a & 1) V33_ST(v33_st_rw_odd); return (uint16_t)(rb(a & 0xfffff) | (rb((a + 1) & 0xfffff) << 8)); }
+static inline void ww(uint32_t a, uint16_t d) { V33_ST(v33_st_ww); if (a & 1) V33_ST(v33_st_ww_odd); wb(a & 0xfffff, (uint8_t)d); wb((a + 1) & 0xfffff, (uint8_t)(d >> 8)); }
 #endif
 uint16_t io_rw(uint32_t p);
 uint8_t io_rb(uint32_t p);
@@ -117,8 +131,15 @@ void v33_fallback(uint32_t linear);  /* an instruction the translator does not d
 
 
 /* the byte registers: AL AH CL CH DL DH BL BH = 0..7 (macros: a block's local copies of the state are used) */
+#if defined(V33_SAT) && defined(V33_HYBRID) && !defined(V33_SB_MASK)
+/* (the SH-2 is big-endian and the registers are 32-bit fields in the global struct, the high half zero: a byte
+   register is the field's byte 3 or 2, read and written alone - docs/11) */
+#define GB(i) (((const uint8_t *)&m_w[(i) >> 1])[3 - ((i) & 1)])
+#define SB(i, v) do { ((uint8_t *)&m_w[(i) >> 1])[3 - ((i) & 1)] = (uint8_t)(v); } while (0)
+#else
 #define GB(i) (((i) & 1) ? (uint8_t)(m_w[(i) >> 1] >> 8) : (uint8_t)m_w[(i) >> 1])
 #define SB(i, v) do { uint8_t sb_v_ = (uint8_t)(v); if ((i) & 1) m_w[(i) >> 1] = (uint16_t)((m_w[(i) >> 1] & 0x00ff) | (sb_v_ << 8)); else m_w[(i) >> 1] = (uint16_t)((m_w[(i) >> 1] & 0xff00) | sb_v_); } while (0)
+#endif
 
 #define CF (m_CarryVal != 0)
 #define SF (m_SignVal < 0)
@@ -282,6 +303,18 @@ void v33_nest(uint16_t sp_level);
 #endif
 #define V33_IRQ_POINT(ps, ip) do { if (m_no_interrupt) m_no_interrupt = 0; \
 	else if (v33_irq_pending()) { m_ip = (ip); BLOCK_STORE_IRQ; v33_irq(); if (v33_unwind) return; BLOCK_LOAD; } } while (0)
+
+/* hand-written functions (nat/, docs/11): the same work as the translation, with the registers in locals and no
+   flags. At an interrupt point, or near the checker's window end, a hand-written function hands over to the
+   translation (<name>_x, entered with v33_resume at a block where no flag is live), which goes on exactly. */
+#ifdef V33_ICOUNT
+#define NAT_COUNT(n) (v33_icount += (n))
+#define NAT_NEAR_STOP(n) (v33_icount + (n) >= v33_stop_at)
+#else
+#define NAT_COUNT(n) ((void)0)
+#define NAT_NEAR_STOP(n) 0
+#endif
+#define NAT_BUSY(n) (m_no_interrupt || v33_irq_pending() || NAT_NEAR_STOP(n))
 
 #define PUSH(v) { m_w[SP] = (uint16_t)(m_w[SP] - 2); ww(V33_SSB + m_w[SP], (uint16_t)(v)); }
 #define POPV(var) { m_w[SP] = (uint16_t)(m_w[SP] + 2); var = rw(V33_SSB + ((m_w[SP] - 2) & 0xffff)); }

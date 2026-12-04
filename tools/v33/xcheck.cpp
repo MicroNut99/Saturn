@@ -78,7 +78,9 @@ static long n_fallback = 0;
 
 extern "C" {
 uint8_t rb(uint32_t a) { return bus.read_byte(a); }
-void wb(uint32_t a, uint8_t d) { bus.write_byte(a, d); }
+unsigned long v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out;
+void wb(uint32_t a, uint8_t d) { v33_st_wb++; if ((a & 0xfffff) < 0xc0000 || (a & 0xfffff) >= 0xffff0 || a >= 0x100000) v33_st_wb_out++; bus.write_byte(a, d); }
+static struct st_print { ~st_print() { if (getenv("STATS")) fprintf(stderr, "stats: rw %lu (odd %lu), ww %lu (odd %lu), byte writes %lu (outside the RAM %lu)\n", v33_st_rw, v33_st_rw_odd, v33_st_ww, v33_st_ww_odd, v33_st_wb, v33_st_wb_out); } } st_print_;
 uint16_t io_rw(uint32_t p) { return bus.io_rw(p); }
 uint8_t io_rb(uint32_t p) { return bus.io_rb(p); }
 void io_ww(uint32_t p, uint16_t d) { bus.io_ww(p, d); }

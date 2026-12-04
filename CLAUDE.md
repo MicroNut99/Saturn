@@ -39,6 +39,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    docs/09: a cache miss costs ~10 (RAM-H), ~60 (RAM-L), ~107 (cart) cycles; timing build V5 (five placements).
    docs/10: V5's results; a console model in Ymir (`tools/ymir/ymir_fetch.patch`, `YMIR_T`, `bench_run.sh`) within
    5-14 % of the console - use it instead of a disc for each placement. All code in RAM-H: 1.09 M cycles at worst.
+   docs/11: hand-written functions (`tools/v33/nat/`, `xlat.py --native`; the translation `<name>_x` takes over at
+   interrupt points and jumps out); byte registers, no write test. 1.05 M cycles at worst in the model.
 3. The picture on the PC, drawn the Saturn's way (VDP2 planes, VDP1 sprites), equal to MAME.
 4. The first Saturn build: Ymir, then the console.
 5. The sound (CD audio music, PCM effects on the SCSP), the menu, the save.

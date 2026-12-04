@@ -428,6 +428,8 @@ def main():
     rom = Rom(a[0]); out = a[1]; pre = a[2]; blocks = '--blocks' in a
     global IDLE
     IDLE = None
+    if '--native' in a: NATIVE.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--native') + 1]) if l.strip())   # functions written by hand (nat/, docs/11)
+    if '--local' in a: LOCALF.update(l.split()[-1].lstrip('_') for l in open(a[a.index('--local') + 1]) if l.strip())   # functions whose registers live in the function (docs/11)
     FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
     RET_ALL[0] = '--ret-all' in a     # every flag live after a return (docs/03-04's rule)
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
@@ -478,6 +480,13 @@ RET_ALL = [False]
 KILL = [None]
 NO_INLINE = [True]; INLINE_BLOCKS = 12; INLINE_INS = 48
 FUNCS_ONLY = [False]
+LOCALF = set()
+NATIVE = set()
+_U = ['#undef m_w', '#undef m_s', '#undef LDW', '#undef LDS', '#undef STW', '#undef STS']
+LOC_ON = ['#ifdef V33_HYBRID'] + _U + ['#define m_w lw', '#define m_s ls', '#define LDW(i) (lw[i] = G->w[i])',
+          '#define LDS(i) (ls[i] = G->s[i])', '#define STW(i) (G->w[i] = lw[i])', '#define STS(i) (G->s[i] = ls[i])', '#endif']
+LOC_OFF = ['#ifdef V33_HYBRID'] + _U + ['#define m_w (G->w)', '#define m_s (G->s)', '#define LDW(i) do { } while (0)',
+           '#define LDS(i) do { } while (0)', '#define STW(i) do { } while (0)', '#define STS(i) do { } while (0)', '#endif']
 CNAME = {'C': r'v33\.CarryVal', 'O': r'v33\.OverVal', 'A': r'v33\.AuxVal', 'S': r'v33\.SignVal', 'Z': r'v33\.ZeroVal', 'P': r'v33\.ParityVal',
          'TF': r'v33\.TF', 'IF': r'v33\.IF', 'DF': r'v33\.DF', 'MF': r'v33\.MF', 'NI': r'v33\.no_int', 'ip': r'v33\.ip'}   # (rt.h's names, expanded)
 def expand(bodies):
@@ -486,7 +495,9 @@ def expand(bodies):
         f.write('#include "rt.h"\n')
         for i, b in enumerate(bodies): f.write('@@%d@@ %s\n' % (i, b))
         name = f.name
-    out = subprocess.run(['gcc', '-E', '-P', '-I', here, name], capture_output=True, text=True).stdout
+    # (expanded with the registers in the local copy, so each function's register uses are seen: V33_HYBRID's
+    # functions get LDW / STW too, which are nothing there; --local functions use them, docs/11)
+    out = subprocess.run(['gcc', '-E', '-P', '-DV33_LOCALREGS', '-I', here, name], capture_output=True, text=True).stdout
     os.unlink(name)
     res = {}
     for l in out.split('\n'):
@@ -875,7 +886,10 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
             if b == IDLE: needl |= allw - md_in[b]
         if inl: needl |= allw
         ent = ' '.join(ld(v) for v in order if v == 'ip' or (v in FLAGS and v in needl) or v not in FLAGS)
-        out = out_pre + ['static void %s(void) { BLOCK_DECL;' % nm_f(f),
+        if nm_f(f) in LOCALF:     # (its registers in its local copy, loaded and stored at its edges: rt.h V33_LOC_ON)
+            out_pre = out_pre + LOC_ON
+        nat = nm_f(f) in NATIVE     # (written by hand in nat/<name>.c: the translation stays as <name>_x, docs/11)
+        out = out_pre + ['static void %s%s(void) { BLOCK_DECL;' % (nm_f(f), '_x' if nat else ''),
                '  if (__builtin_expect(v33_resume, 0)) { BLOCK_LOAD; v33_resume = 0; switch (((uint32_t)m_s[PS] << 16) | m_ip) { %s default: V33_EXIT(); } }' % cases,
                '  %s goto %s;' % (ent, lab(f))]
         for b in region: res.setdefault(b, f)
@@ -947,6 +961,11 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
                     out.append('  if (m_s[PS] == 0x%04x && m_ip == 0x%04x) { %s }%s V33_EXIT();' % (fall[0], fall[1], go(fall),
                                ''.join(' if (m_s[PS] == 0x%04x && m_ip == 0x%04x) goto %s;' % (t[0], t[1], lab(t)) for t in alts)))
         out.append('}')
+        if nat: out += ['#include "nat/%s.c"' % nm_f(f)]
+        if nm_f(f) in LOCALF:     # its registers in local arrays (gcc keeps them in registers: constant indices only)
+            out[len(out_pre)] = out[len(out_pre)].replace('{ BLOCK_DECL;', '{ BLOCK_DECL; uint32_t lw[8], ls[4];', 1)
+            out += LOC_OFF
+
         o.write('\n'.join(out) + '\n')
         nf += 1; nblk += len(region)
     o.write('#if !defined(V33_FULLCOPY) && !defined(V33_GLOBAL)\n#undef BLOCK_LOAD\n#undef BLOCK_STORE\n#undef BLOCK_STORE_IRQ\n#define BLOCK_LOAD do { v33 = *G; } while (0)\n#define BLOCK_STORE do { *G = v33; } while (0)\n#define BLOCK_STORE_IRQ BLOCK_STORE\n#endif\n')
