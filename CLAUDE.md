@@ -65,8 +65,10 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 14:05)
+## Pick up here (4 Dec 2026, 16:30)
 
+- docs/24: the slave's picture cost (satconv, the upload; uncommitted to a kit: the next kit carries it). Sprites
+  (~129 k cycles a picture) are the slave's largest part.
 - docs/22-23: game V6 (kit `work_claude\game_v6`, built on the owner's PC; its loading screen says V5). Waiting for the
   console: the sound, the title, the intro, the stop report if it freezes.
 - Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd5 HOTLIST=rtwork/sat/hot_v5.txt`

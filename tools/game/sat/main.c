@@ -127,19 +127,12 @@ static void upload(void)
 	     without the cache costs ~60 cycles a word, 60 k a picture) */
 	  for (uint32_t a = (uint32_t)V33MEMC + 0xf8800; a < (uint32_t)V33MEMC + 0xf9000; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
 	  const uint16_t *pal = (const uint16_t *)(V33MEMC + 0xf8800);
-	  static uint16_t sh[1024]; static int sh_ok;              /* (colour RAM written only where it changed: a B-bus write is slow) */
-	  for (int i = 0; i < 1024; i++) { uint16_t v = (uint16_t)(pal[i] & 0x7fff); if (v != sh[i] || !sh_ok) { sh[i] = v; VDP2_CRAM[i] = v; } }
-	  sh_ok = 1;
+	  for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = (uint16_t)(pal[i] & 0x7fff);
 	  *(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] & 0x7fff); }
 	for (int n = 0; n < 2; n++) {
 		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
 		const struct sc_layer *ly = &o->nbg[n];
-		static uint32_t lsh[2][SC_LINES][2];                  /* (the tables as written: a line changed is written, docs/24) */
-		for (int k = 0; k < SC_LINES; k++) {
-			uint32_t a = (uint32_t)(ly->line[k].x & 1023) << 16, b = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16;
-			if (a != lsh[n][k][0] || gm_vdp1_dirty) { lsh[n][k][0] = a; lt[2 * k] = a; }
-			if (b != lsh[n][k][1] || gm_vdp1_dirty) { lsh[n][k][1] = b; lt[2 * k + 1] = b; }
-		}
+		for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
 	}
 	{
 #define MP4(i) ((uint16_t)((i) | (i) << 8))
