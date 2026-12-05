@@ -30,7 +30,7 @@
 
 volatile uint32_t gm_stat[16] __attribute__((used));
 #ifdef SPRPROF
-volatile uint32_t gm_sprprof[11] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
+volatile uint32_t gm_sprprof[16] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
 #endif    /* (figures for Ymir's runner and the screen) */
 
 /* ---- interrupts (the master's) */
@@ -120,26 +120,64 @@ static void vdp_init(void)
 static struct sc_out SC;
 static struct sc_in IN;
 volatile int gm_vdp1_dirty = 1;               /* (menu.c: its own commands were drawn in the list) */
+#ifdef SPRPROF
+static uint16_t up_t[4];
+#endif
+#ifdef SPRPROF
+extern volatile uint32_t gm_sprprof[16];
+#endif
+static uint16_t frt(void);
 static void upload(void)
 {
+#ifdef SPRPROF
+	up_t[0] = frt();
+#endif
 	struct sc_out *o = &SC;
 	/* the colours as they are now, at the blank after the next frame: MAME shows a frame's pens with the palette after
 	   the frame that follows (tools/pic/m92ref.cpp's rule - the intro's glow, written black and bright in turn each
 	   frame, stays black; the title's colour cycle in step) */
+	/* (not written since the last upload - the master's count of its palette writes, read first, past the cache: the
+	   colours as they are, nothing to do; docs/28) */
+	static uint32_t pg_last; static int pg_ok;
+	extern volatile uint32_t gm_pgen;
+	uint32_t pg = *(volatile uint32_t *)NC(&gm_pgen);
+#ifdef GM_PGEN
+	static uint8_t pg_n;                   /* (and every 32nd picture anyway: a writer the list lacks set right in ~0.5 s) */
+#ifdef UPCHECK
+	if (pg == pg_last && pg_ok) { const uint16_t *pal = (const uint16_t *)(V33MEMC + 0xf8800);
+	  for (uint32_t a = (uint32_t)V33MEMC + 0xf8800; a < (uint32_t)V33MEMC + 0xf9000; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
+	  for (int i = 0; i < 1024; i++) if (VDP2_CRAM[i] != (uint16_t)(pal[i] & 0x7fff)) { gm_sprprof[15] += 0x10000; break; } }
+#endif
+	if (pg != pg_last || !pg_ok || gm_vdp1_dirty || !(++pg_n & 31))
+#endif
 	{ /* (its 128 cache lines purged one by one - the associative purge area - then read through the cache: a read
 	     without the cache costs ~60 cycles a word, 60 k a picture) */
+	  pg_last = pg; pg_ok = 1;
 	  for (uint32_t a = (uint32_t)V33MEMC + 0xf8800; a < (uint32_t)V33MEMC + 0xf9000; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
 	  const uint16_t *pal = (const uint16_t *)(V33MEMC + 0xf8800);
 	  for (int i = 0; i < 1024; i++) VDP2_CRAM[i] = (uint16_t)(pal[i] & 0x7fff);
 	  *(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] & 0x7fff); }
+#ifdef SPRPROF
+	up_t[1] = frt();
+#endif
+	/* (a layer's lines as at the last picture - satconv's lchg, its raster parts the same: nothing below written; docs/28) */
 	for (int n = 0; n < 2; n++) {
 		volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0));
 		const struct sc_layer *ly = &o->nbg[n];
+#ifdef UPCHECK                                  /* (a test: the skipped tables read back and compared - gm_sprprof[15]) */
+		if (!ly->lchg) { for (int k = 0; k < SC_LINES; k++) if (lt[2 * k] != (uint32_t)(ly->line[k].x & 1023) << 16 || lt[2 * k + 1] != (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16) gm_sprprof[15]++; continue; }
+#else
+		if (!ly->lchg) continue;
+#endif
 		for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
 	}
+#ifdef SPRPROF
+	up_t[2] = frt();
+#endif
 	{
 #define MP4(i) ((uint16_t)((i) | (i) << 8))
 		const struct sc_layer *ly = &o->nbg[2];
+		if (ly->lchg) {
 		int k0 = 0; while (k0 < SC_LINES - 1 && !ly->line[k0].on) k0++;
 		uint16_t x0 = (uint16_t)(ly->line[k0].x & 511), y0 = (uint16_t)((ly->line[k0].y - k0) & 511), m0 = MP4(MAP_INDEX(2, ly->line[k0].map));
 		int split = 0; uint16_t x1 = 0, y1 = 0, m1 = 0;
@@ -150,15 +188,18 @@ static void upload(void)
 		*(volatile uint16_t *)NC(&nbg2_x[0]) = x0; *(volatile uint16_t *)NC(&nbg2_y[0]) = y0; *(volatile uint16_t *)NC(&nbg2_mp[0]) = m0;
 		*(volatile uint16_t *)NC(&nbg2_x[1]) = x1; *(volatile uint16_t *)NC(&nbg2_y[1]) = y1; *(volatile uint16_t *)NC(&nbg2_mp[1]) = m1;
 		*(volatile int *)NC(&nbg2_split) = split;
+		}
 		const struct sc_layer *l3 = &o->nbg[3];
+		if (l3->lchg) {
 		int k3 = 0; while (k3 < SC_LINES - 1 && !l3->line[k3].on) k3++;
 		VDP2_REG(0x094) = (uint16_t)(l3->line[k3].x & 511); VDP2_REG(0x096) = (uint16_t)((l3->line[k3].y - k3) & 511);
 		VDP2_REG(0x04C) = MP4(MAP_INDEX(3, l3->line[k3].map)); VDP2_REG(0x04E) = MP4(MAP_INDEX(3, l3->line[k3].map));
+		}
 	}
 	/* the layers' lines the M92 had off (a playfield disabled for a raster part or a whole frame - the title's PF2):
 	   a layer with none on is switched off (BGON); one with some off is hidden on those lines by a line window (two
 	   windows: up to two such patterns a picture) */
-	{
+	if (o->nbg[0].lchg || o->nbg[1].lchg || o->nbg[2].lchg || o->nbg[3].lchg) {
 		static uint8_t wpat[2][SC_LINES], wvalid[2];
 		uint16_t bgon = 0x0800, wctl[4] = { 0, 0, 0, 0 }; int used = 0, wl[2] = { -1, -1 };
 		for (int n = 0; n < 4; n++) {
@@ -184,6 +225,9 @@ static void upload(void)
 	}
 	/* (a slot that held a sprite command keeps its constant words - link, mode, size: not written again unless the menu
 	   or the stop report drew over the list, gm_vdp1_dirty; docs/24) */
+#ifdef SPRPROF
+	up_t[3] = frt();
+#endif
 	static int cmax;
 	if (gm_vdp1_dirty) { cmax = 0; gm_vdp1_dirty = 0; }
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
@@ -277,6 +321,9 @@ static void slave_main(void)
 		SWHERE(4);
 		upload();
 		uint16_t t3 = frt();
+#ifdef SPRPROF
+		gm_sprprof[11] += (uint16_t)(up_t[1] - up_t[0]); gm_sprprof[12] += (uint16_t)(up_t[2] - up_t[1]); gm_sprprof[13] += (uint16_t)(up_t[3] - up_t[2]); gm_sprprof[14] += (uint16_t)(t3 - up_t[3]);
+#endif
 		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;

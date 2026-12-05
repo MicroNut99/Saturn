@@ -54,6 +54,8 @@ struct sc_layer {
 	                                      reference counts instead of by the frame that used them; all four layers
 	                                      have them or none) */
 	struct sc_line line[SC_LINES];
+	int lchg;                          /* (line[] not as at the last picture: docs/28) */
+	int lnp; int16_t lpart[8][5];
 	/* (with src: each map row's last look - the columns shown, the base and two checksums of their entries; a row
 	   whose look is the same is not gone through again) */
 	uint32_t sig[SC_MAPS][64][3];

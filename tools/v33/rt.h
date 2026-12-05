@@ -67,8 +67,9 @@ static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) {
 	return V33_INE(a) ? v33_e[(a - V33_HWLO) ^ 1] : v33_mem[a ^ 1];
 }
 #ifdef V33_VGEN
-extern volatile uint32_t gm_vgen[256];        /* (the M92's VRAM written: docs/27) */
-#define V33_VBUMP(a) do { if ((uint32_t)(a) - 0xd0000 < 0x10000) gm_vgen[((uint32_t)(a) - 0xd0000) >> 8]++; } while (0)
+extern volatile uint32_t gm_vgen[256], gm_pgen;   /* (the M92's VRAM, its palette written: docs/27, 28) */
+#define V33_VBUMP(a) do { if ((uint32_t)(a) - 0xd0000 < 0x10000) gm_vgen[((uint32_t)(a) - 0xd0000) >> 8]++; \
+                          else if ((uint32_t)(a) - 0xf8800 < 0x800) gm_pgen++; } while (0)
 #else
 #define V33_VBUMP(a) do { } while (0)
 #endif

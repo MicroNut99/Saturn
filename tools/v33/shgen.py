@@ -412,6 +412,16 @@ class Gen:
         """a write of src (not r0, r1) at r0 (kept)"""
         self.wr_mem1(base, w, src)
         if getattr(self, 'vsite', False): self.vbump(base)
+        if getattr(self, 'psite', False): self.pbump(base)
+    def pbump(self, base):
+        """after a write by an instruction that writes the palette (--psites, docs/28): gm_pgen raised if it fell in
+        0xF8800-0xF8FFF; r0 and the flags kept"""
+        a = self.a; skip = a.new('p')
+        a.I('stc.l\tsr,@-r15', 'mov.l\tr1,@-r15', 'mov.l\tr2,@-r15', 'mov\tr0,r2', 'add\t%s,r2' % base)
+        a.lit('r1', '_v33_mem+0xf8800'); a.I('sub\tr1,r2'); a.lit('r1', 0x800); a.I('cmp/hs\tr1,r2'); a.br('bt', skip)
+        a.lit('r1', '_gm_pgen'); a.I('mov.l\t@r1,r2', 'add\t#1,r2', 'mov.l\tr2,@r1')
+        a.lab(skip)
+        a.I('mov.l\t@r15+,r2', 'mov.l\t@r15+,r1', 'ldc.l\t@r15+,sr')
     def vbump(self, base):
         """after a write by an instruction that writes the M92's VRAM (--vsites, docs/27): the write's 256-byte row's count
         in gm_vgen[] raised, after the write (the slave reads the count before the row). r0 (the address) and the flags kept."""
@@ -524,6 +534,7 @@ class Gen:
         flags from a compare here - returns the branch to take ('bt'/'bf') then, else None"""
         a = self.a; kind = ir[0]; self.ea_par = None
         self.vsite = (((k[0] << 4) + k[1]) & 0xfffff) in self.vsites
+        self.psite = (((k[0] << 4) + k[1]) & 0xfffff) in self.psites
         if kind == 'nop': return None
         if kind == 'mov':
             w, dst, src = ir[1], ir[2], ir[3]
@@ -1382,6 +1393,8 @@ def main():
     # --vsites <list>: the instructions that write the M92's VRAM (MAME's runs, rtwork/vsites; first field a linear
     # address in hex) - their writes raise gm_vgen[] (docs/27)
     g.vsites = set(int(l.split()[0], 16) for l in open(a[a.index('--vsites') + 1]) if l.strip()) if '--vsites' in a else set()
+    # --psites <list>: the instructions that write the palette (0xF8800-0xF8FFF): they raise gm_pgen (docs/28)
+    g.psites = set(int(l.split()[0], 16) for l in open(a[a.index('--psites') + 1]) if l.strip()) if '--psites' in a else set()
     fi = an['fi']
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return '.L%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])

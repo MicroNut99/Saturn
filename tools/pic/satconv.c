@@ -195,6 +195,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
 	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
 	ly->non = 0;
+	int16_t cur[8][5]; int np = 0;     /* (the parts that set the lines: the same as last time - the lines are; docs/28) */
 	for (int s = 0; s < in->nseg; s++) {
 		const struct sc_seg *sg = &in->seg[s];
 		uint16_t mc = sg->ports[12 + L];
@@ -211,6 +212,8 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		if (k1 > SC_LINES - 1) k1 = SC_LINES - 1;
 		if (k0 > k1) continue;
 		int x = (80 - 2 * L + scrollx) & 511, y = (k0 + 8 + 128 + scrolly) & 511, y0 = y;
+		if (np < 8) { int16_t *q = cur[np++]; q[0] = (int16_t)k0; q[1] = (int16_t)k1; q[2] = (int16_t)m; q[3] = (int16_t)x; q[4] = (int16_t)y; }
+		else np = 9;
 		for (struct sc_line *ln = &ly->line[k0], *le = &ly->line[k1]; ln <= le; ln++) {
 			ly->non += !ln->on; ln->on = 1; ln->map = (uint8_t)m; ln->x = (int16_t)x; ln->y = (int16_t)y;
 			y = (y + 1) & 511;
@@ -219,6 +222,8 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		int c0 = x >> 3;
 		xm[m] = xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;
 	}
+	{ int same = np <= 8 && np == ly->lnp; for (int i = 0; i < np && same; i++) for (int j = 0; j < 5 && same; j++) same = cur[i][j] == ly->lpart[i][j];
+	  ly->lchg = !same; ly->lnp = np; for (int i = 0; i < np && i < 8; i++) for (int j = 0; j < 5; j++) ly->lpart[i][j] = cur[i][j]; }
 	const volatile uint32_t *vgen = in->vgen && !vgen_off ? in->vgen : 0;
 	static uint8_t vrr_a[4]; int vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);   /* (the row read anyway this time) */
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
