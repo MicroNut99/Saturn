@@ -94,12 +94,31 @@ V33 PS:IP 0000:62FF is where a far call to 3000:D50F returns, in an object's sta
 3000:D42F, an `lret` that MAME's attract mode runs too. The master was in the translated program with no wait loop
 and no interrupt taken for 3 s. Ymir does not stop there, nor with its memory slowed 3, 6 and 12 times.
 
-**A fault found while reading for it, not shown to be its cause:** the game build passes `--exit-dead` to the
-translator (docs/12): on a way out to code the traces never ran, no flag is stored. That rule is from before the
-build had a fallback. Now MAME's core runs that code, with whatever flags the V33's state last held - a conditional
-jump met first there can go the wrong way. With every flag kept at such exits the code is 13 KB larger in RAM-H and
-38 KB in the cart (`shgen.py` without the switch: 643,400 / 1,482,360 bytes against 630,432 / 1,444,404); neither has
-the room (11.6 KB, 8 KB). Open: the flags the untranslated code reads first, found by decoding it, kept alone.
+**A fault found while reading for it - not its cause, cured all the same.** The game build passes `--exit-dead` to
+the translator (docs/12): on a way out to code the traces never ran, no flag was stored. That rule is from before the
+build had a fallback. Now MAME's core runs that code, on whatever flags the V33's state last held.
+
+- Every flag kept at such ways out: + 13 KB in RAM-H, + 38 KB in the cart (643,400 / 1,482,360 bytes against 630,432 /
+  1,444,404). Neither has the room (11.6 KB, 8 KB).
+- **`xlat.py` now reads that code** (it is decoded, not translated: up to 24 instructions from each way out, as blocks
+  of one instruction in the liveness) and keeps the flags it reads before it writes them. At a return, an indirect
+  jump, or past the 24: every flag. 763 such ways out; flags live on 222 (86 of them a flag or two the unseen code
+  really reads, the rest a return or the limit); + 1.3 KB in RAM-H, + 4.1 KB in the cart. `--exit-dead-old`: the rule
+  as it was.
+- The PC check over all six MAME logs is as before: every interrupt, 0 vectors off, the transient raster states as
+  docs/23 has them (`glog2` 27, `glog3` 0, `glog4` 1; `glog7` 4, `glog5` 36, `glog6` 34).
+- It is not the stop's cause: the code on that path (3000:D3FF-D42F, "the nearer player is player 2") starts with a
+  `cmp`, and MAME's attract mode runs it 76 times.
+
+Two limits of the PC check, found on the way and written down here because both hide what only the console does:
+
+- `ghost` gives each interrupt where MAME took it (`V33_HOST_AT`). The Saturn's own rule - the board's interrupts at
+  the wait loop, or with the next blank when the program is late - is checked only by Ymir's runs. In MAME's logs the
+  blank's interrupt is always taken at the wait loop: **MAME's game is never late; the console's is, in 13 % of its
+  frames.** A blank's interrupt in the middle of the program's frame is a case no log has.
+- The sound board's answer to command 0x20 (sent every 3,401 frames) comes 4-60 lines after it in MAME, in the middle
+  of the frame; here it comes at the next wait loop, or with a late blank. (The MD+FX port's core hung when its answer
+  came in the same clock: its docs/36.) The stop is not at such a command (the last one was 11 s before).
 
 ## 7. Game V13: the checks
 
@@ -110,9 +129,10 @@ the room (11.6 KB, 8 KB). Open: the flags the untranslated code reads first, fou
   RAM-L, COLD.BIN and G.BIN in the cart (87 blocks; none of it is ever written). At the load they are held against
   the build's own (`sums.py` -> SUMS.BIN): "MEMORY RIGHT", or "MEMORY BAD" with the count and the first block, held
   10 s. They are made again for the stop report and for the menu's CREDITS page.
-- **The stop report** has 19 lines now: the master's SH-2 PC and PR at the last blanks (`game.map` of the kit's build
+- **The stop report** has 20 lines now: the master's SH-2 PC and PR at the last blanks (`game.map` of the kit's build
   names the function), MEMORY CHANGED (bit 31: summed; the blocks that differ << 16; the first one's address >> 16),
-  CELL READ BAD, CELL WRITE BAD, LOAD BAD.
+  CELL READ BAD, CELL WRITE BAD, LOAD BAD, STACK LOW (the lowest word of the master's stack ever used: `jo_main`
+  lays a pattern over 0x060FBC00-0x060FFC00; 060FBC00 there is a stack that ran out).
 - **CREDITS** shows `MEMORY <changed> <cell reads bad << 16 | writes bad>` a second after it opens.
 
 MAME writes nothing to the ROM's addresses in the attract mode (a write tap over 22,000 frames); the translated
@@ -139,21 +159,41 @@ program has no write test, so a write there on the console would change the ROM'
 
 - The attract mode with no input, 24,000 Ymir frames in the console model: 21,730 of the program's frames in 22,000
   blanks, 21,166 pictures, the fallback 49,253 instructions, no stop. Converting a picture 173,000 cycles, the upload
-  30,000.
-- The options page, the CREDITS page (MEMORY 00000000 00000000) and the stop report (`STALL_TEST`: 19 lines, MEMORY
-  CHANGED 80000000) seen in Ymir. The timer's handler in Ymir: 9 reads of the blank's flag until the blank is over, 44
+  30,000. The kit's build (with section 6's flags and the stack's pattern), 14,000 frames, through the third demo and
+  back to the title: 11,603 frames in 11,910 blanks, no stop; 0 pixels off MAME at the four frames a snapshot matches.
+- The loading screen (MEMORY RIGHT), the options page, the CREDITS page (MEMORY 00000000 00000000) and the stop
+  report (`STALL_TEST`: 20 lines, MEMORY CHANGED 80000000, STACK LOW 060FF9A8 - 600 bytes of the 16 KB) seen in Ymir. The timer's handler in Ymir: 9 reads of the blank's flag until the blank is over, 44
   until the next one.
 
 Not run again: `SC_VGEN_CHECKALL` and `UPCHECK` (`sp.sh`) - `UPCHECK`'s test of the colours is gone with the kept
 colours; its test of the tables reads the table shown.
 
-## 10. For the console
+## 10. The audit (the owner: "have you audited this project yet?")
+
+Not as a whole before this round: after V10 only what that run showed was gone through. Begun now, the hand-overs
+first - where the translated program gives way to the fallback or to an interrupt, and what the V33's state holds
+there:
+
+- **Done:** the flags on a way out to unseen code (section 6, cured); the dispatcher, the nested dispatcher and the
+  interrupt entry (`rt_run.c`), the fallback and the real-time interrupts (`glue.c`), the board (`m92m.c`), read for
+  what is stored and what is assumed - nothing else found wrong; the two limits of the PC check above; the upload
+  (sections 2-4).
+- **Not yet:** `shgen.py`'s code generation line by line (its returns, calls and resume entries are read; its
+  instruction forms are checked only by `xcheck` in 12 windows and by Ymir's pictures); an indirect jump to a target
+  the traces never saw (its flags are still as at the targets seen); `menu.c`, `save.c`, `snd.c`, `satconv.c` beyond
+  what this round changed; the pack and build tools.
+- **The gap that matters most:** no PC run gives the translated program an interrupt where the console does (a blank
+  in mid-frame). A `ghost` mode that takes MAME's vblank late, at interrupt points of the translation, against MAME's
+  core doing the same, would test it. Not built.
+
+## 11. For the console
 
 1. The loading screen: MEMORY RIGHT, or MEMORY BAD and its numbers.
 2. The status bar: does it still move a line? The sprites against the ground while the screen scrolls.
-3. If it stops: a photograph of the report. If the dots come back: the CREDITS page (START held), its MEMORY line.
+3. If it stops: a photograph of the report (it is drawn twice: the second, a second or two later, has MEMORY CHANGED
+   with its first digit 8). If the dots come back: the CREDITS page (START held), its MEMORY line.
 4. Any time: the CREDITS page - F, P, V and the MEMORY line.
 
-## 11. Kit
+## 12. Kit
 
 V13: `S:\!\Saturn\work_claude\game_v13\`. The loading screen and the report say V13.

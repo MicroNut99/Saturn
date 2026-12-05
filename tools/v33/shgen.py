@@ -1384,6 +1384,7 @@ def main():
     for o in ('--idle', '--ss', '--open'):
         if o in a: xargs += [o, a[a.index(o) + 1]]
     if '--exit-dead' in a: xargs.append('--exit-dead')
+    if '--exit-dead-old' in a: xargs.append('--exit-dead-old')      # (the rule before docs/31: a test)
     sys.argv = ['xlat.py'] + xargs
     xlat.main()
     an = xlat.ANALYSIS[0]

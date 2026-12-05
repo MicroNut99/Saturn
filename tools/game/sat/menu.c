@@ -302,19 +302,19 @@ COLD void gm_report(int who, const uint32_t *v, int n)
 	   same, a cell read back not as written; LOAD BAD - the blocks not as the build's sums had them) */
 	static const char *const nm[] = { "V33 PS:IP", "AT MASTER SLAVE", "M92 FRAMES", "PICTURES", "VBLANKS",
 	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG", "VRAM MISSED", "MASTER PC", "MASTER PC -1", "MASTER PR",
-	                                  "MEMORY CHANGED", "CELL READ BAD", "CELL WRITE BAD", "LOAD BAD" };
+	                                  "MEMORY CHANGED", "CELL READ BAD", "CELL WRITE BAD", "LOAD BAD", "STACK LOW" };
 	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;
 	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
 	cmd = (volatile uint16_t *)VDP1_VRAM + 48;
-	put_box(16, 16, 304, 224);
+	put_box(16, 16, 304, 234);
 	put_text(32, 28, who ? "STOPPED - THE SLAVE CPU" : "STOPPED - THE MASTER CPU", BANK_Y);
 	char b[48];
-	for (int i = 0; i < n && i < 19; i++) {
+	for (int i = 0; i < n && i < 20; i++) {
 		char *p = cat(b, nm[i]);
 		while (p - b < 16) *p++ = ' ';
 		hx(p, v[i], 8);
 		put_text(32, 40 + 9 * i, b, BANK_W);
 	}
-	put_text(32, 213, "R-TYPE LEO V13 - PHOTOGRAPH THIS", BANK_G);
+	put_text(32, 222, "R-TYPE LEO V13 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }

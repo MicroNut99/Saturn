@@ -352,17 +352,18 @@ void gm_report(int who, const uint32_t *v, int n);
 static void report(int who)
 {
 	extern uint32_t gm_v33_psip(void), gm_v33_sp(void); extern uint32_t gm_load_bad;
-	uint32_t v[19] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m) << 16 | (*(volatile uint32_t *)NC(&gm_where_s) & 0xffff),
+	uint32_t low = 0x060FBC00u; while (low < 0x060FFC00u && *(volatile uint32_t *)NC(low) == 0x5AA55AA5u) low += 4;   /* (the master's stack: the lowest word used, jo_main's pattern above it) */
+	uint32_t v[20] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m) << 16 | (*(volatile uint32_t *)NC(&gm_where_s) & 0xffff),
 	                   *(volatile uint32_t *)NC(&gm_frame_no), *(volatile uint32_t *)NC(&gm_stat[1]), *(volatile uint32_t *)NC(&gm_vbl),
 	                   *(volatile uint32_t *)NC(&gm_fallbacks), *(volatile uint32_t *)NC(&gm_fb_from), gm_snd_stat[3],
 	                   *(volatile uint32_t *)NC(&gm_save_stat), gm_v33_sp(), *(volatile uint32_t *)NC(&gm_fb_long),
 	                   (uint32_t)SC.vbad << 16 | (uint32_t)SC.vbad_row,     /* (VRAM rows the write counts missed: docs/27) */
 	                   *(volatile uint32_t *)NC(&gm_mpc[0]), *(volatile uint32_t *)NC(&gm_mpc[1]), *(volatile uint32_t *)NC(&gm_mpr),
-	                   0, *(volatile uint32_t *)NC(&SC.rderr), *(volatile uint32_t *)NC(&SC.wrerr), gm_load_bad };
+	                   0, *(volatile uint32_t *)NC(&SC.rderr), *(volatile uint32_t *)NC(&SC.wrerr), gm_load_bad, low };
 	*(volatile uint8_t *)NC(&pv_pal_on) = 0;   /* (the picture's kept colours not written over the report's) */
-	gm_report(who, v, 19);            /* (drawn first: the sums take a second or two) */
+	gm_report(who, v, 20);            /* (drawn first: the sums take a second or two) */
 	v[15] = gm_mem_check(0) | 0x80000000u;   /* (bit 31: the sums were made) */
-	gm_report(who, v, 19);
+	gm_report(who, v, 20);
 }
 uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff); }   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
@@ -462,6 +463,9 @@ void gm_frame_hook(void) { static uint32_t n;
 void jo_main(void)
 {
 	jo_core_init(JO_COLOR_Black);
+	/* (the master's stack, 0x060FBC00-0x060FFC00 - Jo's link script: a pattern below where it is now; the stop report
+	   shows how far down it has been, docs/31) */
+	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); for (uint32_t a = 0x060FBC00u; a + 256 < sp && a < 0x060FFC00u; a += 4) *(volatile uint32_t *)a = 0x5AA55AA5u; }
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;

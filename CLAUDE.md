@@ -75,7 +75,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   colours last), PF1's group 2 on NBG0 with the special priority bit (the status bar by the line table), NBG2's timer
   split waited for in a loop; and the checks - `SC_VERIFY` (a new cell's source read twice, the cell read back),
   `gm_mem_check` / `sums.py` / SUMS.BIN (64 KB sums of the program, the ROM, COLD.BIN, G.BIN at the load, the stop and
-  the CREDITS page), the master's SH-2 PC and PR on the stop report (`rtwork/kit13/game.map` names the function).
+  the CREDITS page), the master's SH-2 PC and PR and its stack's low mark on the stop report (`rtwork/kit13/game.map`
+  names the function). `xlat.py --exit-dead` now reads the code the traces never ran for the flags it reads (the
+  fallback runs it: 222 of 763 ways out keep flags; `--exit-dead-old` the rule before). docs/31 section 10: **the
+  audit, what is done and what is not** - no PC run gives the program an interrupt in mid-frame, as the console does
+  in 13 % of its frames.
   **Compare Ymir's pictures with MAME's (`tools/ymir/attcmp.py`, snapshots `rtwork/mref/snapa`: 0 pixels where a
   snapshot exists) after any change to the upload.** Waiting for the console: V13 - MEMORY RIGHT / BAD at the load,
   the status bar, the report or the CREDITS page's MEMORY line.

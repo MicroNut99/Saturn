@@ -438,7 +438,8 @@ def main():
     # runs the subroutine (docs/29)
     OPEN.clear()
     if '--open' in a: OPEN.update(tuple(int(v, 16) for v in l.split()[0].split(':')) for l in open(a[a.index('--open') + 1]) if l.strip())
-    EXIT_DEAD[0] = '--exit-dead' in a     # a subroutine entered only by returns: every flag live after its return     # every flag live after a return (docs/03-04's rule)
+    EXIT_DEAD_OLD[0] = '--exit-dead-old' in a
+    EXIT_DEAD[0] = '--exit-dead' in a or EXIT_DEAD_OLD[0]     # a subroutine entered only by returns: every flag live after its return     # every flag live after a return (docs/03-04's rule)
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
@@ -484,6 +485,7 @@ FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 RET_UNSEEN = [False]
 OPEN = set()
 EXIT_DEAD = [False]
+EXIT_DEAD_OLD = [False]; GHOST_MAX = 24
 LIVE_OUT = [None]
 UNK_ONLY = set()
 SSCONST = [None]
@@ -654,8 +656,38 @@ def write_blocks(o, rom, pcs, pre):
             if not holders.get(b) or None in places or any(p not in blocks for p in places): continue
             rt[b] = sorted(places)
     fi['rt'] = rt
+    # --exit-dead with a fallback (docs/31). The code the traces never ran is run by MAME's core (the game build's
+    # fallback), on the flags the V33's state holds: the flags that code reads before it writes them are live on the
+    # way out to it. So it is decoded here - not translated - from each such way out, GHOST_MAX instructions at most
+    # (past that, at a return, an indirect jump or what cannot be decoded: every flag live), and takes part in the
+    # liveness as blocks of one instruction. --exit-dead-old: the rule as it was (no flag live on such a way out).
+    ghost = {}; glive = {}
+    if EXIT_DEAD[0] and not EXIT_DEAD_OLD[0]:
+        starts = sorted(set(x for b in UNK_ONLY for x in blocks[b][1] if x not in blocks))
+        for gs in starts:
+            todo = [gs]; n = 0
+            while todo:
+                a = todo.pop()
+                if a in blocks or a in ghost: continue
+                if n >= GHOST_MAX: ghost[a] = None; continue
+                n += 1
+                d, body = dec[a] if a in dec else translate(rom, a[0], a[1])
+                if body is None or d.kind in ('ret', 'ind', 'irq', 'fallback'): ghost[a] = None; continue
+                nx = []
+                if d.kind in ('seq', 'jcc', 'call'): nx.append((a[0], d.ip))
+                if d.kind in ('jcc', 'jmp', 'call'): nx += list(d.targets)
+                ghost[a] = [body, nx]
+                todo += nx
+        gk = [a for a in sorted(ghost) if ghost[a] is not None]
+        gx = expand(['@IPZ@ { %s }' % ghost[a][0] for a in gk])
+        for i, a in enumerate(gk):
+            rd, wr = rw_sets(gx[i].replace('@IPZ@', '', 1))
+            ghost[a] = (rd & set(FLAGS), (wr - rd) & set(FLAGS), ghost[a][1])
+        glive = {a: set(FLAGS) for a in ghost}
+        print('xlat: --exit-dead: %d ways out to code the traces never ran, %d instructions of it read for their flags' % (len(starts), len(gk)), file=sys.stderr)
     def liveness(exit_dead):
         live_in = {b: set(FLAGS) for b in blocks}
+        for a in glive: glive[a] = set(FLAGS)
         changed = True
         while changed:
             changed = False
@@ -663,9 +695,15 @@ def write_blocks(o, rom, pcs, pre):
                 out = live_out_of(b, seq, succ, known, live_in, exit_dead)
                 li = gen[b] | (out - kill[b])
                 if li != live_in[b]: live_in[b] = li; changed = True
+            if exit_dead:
+                for a, g in ghost.items():
+                    if g is None: continue
+                    out = set().union(*[live_in[x] if x in blocks else glive.get(x, set(FLAGS)) for x in g[2]])
+                    li = g[0] | (out - g[1])
+                    if li != glive[a]: glive[a] = li; changed = True
         return live_in
     def live_out_of(b, seq, succ, known, live_in, exit_dead):
-        if exit_dead and b in UNK_ONLY: out = set().union(*[live_in[x] for x in succ if x in blocks])
+        if exit_dead and b in UNK_ONLY: out = set().union(*[live_in[x] if x in blocks else (set() if EXIT_DEAD_OLD[0] else glive.get(x, set(FLAGS))) for x in succ])
         elif exit_dead and dec[seq[-1]][0].kind == 'ind' and fi['ind_t'].get(seq[-1]):
             out = set().union(*[live_in[x] for x in fi['ind_t'][seq[-1]] if x in blocks])   # (where the traces saw it go)
         else: out = set(FLAGS) if not known else set().union(*[live_in[x] for x in succ]) if succ else set(FLAGS)
@@ -696,6 +734,13 @@ def write_blocks(o, rom, pcs, pre):
             if d is not None and d[0].kind == 'ind': heads.add(tuple(int(v, 16) for v in y.split(':')))
     irqpt = set(b for b in blocks if b in heads and not (live_in[b] & set(FLAGS)))
     if EXIT_DEAD[0]: live_in = liveness(True)
+    if ghost:
+        st_ = sorted(set(x for b in UNK_ONLY for x in blocks[b][1] if x not in blocks))
+        print('xlat: --exit-dead: flags live on %d of those ways out; the first instruction there reads a flag on %d'
+              % (sum(1 for x in st_ if glive.get(x, set(FLAGS))), sum(1 for x in st_ if ghost.get(x) is not None and ghost[x][0])), file=sys.stderr)
+        if os.environ.get('XLAT_GHOST'):
+            with open(os.environ['XLAT_GHOST'], 'w') as gf:
+                for x in st_: gf.write('%04x:%04x %s %s\n' % (x[0], x[1], ''.join(sorted(glive.get(x, set(FLAGS)))) or '-', 'reads ' + ''.join(sorted(ghost[x][0])) if ghost.get(x) is not None and ghost[x][0] else ''))
     LIVE_OUT[0] = {b: live_out_of(b, *blocks[b], live_in, EXIT_DEAD[0]) for b in blocks}   # (shgen.py)
     nb = ninsn = 0; o.write('\n/* the blocks */\n'); names = []; safe = 0
     for b, (seq, succ, known) in sorted(blocks.items()):
