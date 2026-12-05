@@ -55,12 +55,22 @@ void v33_tables(void)
 	for (int i = 0; i < v33_n_fn; i++) { unsigned h = hash((uint32_t)v33_fn[i].ps << 16 | v33_fn[i].ip); while (h_fn[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_fn[h] = (int16_t)i; }
 	for (int i = 0; i < v33_n_blk; i++) { unsigned h = hash((uint32_t)v33_blk[i].ps << 16 | v33_blk[i].ip); while (h_blk[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_blk[h] = (int16_t)i; }
 }
+/* a subroutine that code outside the translation may call (xlat.py --open): its returns keep every flag */
+extern const uint32_t v33_open[];
+extern const int v33_n_open;
+int v33_is_open(uint16_t ps, uint16_t ip)
+{
+	uint32_t k = (uint32_t)ps << 16 | ip; int lo = 0, hi = v33_n_open - 1;
+	while (lo <= hi) { int m = (lo + hi) >> 1; if (v33_open[m] == k) return 1; if (v33_open[m] < k) lo = m + 1; else hi = m - 1; }
+	return 0;
+}
 static void (*find_fn(uint16_t ps, uint16_t ip))(void)
 {
 	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash(k);
 	while (h_fn[h] >= 0) { const struct v33_fn *f = &v33_fn[h_fn[h]]; if (f->ps == ps && f->ip == ip) return f->f; h = (h + 1) & ((1 << HBITS) - 1); }
 	return 0;
 }
+int v33_has_fn(uint16_t ps, uint16_t ip) { return find_fn(ps, ip) != 0; }   /* (a subroutine of the translation starts there) */
 static void (*find_res(uint16_t ps, uint16_t ip))(void)
 {
 	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash_res(k);

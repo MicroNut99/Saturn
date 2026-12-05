@@ -1381,7 +1381,7 @@ def main():
     hot = None
     if '--hot' in a: hot = set(l.split()[-1].lstrip('_') for l in open(a[a.index('--hot') + 1]) if l.strip())
     xargs = [rom_dir, out + '_x.c', pre, '--blocks', '--funcs-only']
-    for o in ('--idle', '--ss'):
+    for o in ('--idle', '--ss', '--open'):
         if o in a: xargs += [o, a[a.index(o) + 1]]
     if '--exit-dead' in a: xargs.append('--exit-dead')
     sys.argv = ['xlat.py'] + xargs

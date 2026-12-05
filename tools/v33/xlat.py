@@ -433,6 +433,11 @@ def main():
     FUNCS_ONLY[0] = '--funcs-only' in a   # the Saturn's build: the functions alone (no single instructions, no blocks)
     RET_ALL[0] = '--ret-all' in a
     RET_UNSEEN[0] = '--ret-unseen' in a
+    # --open <file>: subroutines ('ps:ip' a line) that code outside the translation calls too (ghost.cpp's CALLEES): every
+    # flag live at their returns, and listed in v33_open[] - the fallback steps such a call alone and the translation
+    # runs the subroutine (docs/29)
+    OPEN.clear()
+    if '--open' in a: OPEN.update(tuple(int(v, 16) for v in l.split()[0].split(':')) for l in open(a[a.index('--open') + 1]) if l.strip())
     EXIT_DEAD[0] = '--exit-dead' in a     # a subroutine entered only by returns: every flag live after its return     # every flag live after a return (docs/03-04's rule)
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
@@ -477,6 +482,7 @@ VARS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 's0', 's1', 's2', 's3', 
         'C', 'O', 'A', 'S', 'Z', 'P', 'TF', 'IF', 'DF', 'MF', 'NI']
 FLAGS = ['C', 'O', 'A', 'S', 'Z', 'P']
 RET_UNSEEN = [False]
+OPEN = set()
 EXIT_DEAD = [False]
 LIVE_OUT = [None]
 UNK_ONLY = set()
@@ -606,6 +612,8 @@ def write_blocks(o, rom, pcs, pre):
             if os.environ.get('XLAT_DBG2') and '%04x:%04x' % seq[-1] == os.environ['XLAT_DBG2']: print('xlat dbg2: block', b, 'last', seq[-1], last.kind, tg, fall, file=sys.stderr)
         for a, b2 in fi['flow']:
             if a in ('irq', 'start'): callers.setdefault(fi['key'](b2), set()).add(None)
+        for k in OPEN:
+            if k in fi['fentry']: callers.setdefault(k, set()).add(None)
         # a subroutine jumped to (a tail call, or an indirect jump that is not a call) returns where its jumper does
         jumped = {}
         for f, r in fi['regions'].items():
@@ -1011,6 +1019,10 @@ def write_funcs(o, dec, blocks, entry, live_in, pre, use, irqpt):
     o.write('\nconst struct v33_fn { uint16_t ps, ip; void (*f)(void); } v33_fn[] = {\n')
     for f in sorted(fentry): o.write('  {0x%04x, 0x%04x, %s},\n' % (f[0], f[1], nm_f(f)))
     o.write('};\nconst int v33_n_fn = %d;\n' % len(fentry))
+    op = sorted((f[0] << 16 | f[1]) for f in fentry if f in OPEN)
+    o.write('\n/* the subroutines code outside the translation may call (--open): sorted keys ps << 16 | ip */\n')
+    o.write('const uint32_t v33_open[] = { %s };\nconst int v33_n_open = %d;\n' % (', '.join('0x%08x' % k for k in op) or '0', len(op)))
+    print('xlat: %d open subroutines (of %d listed)' % (len(op), len(OPEN)))
     print('xlat: %d regions of blocks no subroutine reaches' % len(pseudo))
     o.write('\n/* each block inside a subroutine: the subroutine to resume it in */\n')
     o.write('const struct v33_fn v33_res[] = {\n')

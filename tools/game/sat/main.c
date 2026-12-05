@@ -355,7 +355,7 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V10");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V11");
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */

@@ -130,6 +130,10 @@ static bool is_call(u32 ps, u32 ip)
 	return false;
 }
 extern "C" {
+extern "C" int v33_is_open(uint16_t, uint16_t);
+extern "C" int v33_has_fn(uint16_t, uint16_t);
+static std::set<u32> callees;
+static struct CalleesOut { ~CalleesOut() { if (const char *f = getenv("CALLEES")) if (FILE *o = fopen(f, "w")) { for (u32 k : callees) fprintf(o, "%04x:%04x\n", k >> 16, k & 0xffff); fclose(o); } } } callees_out;
 void v33_fallback(uint32_t linear) {
 	(void)linear; n_fallback++;
 	u16 cps = (u16)v33.s[PS], cip = v33.ip, fcps = cps, fcip = cip;
@@ -139,9 +143,13 @@ void v33_fallback(uint32_t linear) {
 	if (getenv("STOPFB") && (long)n8 > atol(getenv("STOPFB"))) { fprintf(stderr, "ghost: stopped at %05x\n", linear); done = 1; v33_unwind = 1; return; }
 	// a call made here runs on the core to its return: the subroutine's translation stores at its return only the
 	// flags its known callers read, and this caller is not one of them (rt.h's rule for the Saturn too: v33c_step)
+	// (docs/29) one instruction on the core; a call: into a subroutine the translation keeps every flag of at its
+	// returns (xlat --open) or into code the translation lacks - back to the dispatcher (the translation runs the
+	// first, this the second, an instruction a time); into any other subroutine of the translation - on the core to
+	// its return, as before (CALLEES=<file> lists every subroutine called from here: the next --open list)
 	bool call = is_call(v33.s[PS], v33.ip);
 	u16 sp0 = (u16)v33.w[SP];
-	long n = 0;
+	long n = 0; bool whole = false;
 	do {
 		if (use_c) v33c_step(&v33);
 		else {
@@ -153,7 +161,9 @@ void v33_fallback(uint32_t linear) {
 		}
 		n++; cov_note(cps, cip, (u16)v33.s[PS], v33.ip); if (fb_count_on) fb_count[(u32)cps << 16 | cip]++;
 		cps = (u16)v33.s[PS]; cip = v33.ip;
-	} while (call && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
+		if (call && n == 1) { callees.insert((u32)cps << 16 | cip);
+		                      whole = getenv("NOOPEN") || (v33_has_fn(cps, cip) && !v33_is_open(cps, cip)); }
+	} while (whole && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
 	if (n >= 100000) fprintf(stderr, "ghost: a call from %04x:%04x ran %ld instructions on MAME's core (vblank %zu)\n", fcps, fcip, n, n8);
 	fb_ins += n; fb_hist[std::min<size_t>(n8 / 4096, 31)] += n;   // (the code the translation lacks, as the Saturn runs it)
 }

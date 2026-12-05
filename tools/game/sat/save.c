@@ -70,7 +70,7 @@ void gm_save_options(void) { if (gm_save_stat & 0x10) save_write(); }
 /* each of the program's frames (glue.c's hook, main.c): n counts them */
 void gm_save_step(uint32_t n)
 {
-	if (!(gm_save_stat & 0x10) || n - hs_t < 30) return;
+	if (n - hs_t < 30) return;                  /* (without the backup RAM too: hs_state says the RAM test is done - the cheats wait for it) */
 	hs_t = n;
 	if (hs_state == 0) {
 		if (!ready()) { hs_seen_not = 1; return; }
@@ -90,5 +90,5 @@ void gm_save_step(uint32_t n)
 	hs_read(cur);
 	for (int i = 0; i < HS_N; i++) if (cur[i] != hs_last[i]) { hs_last[i] = cur[i]; d = 1; }
 	if (d) { hs_dirty = 1; hs_dirty_t = n; return; }
-	if (hs_dirty && n - hs_dirty_t >= 180) { hs_dirty = 0; save_write(); }
+	if (hs_dirty && n - hs_dirty_t >= 180) { hs_dirty = 0; if (gm_save_stat & 0x10) save_write(); }
 }

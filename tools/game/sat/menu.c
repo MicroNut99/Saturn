@@ -41,6 +41,7 @@ static const struct cheat cheats[] = {
 };
 #define N_CHEAT 3
 #define GAME_STATE 0xE229Du
+#define CREDITS 0xE003Du                       /* (the game's credits: MAME, 0 before a coin, 1 after - docs/29) */
 
 /* ---- the font: 5 x 7, our own */
 static const char fchars[] COLDD = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-.:/!()";
@@ -108,6 +109,7 @@ COLD static void line(char *b, const char *name, const char *val)
 	*p = 0;
 	if (val) { p = cat(p, "< "); p = cat(p, val); cat(p, " >"); }
 }
+COLD static char *hx(char *p, uint32_t v, int n);
 COLD static void draw(int sel, int credits)
 {
 	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
@@ -122,7 +124,13 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 124, "PORTED BY MICRONUT99", BANK_Y);
 		put_text(48, 148, "MUSIC - THE SOUNDTRACK", BANK_W);
 		put_text(48, 160, "EFFECTS - MAME", BANK_W);
-		put_text(48, 192, "B - BACK", BANK_G);
+		/* (the run's counts, for a photograph - docs/29: the program's frames, the pictures, the blanks; the
+		   instructions the fallback ran and its longest run) */
+		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long;
+		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
+		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 172, b, BANK_G);
+		  q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6); put_text(48, 182, b, BANK_G); }
+		put_text(48, 196, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
 		for (int i = 0; i < M_N; i++) {
@@ -237,13 +245,20 @@ void gm_pad_frame(void)
 	if (keys & K_B) p &= ~0x40;                     /* (button 2: the force) */
 	af = (af + 1) & 7;
 	if ((keys & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x80;   /* (button 1: fire; AUTOFIRE: 7.5 a second) */
-	if (keys & (K_X | K_Y | K_Z)) c &= ~0x04;       /* (a coin) */
+	/* (a coin: X, Y or Z - held six of the program's frames from the press, however short the tap; docs/29: on the
+	   console a tap in a slow frame lasted one frame and the game did not count it) */
+	static int coin_send, st_wait;
+	if (PRESSED(K_X | K_Y | K_Z)) coin_send = 6;
 	if (keys & K_START) {
 		if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
 	} else {
-		if (st_held > 0 && st_held < 30) st_send = 6;  /* (a tap: player 1's start, six frames) */
+		/* (a tap: player 1's start, six frames - with no credit (the game's count at 0xE003D, MD+FX docs/49) a coin
+		   first and the start half a second after it: START alone begins a game) */
+		if (st_held > 0 && st_held < 30) { if (gm_peek(CREDITS) == 0) { coin_send = 6; st_wait = 30; } else st_send = 6; }
 		st_held = 0;
 	}
+	if (coin_send) { coin_send--; c &= ~0x04; }
+	if (st_wait && !--st_wait) st_send = 6;
 	if (st_send) { st_send--; c &= ~0x01; }
 	/* (pad 2, MAME's P1_P2 high byte: right 0100h, left 0200h, down 0400h, up 0800h, button 2 4000h, button 1 8000h;
 	   COINS_DSW3 coin 2 08h, 2 Players Start 02h - a tap of its START; the menu is pad 1's alone) */
@@ -254,8 +269,11 @@ void gm_pad_frame(void)
 	  if (k2 & K_UP) p &= ~0x0800;
 	  if (k2 & K_B) p &= ~0x4000;
 	  if ((k2 & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x8000;
-	  if (k2 & (K_X | K_Y | K_Z)) c &= ~0x08;
-	  if ((k2 & K_START) && !(k2_was & K_START)) st2_send = 6;
+	  static int coin2_send, st2_wait;
+	  if ((k2 & (K_X | K_Y | K_Z)) && !(k2_was & (K_X | K_Y | K_Z))) coin2_send = 6;
+	  if ((k2 & K_START) && !(k2_was & K_START)) { if (gm_peek(CREDITS) == 0) { coin2_send = 6; st2_wait = 30; } else st2_send = 6; }
+	  if (coin2_send) { coin2_send--; c &= ~0x08; }
+	  if (st2_wait && !--st2_wait) st2_send = 6;
 	  if (st2_send) { st2_send--; c &= ~0x02; }
 	  k2_was = k2; }
 	gm_pad1 = p; gm_coins = c;
@@ -289,6 +307,6 @@ COLD void gm_report(int who, const uint32_t *v, int n)
 		hx(p, v[i], 8);
 		put_text(32, 48 + 12 * i, b, BANK_W);
 	}
-	put_text(32, 204, "R-TYPE LEO V10 - PHOTOGRAPH THIS", BANK_G);
+	put_text(32, 204, "R-TYPE LEO V11 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }

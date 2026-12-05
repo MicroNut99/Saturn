@@ -6,7 +6,7 @@
 #   <out>/ghost <rom folder> <gamelog folder>   (PROGRESS=<n>, STOPAT=<vblank>, COVOUT=<prefix>, ...: ghost.cpp)
 set -e
 H=$(cd "$(dirname "$0")" && pwd); V=$(cd "$H/../v33" && pwd); mkdir -p "$3"; O=$(cd "$3" && pwd)
-python3 $V/xlat.py "$1" $O/gen.c "$2" --blocks --idle 3000:078c,3000:070c --ss e000 --exit-dead > $O/xlat.log
+python3 $V/xlat.py "$1" $O/gen.c "$2" --blocks --idle 3000:078c,3000:070c --ss e000 --exit-dead ${OPEN:+--open $OPEN} > $O/xlat.log
 python3 $V/nec_c.py $O/v33c.c
 gcc -O1 -DV33_HOST_AT -I$V -c $O/gen.c -o $O/gen.o
 gcc -O2 -DV33_HOST_AT -I$V -c $V/rt_run.c -o $O/rt_run.o

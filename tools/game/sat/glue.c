@@ -78,6 +78,8 @@ static int is_call(void)
 #ifdef GM_FBLOG                               /* (a test: where the fallback is entered, how often and how long - docs/22) */
 struct fbl { uint32_t a, n, ins; } gm_fbl[256];
 #endif
+int v33_is_open(uint16_t ps, uint16_t ip);
+int v33_has_fn(uint16_t ps, uint16_t ip);
 void v33_fallback(uint32_t linear)
 {
 	(void)linear;
@@ -88,14 +90,18 @@ void v33_fallback(uint32_t linear)
 	WHERE(2); gm_fb_from = (uint32_t)v33.s[PS] << 16 | v33.ip;
 	int call = is_call();
 	uint16_t sp0 = (uint16_t)v33.w[SP];
-	uint32_t n = 0;
+	uint32_t n = 0; int whole = 0;
 	do {
 		/* (on the core every instruction is an interrupt point, as on the V33: the wait loops and the interrupts here too) */
 		if (v33.s[PS] == 0x3000 && (v33.ip == 0x078c || v33.ip == 0x070c)) v33_idle();
 		if (v33.no_int) v33.no_int = 0;
 		else if (v33.irq_pend && v33.IF) { v33_irq(); if (v33_unwind) { v33_unwind = 0; } }
 		v33c_step(&v33); n++;
-	} while (call && (int16_t)((uint16_t)v33.w[SP] - sp0) < 0 && n < 2000000);
+		/* (docs/29) a call: into a subroutine whose translation keeps every flag at its returns (xlat --open), or into
+		   code the translation lacks - back to the dispatcher; into any other subroutine of the translation - on the
+		   core to its return, as before (its returns keep only the flags its known callers read) */
+		if (call && n == 1) whole = v33_has_fn((uint16_t)v33.s[PS], v33.ip) && !v33_is_open((uint16_t)v33.s[PS], v33.ip);
+	} while (whole && (int16_t)((uint16_t)v33.w[SP] - sp0) < 0 && n < 2000000);
 	gm_fallbacks += n; if (n > gm_fb_long) gm_fb_long = n;
 	WHERE(1);
 #ifdef GM_FBLOG
