@@ -65,15 +65,16 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 16:30)
+## Pick up here (4 Dec 2026, 17:00)
 
-- docs/24: the slave's picture cost (satconv, the upload; not in a kit yet: the next kit carries it). Sprites
-  (~129 k cycles a picture) are the slave's largest part.
-- docs/22-23: game V6 (kit `work_claude\game_v6`, built on the owner's PC; its loading screen says V5). Waiting for the
-  console: the sound, the title, the intro, the stop report if it freezes.
-- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd5 HOTLIST=rtwork/sat/hot_v5.txt`
+- docs/25: game V7 (kit `work_claude\game_v7`): docs/24's slave work, the pack `rtwork/gamecd7` (`gfx_all3.txt`: + the
+  run without MAXIMUM POWER and the two-player run), G3.BIN in VDP2 VRAM 0x30000, player 2. Waiting for the console:
+  the sound, the title, the intro, two players, the stop report if it freezes. Sprites (~129 k cycles a picture) are
+  the slave's largest part.
+- MAME logs for the PC check: also `glog5` (`NOPOWER=1`), `glog6` (`NOPOWER=1 TWOPLAYER=1`).
+- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd7 HOTLIST=rtwork/sat/hot_v5.txt`
   (`TRACKS=` the test tones for Ymir); the PC check `tools/game/ghost_build.sh <roms> <cover> <out>`, logs `glog2`
   (step 1), `glog3`, `glog4` (`NOPOKE=1`).
 - The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN).
 - Memory: the cart is full (cold 0x025B67C8, G.BIN 0x025B8000-0x027F7D54, hash keys 0x027F8000); RAM-H ~11 KB free;
-  VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x30000-0x3FFFF free, 0x65000- G2.BIN; VDP1 VRAM 0x70800- free.
+  VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x30000-0x3FFFF G3.BIN (31.6 of 64 KB), 0x65000- G2.BIN (105 of 110.6 KB); VDP1 VRAM 0x70800- free.
