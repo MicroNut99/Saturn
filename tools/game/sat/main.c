@@ -207,11 +207,12 @@ void gm_report(int who, const uint32_t *v, int n);
 static void report(int who)
 {
 	extern uint32_t gm_v33_psip(void), gm_v33_sp(void);
-	uint32_t v[12] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m), *(volatile uint32_t *)NC(&gm_where_s),
+	uint32_t v[13] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m), *(volatile uint32_t *)NC(&gm_where_s),
 	                   *(volatile uint32_t *)NC(&gm_frame_no), *(volatile uint32_t *)NC(&gm_stat[1]), *(volatile uint32_t *)NC(&gm_vbl),
 	                   *(volatile uint32_t *)NC(&gm_fallbacks), *(volatile uint32_t *)NC(&gm_fb_from), gm_snd_stat[3],
-	                   *(volatile uint32_t *)NC(&gm_save_stat), gm_v33_sp(), *(volatile uint32_t *)NC(&gm_fb_long) };
-	gm_report(who, v, 12);
+	                   *(volatile uint32_t *)NC(&gm_save_stat), gm_v33_sp(), *(volatile uint32_t *)NC(&gm_fb_long),
+	                   (uint32_t)SC.vbad << 16 | (uint32_t)SC.vbad_row };   /* (VRAM rows the write counts missed: docs/27) */
+	gm_report(who, v, 13);
 }
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static int gm_g3_len;
@@ -267,7 +268,11 @@ static void slave_main(void)
 		uint16_t t1 = frt();
 		SWHERE(3);
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
-		while (*(volatile uint32_t *)NC(&gm_vbl) == v) ;       /* (the upload in the vblank) */
+		{ uint32_t wt = 0; uint16_t tl = frt();                /* (the upload in the vblank; no blank in 3 s - the master's
+		                                                          interrupts stand: the report from here, docs/27) */
+		  while (*(volatile uint32_t *)NC(&gm_vbl) == v) {
+			uint16_t t = frt(); wt += (uint16_t)(t - tl); tl = t;
+			if (wt > 3u * 223000u && *(volatile uint32_t *)NC(&gm_frame_no) > 600) { wt = 0; report(0); } } }
 		uint16_t t2 = frt();
 		SWHERE(4);
 		upload();
@@ -289,7 +294,11 @@ static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 1
 /* (the pad and the menu, the high scores: as each of the program's frames starts - glue.c; menu.c, save.c) */
 void gm_frame_hook(void) { static uint32_t n;
 #ifdef STALL_TEST                                 /* (a test of the stop report: the master stands at its frame 800) */
+#if STALL_TEST == 2                               /* (STALL_TEST=2: with the interrupts as they are - the blanks stop too) */
 	if (n == 800) for (;;) { }
+#else
+	if (n == 800) { __asm__ volatile("ldc %0,sr" : : "r"(0)); for (;;) { } }   /* (interrupts open: the blanks go on, as in a stall in the program) */
+#endif
 #endif
 	gm_where_m = 5; gm_pad_frame(); gm_where_m = 6; gm_save_step(++n); gm_where_m = 4; }   /* (and the high scores' save: save.c) */
 

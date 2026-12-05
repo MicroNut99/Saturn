@@ -65,11 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 17:40)
+## Pick up here (5 Dec 2026, 06:00)
 
-- docs/26: game V8 (kit `work_claude\game_v8`) = V7 + the sprite loop rewritten (232 k cycles a picture to convert).
-  The slave's parts now: layers ~42 k each (reading the M92's VRAM from RAM-L after the cache purge), sprites ~57 k,
-  upload ~48 k. `EXTRA=-DSPRPROF` + `rtwork/game_ymir/sp.sh`: the sprites' parts.
+- docs/27: game V9 (kit `work_claude\game_v9`) = V8 + the master's VRAM write counts (`VSITES=rtwork/vsites/all.txt`,
+  run.sh's default; `tools/game/vsites.lua` makes the list): converting 140 k cycles a picture - layers ~15 k each,
+  sprites ~57 k, upload ~48 k. `sp.sh` (`EXTRA2=-DSC_VGEN_CHECKALL`: every skipped row checked; `vbad` must be 0).
+  A Ymir run needs ~2,000 frames before the game has loaded.
+- docs/26: game V8 = V7 + the sprite loop rewritten. `EXTRA=-DSPRPROF` + `rtwork/game_ymir/sp.sh`: the slave's parts.
 - docs/25: game V7 (kit `work_claude\game_v7`): docs/24's slave work, the pack `rtwork/gamecd7` (`gfx_all3.txt`: + the
   run without MAXIMUM POWER and the two-player run), G3.BIN in VDP2 VRAM 0x30000, player 2. Waiting for the console:
   the sound, the title, the intro, two players, the stop report if it freezes.
