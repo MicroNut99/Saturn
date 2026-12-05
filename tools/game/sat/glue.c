@@ -22,7 +22,10 @@ void v33_run(int (*stop)(void));
 static uint8_t *mb(uint32_t a) { a &= 0xfffff; return V33_INE(a) ? &v33_e[(a - V33_HWLO) ^ 1] : &v33_mem[a ^ 1]; }
 uint8_t v33c_rb(uint32_t a) { return *mb(a); }
 uint16_t v33c_rw(uint32_t a) { return (uint16_t)(*mb(a) | *mb(a + 1) << 8); }
-void v33c_wb(uint32_t a, uint8_t d) { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; *mb(a) = d; }
+/* the M92's VRAM written: a count for each 256 bytes, raised after the write, read by the slave before it reads the row
+   (satconv in->vgen, docs/27); gm_vall for a write that cannot be placed */
+volatile uint32_t gm_vgen[256], gm_vall;
+void v33c_wb(uint32_t a, uint8_t d) { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; *mb(a) = d; if (a - 0xd0000 < 0x10000) gm_vgen[(a - 0xd0000) >> 8]++; }
 void v33c_ww(uint32_t a, uint16_t d) { v33c_wb(a, (uint8_t)d); v33c_wb(a + 1, (uint8_t)(d >> 8)); }
 void v33_wb_slow(uint32_t a, uint8_t d) { v33c_wb(a, d); }
 

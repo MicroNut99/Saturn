@@ -410,6 +410,19 @@ class Gen:
         # (an odd word: low byte at a, high at a + 1 - each byte at its address ^ 1)
     def wr_mem(self, base, w, src):
         """a write of src (not r0, r1) at r0 (kept)"""
+        self.wr_mem1(base, w, src)
+        if getattr(self, 'vsite', False): self.vbump(base)
+    def vbump(self, base):
+        """after a write by an instruction that writes the M92's VRAM (--vsites, docs/27): the write's 256-byte row's count
+        in gm_vgen[] raised, after the write (the slave reads the count before the row). r0 (the address) and the flags kept."""
+        a = self.a; skip = a.new('v')
+        # (the host address is r0 + the base register; the V33's, that less v33_mem - page E's own array lies far outside)
+        a.I('stc.l\tsr,@-r15', 'mov.l\tr1,@-r15', 'mov.l\tr2,@-r15', 'mov\tr0,r2', 'add\t%s,r2' % base)
+        a.lit('r1', '_v33_mem+0xd0000'); a.I('sub\tr1,r2'); a.lit('r1', 0x10000); a.I('cmp/hs\tr1,r2'); a.br('bt', skip)
+        a.I('shlr8\tr2', 'shll2\tr2'); a.lit('r1', '_gm_vgen'); a.I('add\tr1,r2', 'mov.l\t@r2,r1', 'add\t#1,r1', 'mov.l\tr1,@r2')
+        a.lab(skip)
+        a.I('mov.l\t@r15+,r2', 'mov.l\t@r15+,r1', 'ldc.l\t@r15+,sr')
+    def wr_mem1(self, base, w, src):
         a = self.a
         if not w:
             a.I('xor\t#1,r0', 'mov.b\t%s,@(r0,%s)' % (src, base), 'xor\t#1,r0'); return
@@ -510,6 +523,7 @@ class Gen:
         """fl: the flags live after it that it writes (to go into the struct); fuse: the Jcc that follows reads its
         flags from a compare here - returns the branch to take ('bt'/'bf') then, else None"""
         a = self.a; kind = ir[0]; self.ea_par = None
+        self.vsite = (((k[0] << 4) + k[1]) & 0xfffff) in self.vsites
         if kind == 'nop': return None
         if kind == 'mov':
             w, dst, src = ir[1], ir[2], ir[3]
@@ -1365,6 +1379,9 @@ def main():
     ctext = open(out + '_x.c').read()
     rom = xlat.Rom(rom_dir)
     g = Gen(an, dict(count=count, count2='--count2' in a, wrap='--wrap' in a)); g.rom = rom; g.fi_alt = an['fi']['alt_ret']
+    # --vsites <list>: the instructions that write the M92's VRAM (MAME's runs, rtwork/vsites; first field a linear
+    # address in hex) - their writes raise gm_vgen[] (docs/27)
+    g.vsites = set(int(l.split()[0], 16) for l in open(a[a.index('--vsites') + 1]) if l.strip()) if '--vsites' in a else set()
     fi = an['fi']
     def nm_f(k): return 'F_%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])
     def lab(k): return '.L%05x_%04x' % (((k[0] << 4) + k[1]) & 0xfffff, k[0])

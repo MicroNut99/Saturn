@@ -13,10 +13,13 @@ rm -f $O/cd/G3.BIN; if [ -f "$4"/G3.BIN ]; then cp "$4"/G3.BIN $O/cd/; fi
 [ -f "$4"/SND.BIN ] && cp "$4"/SND.BIN $O/cd/   # (the effects, tools/snd/pack_snd.py)
 CC=$J/Compiler/LINUX/bin/sh-none-elf-gcc-8.2.0
 SB=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
-F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DV33_HRES_BITS=15 -DV33_HRES_AT=0x25E20000 -I$V"
+# VSITES=<list>: the instructions that write the M92's VRAM (rtwork/vsites/all.txt, from MAME's runs): their writes are
+# counted and the slave reads only the map rows written (docs/27); without it, every row is read
+[ -n "${VSITES:-}" ] && EXTRA="${EXTRA:-} -DGM_VGEN -DV33_VGEN" && export EXTRA
+F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DV33_HRES_BITS=15 -DV33_HRES_AT=0x25E20000 -I$V ${VSITES:+-DV33_VGEN}"
 # the translated program (the C part of its runtime and its tables to the cart: they are read when code is entered
 # from the dispatcher, seldom), MAME's core in C (the fallback: to the cart too)
-python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead ${5:+--hot $5} > $O/shgen.log
+python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead ${5:+--hot $5} ${VSITES:+--vsites $VSITES} > $O/shgen.log
 python3 $V/nec_c.py $O/v33c.c
 $CC $F -c $O/gen_c.c -o $O/g_c.o
 $CC $F -c $V/shgen_rt.c -o $O/g_rc.o

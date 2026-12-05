@@ -77,6 +77,7 @@ struct sc_out {
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
 	int vbad;                          /* (rows changed that the write counts missed, all pictures: docs/27) */
+	int vbad_row;                      /* (the first such row: its 256 bytes' number in the M92's VRAM) */
 };
 
 /* sc_init: the caller sets tcell, scell and every layer's name[] after it (sc_init clears the rest) */

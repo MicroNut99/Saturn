@@ -1,6 +1,10 @@
 /* satconv.c - the M92's picture as VDP1 / VDP2 data (satconv.h, docs/15). */
 #include "satconv.h"
 /* (no C library on the Saturn's side) */
+/* SC_ROW_FRESH(p, n): the caller's: n bytes at p read from memory from here on, not from a cache (docs/27) */
+#ifndef SC_ROW_FRESH
+#define SC_ROW_FRESH(p, n) do { } while (0)
+#endif
 static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
 
 /* (a word whose bytes, high first, are to be stored in memory order: as it is on the big-endian SH-2) */
@@ -231,8 +235,13 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			                           the row as it was, not read; one row a layer a picture read anyway - docs/27) */
 				uint32_t g = vgen[((base + 128 * r) & 0x7fff) >> 7] + *in->vall;   /* (before the row: the master counts after its write) */
 				uint32_t *sg = ly->sig[m][r];
+#ifdef SC_VGEN_CHECKALL                 /* (a test: every row the counts let go read anyway, docs/27) */
+				if (sg[0] == tag && sg[1] == g) vchk = 1;
+#else
 				if (sg[0] == tag && sg[1] == g) { if (r != vrr) continue; vchk = 1; }
+#endif
 				sg[0] = tag; sg[1] = g;
+				SC_ROW_FRESH(row, 256);   /* (the row's data no older than its count: the cache may hold it from another layer) */
 			} else if (srow) {      /* (the row as it was last time: nothing to do) */
 				uint32_t s1 = 0, s2 = 0;
 				/* (two runs - to the row's end, then from its start - no wrap in the loop; a rotate by one: the SH-2 has
@@ -250,7 +259,16 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
 					uint32_t old = srow[c];
 					if (old == key) continue;
-					if (vchk) o->vbad++;    /* (changed with no write counted: counting is off from here, sc_frame) */
+					if (vchk) {
+						/* (changed, the count not: a missed write, or the master between its write and its count - that
+						   comes within a few instructions; waited for a while before it is taken as missed) */
+						const volatile uint32_t *gp = &vgen[((base + 128 * r) & 0x7fff) >> 7]; int t = 20000;   /* (~120 k cycles at most: a master interrupt can fall between the two) */
+						while (t && *gp + *in->vall == ly->sig[m][r][1]) t--;
+						if (!t && !o->vbad++) o->vbad_row = ((base + 128 * r) & 0x7fff) >> 7;
+						vchk = 0;
+					}
+					                        /* (changed with no write counted - the count read again: a write while the row was
+					                           read is counted and caught next time - counting is off from here, sc_frame) */
 					srow[c] = key;
 					if (old != 0xffffffffu) {
 						uint16_t oa = (uint16_t)old;

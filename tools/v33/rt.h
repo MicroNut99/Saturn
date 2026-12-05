@@ -66,9 +66,15 @@ extern uint8_t v33_e[V33_HWSIZE];
 static inline __attribute__((always_inline)) uint8_t rb(uint32_t a) {
 	return V33_INE(a) ? v33_e[(a - V33_HWLO) ^ 1] : v33_mem[a ^ 1];
 }
+#ifdef V33_VGEN
+extern volatile uint32_t gm_vgen[256];        /* (the M92's VRAM written: docs/27) */
+#define V33_VBUMP(a) do { if ((uint32_t)(a) - 0xd0000 < 0x10000) gm_vgen[((uint32_t)(a) - 0xd0000) >> 8]++; } while (0)
+#else
+#define V33_VBUMP(a) do { } while (0)
+#endif
 static inline __attribute__((always_inline)) void wb(uint32_t a, uint8_t d) {
 	if (V33_INE(a)) v33_e[(a - V33_HWLO) ^ 1] = d;
-	else if (__builtin_expect(a - 0xc0000 < 0x3fff0, 1)) v33_mem[a ^ 1] = d; else v33_wb_slow(a, d);
+	else if (__builtin_expect(a - 0xc0000 < 0x3fff0, 1)) { v33_mem[a ^ 1] = d; V33_VBUMP(a); } else v33_wb_slow(a, d);
 }
 #define V33_WRAP(a) (a)
 static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
@@ -78,7 +84,7 @@ static inline __attribute__((always_inline)) uint16_t rw(uint32_t a) {
 static inline __attribute__((always_inline)) void ww(uint32_t a, uint16_t d) {
 	if (__builtin_expect(!(a & 1), 1)) {
 		if (V33_INE(a)) { *(uint16_t *)V33_E(a) = d; return; }
-		if (a - 0xc0000 < 0x3ffee) { *(uint16_t *)(v33_mem + a) = d; return; }
+		if (a - 0xc0000 < 0x3ffee) { *(uint16_t *)(v33_mem + a) = d; V33_VBUMP(a); return; }
 	}
 	wb(a, (uint8_t)d); wb(a + 1, (uint8_t)(d >> 8));
 }

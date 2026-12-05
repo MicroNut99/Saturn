@@ -30,7 +30,7 @@
 
 volatile uint32_t gm_stat[16] __attribute__((used));
 #ifdef SPRPROF
-volatile uint32_t gm_sprprof[8] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
+volatile uint32_t gm_sprprof[11] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
 #endif    /* (figures for Ymir's runner and the screen) */
 
 /* ---- interrupts (the master's) */
@@ -230,6 +230,9 @@ static void slave_main(void)
 	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
 	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
 	if (gm_g3_len) { IN.sprs_over = (const uint8_t *)GM_G3_VRAM; IN.sprs_cut = (long)(GM_HT_KEY - GM_G_AT) - (long)(IN.sprs - g); }
+#ifdef GM_VGEN
+	{ extern volatile uint32_t gm_vgen[256], gm_vall; IN.vgen = (const volatile uint32_t *)NC(gm_vgen); IN.vall = (const volatile uint32_t *)NC(&gm_vall); }   /* (docs/27: read past the cache) */
+#endif
 	sc_tables((uint32_t *)GM_HT_KEY, ht_cell_h);   /* (the slave's alone: the keys through its cache, the cells in RAM-H) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
@@ -276,7 +279,7 @@ static void slave_main(void)
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */
 		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = gm_spare; }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
 #ifdef SPRPROF
-		gm_sprprof[0] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_sprprof[1] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_sprprof[2] += (uint16_t)(t1 - sc_prof[6]); gm_sprprof[3]++; gm_sprprof[4] += (uint32_t)SC.ncmd; gm_sprprof[5] += (uint32_t)SC.snew; gm_sprprof[6] += (uint32_t)SC.tnew; gm_sprprof[7] += (uint16_t)(sc_prof[4] - sc_prof[0]);
+		gm_sprprof[0] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_sprprof[1] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_sprprof[2] += (uint16_t)(t1 - sc_prof[6]); gm_sprprof[3]++; gm_sprprof[4] += (uint32_t)SC.ncmd; gm_sprprof[5] += (uint32_t)SC.snew; gm_sprprof[6] += (uint32_t)SC.tnew; gm_sprprof[7] += (uint16_t)(sc_prof[4] - sc_prof[0]); gm_sprprof[8] = (uint32_t)SC.vbad; if (SC.vbad && !gm_sprprof[9]) { gm_sprprof[9] = gm_sprprof[3]; gm_sprprof[10] = (uint32_t)SC.vbad_row; }
 #endif
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
@@ -296,7 +299,7 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V8");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V9");
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
