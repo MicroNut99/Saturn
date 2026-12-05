@@ -65,8 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 11:20)
+## Pick up here (5 Dec 2026, 13:30)
 
+- docs/30: game V12 (kit `work_claude\game_v12`) = V11 + the loading picture (`pack_load.py <picture> rtwork/gamecd8`
+  -> LOAD.BIN; the owner's `splash_loading.jpg`, his art: never committed; the text stays upper left, white, no box).
+  **Waiting for the console: V12.**
 - docs/29: **V10 on the console failed** (title ~2 fps, no coin, demo ~1 fps, the stop report): the attract mode ran on
   the fallback, whole subroutines at a time. Game V11 (kit `work_claude\game_v11`): `OPEN=rtwork/sat/open.txt` (xlat
   `--open`, `tools/game/open_iter.sh` remakes it over all six logs), coverage `rtwork/sat/game2f` (`covadd.py`), pack

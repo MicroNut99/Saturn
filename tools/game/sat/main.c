@@ -355,33 +355,46 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V11");
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
+	/* the loading screen (docs/30): LOAD.BIN, 320 x 240 words of 15-bit colour (tools/game/pack_load.py), on Jo's NBG1
+	   bitmap (VDP2 VRAM 0x00000-0x3FFFF) behind the text, which is where and how it was (the owner, 5 Dec). No file: black. */
+	if (jo_fs_read_file_ptr("LOAD.BIN", v, &len) && len == 320 * 240 * 2) {
+		jo_img img; img.width = 320; img.height = 240; img.data = (jo_color *)v;
+		jo_vdp2_set_nbg1_image(&img, 0, 0);
+	}
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V12");
+	len = 0;
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
-	jo_printf(2, 3, "READING SND.BIN");
+	jo_printf(2, 3, "READING SND.BIN ");
 	if (!jo_fs_read_file_ptr("SND.BIN", v, &len)) len = 0;
 	jo_printf(2, 4, "EFFECTS %d ", gm_snd_init(len ? v : 0, len));
 	/* the sprites' index to VDP2 VRAM, through the V33's memory too (G2.BIN, pack_game.py) */
-	jo_printf(2, 3, "READING G2.BIN ");
-	if (!jo_fs_read_file_ptr("G2.BIN", v, &len) || len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
-	for (int i = 0; i < len; i += 2) *(volatile uint16_t *)(GM_G2_VRAM + i) = (uint16_t)(v[i] << 8 | v[i + 1]);
-	/* (the packed sprites past the cart's room: G3.BIN, to VDP2 VRAM 0x30000 - docs/25; none if the pack fits) */
-	jo_printf(2, 3, "READING G3.BIN ");
-	if (!jo_fs_read_file_ptr("G3.BIN", v, &len) || len > 0x10000) len = 0;
-	for (int i = 0; i < len; i += 2) *(volatile uint16_t *)(GM_G3_VRAM + i) = (uint16_t)(v[i] << 8 | v[i + 1]);
-	gm_g3_len = len;
-	jo_printf(2, 3, "READING PRG.BIN");
+	jo_printf(2, 3, "READING PRG.BIN ");
 	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;
 	if (!jo_fs_read_file_ptr("PRG.BIN", v, &len) || len != 0xc0010) { jo_printf(2, 4, "NO PRG.BIN"); jo_core_run(); return; }
 	for (int i = 0; i < 16; i++) v[0xffff0 + i] = v[0xc0000 + i];   /* (the reset bytes after the ROM in the file) */
 	for (int i = 0; i < 16; i++) v[0xc0000 + i] = 0;
+	/* (the packed sprites past the cart's room: G3.BIN, for VDP2 VRAM 0x30000 - docs/25; none if the pack fits. Held in
+	   the V33's page D until the loading picture, which lies there in VRAM, is done with: docs/30) */
+	jo_printf(2, 3, "READING G3.BIN  ");
+	if (!jo_fs_read_file_ptr("G3.BIN", v + 0xd0000, &len) || len > 0x10000) len = 0;
+	gm_g3_len = len;
+	/* (G2.BIN, for VDP2 VRAM 0x65000, held in the V33's pages E-F the same way: written at once it lay over the loading
+	   text's screen - the characters all over the picture, docs/30) */
+	jo_printf(2, 3, "READING G2.BIN  ");
+	int g2_len = 0;
+	if (!jo_fs_read_file_ptr("G2.BIN", v + 0xe0000, &g2_len) || g2_len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
 	jo_printf(2, 3, "READING COLD.BIN");
 	if (!jo_fs_read_file_ptr("COLD.BIN", (void *)NC(0x02400000), &len) || (uint32_t)len > GM_G_AT - 0x02400000u) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
 	jo_printf(2, 3, "READING G.BIN   ");
 	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732 || (uint32_t)len > GM_HT_KEY - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
 	jo_printf(2, 4, "FILES READ");
 	gm_save_init();                                           /* (the high scores saved before: save.c) */
+	jo_core_tv_off();                                         /* (the loading picture's last lines are where G3.BIN goes) */
+	for (int i = 0; i < gm_g3_len; i += 2) *(volatile uint16_t *)(GM_G3_VRAM + i) = (uint16_t)(v[0xd0000 + i] << 8 | v[0xd0001 + i]);
+	for (int i = 0; i < g2_len; i += 2) *(volatile uint16_t *)(GM_G2_VRAM + i) = (uint16_t)(v[0xe0000 + i] << 8 | v[0xe0001 + i]);
+	for (uint32_t i = 0xd0000; i < 0xfb000; i += 4) *(uint32_t *)(v + i) = 0;
 	vdp_init();
 	gm_menu_init();
 	gm_stat[7] = 1;
