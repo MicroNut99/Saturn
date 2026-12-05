@@ -34,6 +34,7 @@ struct sc_in {
 	   before each word; smap a sprite code's sprite (by its rank), soff that sprite's offset in sprs. Big-endian, as
 	   the pack is: the Saturn reads it as it is. tbm set: tiles in code order, the rank is the tile) */
 	const uint8_t *tbm, *trk, *sbm, *srk, *smap, *soff2;
+	const uint8_t *sprs_over; long sprs_cut;   /* (packed sprites at sprs + cut and on are at sprs_over: G3.BIN, docs/25) */
 	const uint32_t *soff;           /* (the game's pack, tools/game/pack_game.py: the sprites packed - sidx's place n at
 	                                   sprs + soff[n - 1], four quarters of a 32-bit mask of the non-zero bytes and those
 	                                   bytes, each padded to 4; NULL: plain 128-byte cells) */

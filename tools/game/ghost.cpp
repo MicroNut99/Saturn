@@ -209,7 +209,7 @@ static void snapshot(void)
 static void pokes(u32 fr)
 {
 	if (fr <= 1200 || getenv("NOPOKE")) return;   // (NOPOKE=1: a log of another play, without play_inputs' cheats)
-	bus.mem[0xe229a] = 6; bus.mem[0xe286a] = 0x60; bus.mem[0xe27fd] = 0x80; bus.mem[0xe2855] = 0x38;
+	bus.mem[0xe229a] = 6; bus.mem[0xe286a] = 0x60; bus.mem[0xe27fd] = 0x80; if (!getenv("NOPOWER")) bus.mem[0xe2855] = 0x38;   // (NOPOWER=1: the run without MAXIMUM POWER, docs/25)
 }
 
 // where MAME took an interrupt: at a wait loop (the game build's way: the host gives it when the program waits there),

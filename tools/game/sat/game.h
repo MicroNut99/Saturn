@@ -45,6 +45,7 @@ uint16_t gm_dsw(void);
    in the V33's memory where R-Type Leo has nothing: C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in
    RAM-H) */
 #define GM_HT_KEY 0x027F8000u                      /* 8,192 x 4 (its cells: main.c, RAM-H - docs/22) */
+#define GM_G3_VRAM 0x25E30000u                     /* G3.BIN (packed sprites past the cart's room, up to 64 KB): VDP2 VRAM 0x30000 */
 #define GM_G2_VRAM 0x25E65000u                     /* G2.BIN (the sprites' bitmap, map, offsets): VDP2 VRAM 0x65000 */
 /* (the resume entries' hash table: VDP2 VRAM 0x20000-0x2FFFF, build.sh's V33_HRES_AT - free above the tile cells) */
 #define GM_SRC(n, m) (GM_V33 + ((n) < 2 ? 0xC0000u : 0xE0000u) + (((n) & 1) * 2 + (m)) * 0x4000u)

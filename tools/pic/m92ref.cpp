@@ -255,6 +255,9 @@ int main(int argc, char **argv)
 				size_t q = 0; in.sbm = &g2[q]; q += 4096; in.srk = &g2[q]; q += 2048; in.smap = &g2[q];
 				size_t nsc = 0; for (int i = 0; i < 1024; i++) { uint32_t w = (uint32_t)g2[4 * i] << 24 | g2[4 * i + 1] << 16 | g2[4 * i + 2] << 8 | g2[4 * i + 3]; nsc += __builtin_popcount(w); }
 				q += 2 * nsc; q = (q + 3) & ~(size_t)3; in.soff2 = &g2[q]; (void)ns;
+				{ static std::vector<uint8_t> g3; static bool t3; std::string p(gp); p = p.substr(0, p.rfind('/') + 1) + "G3.BIN";
+				  if (!t3) { t3 = true; if (FILE *f3 = fopen(p.c_str(), "rb")) { fclose(f3); g3 = ld(p); } }
+				  if (!g3.empty()) { in.sprs_over = g3.data(); in.sprs_cut = (long)g.size() - (long)(in.sprs - g.data()); } }
 				in.tidx = in.sidx = nullptr; in.soff = nullptr;
 			}
 			sc_frame(sc, &in);

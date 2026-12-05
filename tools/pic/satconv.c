@@ -126,7 +126,7 @@ static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code); if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
 	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
 	if (zoff >= 0) {
-		const uint32_t *z = (const uint32_t *)(in->sprs + zoff);
+		const uint32_t *z = (const uint32_t *)(in->sprs_over && zoff >= in->sprs_cut ? in->sprs_over + (zoff - in->sprs_cut) : in->sprs + zoff);
 		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
 		for (int q = 0; q < 4; q++) {
 			const uint8_t *zb = (const uint8_t *)z++;

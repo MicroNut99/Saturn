@@ -9,6 +9,7 @@ H=$(cd "$(dirname "$0")" && pwd); J=$(cd "$1" && pwd); V=$(cd "$H/../../v33" && 
 O=$H/out; rm -rf $O; mkdir -p $O/cd
 cp $H/*.c $H/*.h $H/makefile $H/conv.sh $G/m92m.c $G/m92m.h $P/satconv.c $P/satconv.h $O/
 cp "$4"/PRG.BIN "$4"/G.BIN "$4"/G2.BIN $O/cd/
+rm -f $O/cd/G3.BIN; if [ -f "$4"/G3.BIN ]; then cp "$4"/G3.BIN $O/cd/; fi
 [ -f "$4"/SND.BIN ] && cp "$4"/SND.BIN $O/cd/   # (the effects, tools/snd/pack_snd.py)
 CC=$J/Compiler/LINUX/bin/sh-none-elf-gcc-8.2.0
 SB=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}

@@ -211,6 +211,7 @@ static void report(int who)
 	gm_report(who, v, 12);
 }
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
+static int gm_g3_len;
 static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
 static void slave_main(void)
 {
@@ -225,6 +226,7 @@ static void slave_main(void)
 	{ const uint8_t *g2 = (const uint8_t *)GM_G2_VRAM; uint32_t nsc = 0;
 	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
 	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
+	if (gm_g3_len) { IN.sprs_over = (const uint8_t *)GM_G3_VRAM; IN.sprs_cut = (long)(GM_HT_KEY - GM_G_AT) - (long)(IN.sprs - g); }
 	sc_tables((uint32_t *)GM_HT_KEY, ht_cell_h);   /* (the slave's alone: the keys through its cache, the cells in RAM-H) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
@@ -288,7 +290,7 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V5");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V7");
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
@@ -299,6 +301,11 @@ void jo_main(void)
 	jo_printf(2, 3, "READING G2.BIN ");
 	if (!jo_fs_read_file_ptr("G2.BIN", v, &len) || len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
 	for (int i = 0; i < len; i += 2) *(volatile uint16_t *)(GM_G2_VRAM + i) = (uint16_t)(v[i] << 8 | v[i + 1]);
+	/* (the packed sprites past the cart's room: G3.BIN, to VDP2 VRAM 0x30000 - docs/25; none if the pack fits) */
+	jo_printf(2, 3, "READING G3.BIN ");
+	if (!jo_fs_read_file_ptr("G3.BIN", v, &len) || len > 0x10000) len = 0;
+	for (int i = 0; i < len; i += 2) *(volatile uint16_t *)(GM_G3_VRAM + i) = (uint16_t)(v[i] << 8 | v[i + 1]);
+	gm_g3_len = len;
 	jo_printf(2, 3, "READING PRG.BIN");
 	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;
 	if (!jo_fs_read_file_ptr("PRG.BIN", v, &len) || len != 0xc0010) { jo_printf(2, 4, "NO PRG.BIN"); jo_core_run(); return; }

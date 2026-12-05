@@ -67,12 +67,20 @@ def bitmap(codes, n):
     return bm, rk
 tcodes = sorted(c for c in tc if any(tile(c)))
 tbm, trk = bitmap(tcodes, 65536)
+CART = 0x027F8000 - 0x025B8000                           # (G.BIN's room in the cart, game.h GM_HT_KEY - GM_G_AT)
+G3_MAX = 0x10000                                         # (the overflow's room: VDP2 VRAM 0x30000-0x3FFFF, game.h)
+SPR_AT = 16 + 8192 + 4096 + 32 * len(tcodes)
 tiles = [tile(c) for c in tcodes]                        # (in code order: the rank is the tile; no sharing)
 scodes = []; smap = []; soff = []; sdata = bytearray(); sseen = {}
 for c in sorted(sc):
     x = spr(c)
     if not any(x): continue
-    if x not in sseen: sseen[x] = len(soff); soff.append(len(sdata)); sdata += zpack(x)
+    if x not in sseen:
+        z = zpack(x)
+        # (no packed sprite across the cart's end: the rest goes to G3.BIN, VDP2 VRAM - docs/25)
+        a = SPR_AT + len(sdata)
+        if a < CART and a + len(z) > CART: sdata += bytes(CART - a)
+        sseen[x] = len(soff); soff.append(len(sdata)); sdata += z
     scodes.append(c); smap.append(sseen[x])
 sbm, srk = bitmap(scodes, 32768)
 g = bytearray(b'RTG2') + struct.pack('>III', len(tiles), len(soff), len(sdata))
@@ -83,6 +91,10 @@ g2 = bytearray(struct.pack('>1024I', *sbm) + struct.pack('>1024H', *srk) + struc
 while len(g2) & 3: g2 += b'\0'
 g2 += struct.pack('>%dI' % len(soff), *soff)
 assert len(g2) <= 0x80000 - 0x65000, 'G2.BIN past VDP2 VRAM: %d' % len(g2)
+g3 = g[CART:]; g = g[:CART]
+assert len(g3) <= G3_MAX, 'G3.BIN past its room: %d' % len(g3)
 open(os.path.join(out, 'G.BIN'), 'wb').write(g)
+if g3: open(os.path.join(out, 'G3.BIN'), 'wb').write(g3)
+elif os.path.exists(os.path.join(out, 'G3.BIN')): os.remove(os.path.join(out, 'G3.BIN'))
 open(os.path.join(out, 'G2.BIN'), 'wb').write(g2)
-print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprite codes, %d sprites in %d bytes); G2.BIN %d bytes' % (0xc0010, len(g), len(tiles), len(scodes), len(soff), len(sdata), len(g2)))
+print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprite codes, %d sprites in %d bytes); G2.BIN %d bytes; G3.BIN %d bytes' % (0xc0010, len(g), len(tiles), len(scodes), len(soff), len(sdata), len(g2), len(g3)))
