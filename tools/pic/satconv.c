@@ -5,6 +5,10 @@
 #ifndef SC_ROW_FRESH
 #define SC_ROW_FRESH(p, n) do { } while (0)
 #endif
+/* SC_VERIFY (the Saturn's build, docs/31): a new cell's source is read twice - through the cache and past it, SC_NC(p)
+   the caller's address of p past the cache - and the cell is read back from VRAM after it is written; a read or a write
+   that does not agree is done again and counted (rderr, wrerr). The console showed one tile cell with bit 15 of its
+   words lost for as long as the cell lived. */
 static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
 
 /* (a word whose bytes, high first, are to be stored in memory order: as it is on the big-endian SH-2) */
@@ -23,7 +27,7 @@ uint32_t sc_prof[8]; uint32_t sc_prof_clock(void);
 #else
 #define SC_PAIR(p) ((uint32_t)(p)[0] << 16 | (p)[1])
 #endif
-enum { P_BASE = 2 };                        /* every layer and the sprites; PF2's front dots +1, PF1's front +2 */
+enum { P_BASE = 2 };                        /* every layer and the sprites; PF2's front dots and PF1's group 2 +1, PF1 group 1's front pens +2 */
 enum { V_FULL = 0, V_LOW = 1, V_HIGH = 2, V_NONE = 3 };   /* a tile's cell: all pens, pens 1-7, pens 8-15, none */
 
 /* the caches' table: a tile's (code << 2 | variant) or a sprite's (0x80000000 | code) -> its cell; open addressing,
@@ -100,6 +104,18 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	const uint8_t *src;
 	if (in->tbm) { int r = code_rank(in->tbm, in->trk, code); src = r < 0 ? blank : in->tiles + (unsigned long)r * 32; }
 	else src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
+#ifdef SC_VERIFY
+	uint32_t raw[8];
+	{ const uint32_t *ca = (const uint32_t *)src; const volatile uint32_t *nc = (const volatile uint32_t *)SC_NC(src);
+	  int tries = 0, bad;
+	  do {
+		bad = 0;
+		for (int i = 0; i < 8; i++) raw[i] = nc[i];
+		for (int i = 0; i < 8; i++) if (raw[i] != (tries ? nc[i] : ca[i])) bad = 1;
+		if (bad) o->rderr++;
+	  } while (bad && ++tries < 8);
+	  src = (const uint8_t *)raw; }
+#endif
 	union { uint8_t b[32]; uint32_t w[8]; } t;
 	for (int i = 0; i < 32; i++) {
 		uint8_t b = src[i], hi = b >> 4, lo = b & 15;
@@ -109,6 +125,14 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	}
 	volatile uint32_t *d = (volatile uint32_t *)(o->tcell + (unsigned long)c * 32);
 	for (int i = 0; i < 8; i++) d[i] = t.w[i];
+#ifdef SC_VERIFY
+	for (int tries = 0; tries < 4; tries++) {
+		int bad = 0;
+		for (int i = 0; i < 8; i++) if (d[i] != t.w[i]) { bad = 1; d[i] = t.w[i]; }
+		if (!bad) break;
+		o->wrerr++;
+	}
+#endif
 	o->tkey[c] = k; o->tuse[c] = refmode ? 1 : o->frame; ht_put(k, c); o->tnew++;
 	return c;
 }
@@ -117,6 +141,21 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 static unsigned svict;
 #define SC_MEMO 1024
 static uint16_t memo_code[SC_MEMO], memo_cell[SC_MEMO];
+/* (a packed sprite cell, pack_game.py's: four quarters, each a mask word - a bit a byte kept, high first - and its bytes) */
+static void spr_unpack(const uint32_t *z, uint32_t *out)
+{
+	for (int q = 0; q < 4; q++) {
+		const uint8_t *zb = (const uint8_t *)z++;
+		uint32_t mk = (uint32_t)zb[0] << 24 | (uint32_t)zb[1] << 16 | (uint32_t)zb[2] << 8 | zb[3];   /* (big-endian) */
+		const uint8_t *b = (const uint8_t *)z; int n = 0;
+		for (int w = 0; w < 8; w++) {
+			uint32_t v = 0;
+			for (int k = 0; k < 4; k++) { v <<= 8; if (mk & 0x80000000u) v |= b[n++]; mk <<= 1; }
+			out[8 * q + w] = sc_be32(v);
+		}
+		z += (n + 3) >> 2;
+	}
+}
 __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 {
 	int c = ht_find(SKEY(code));
@@ -129,24 +168,33 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	long zoff = -1;
 	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code); if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
 	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
+	uint32_t buf[32];
 	if (zoff >= 0) {
 		const uint32_t *z = (const uint32_t *)(in->sprs_over && zoff >= in->sprs_cut ? in->sprs_over + (zoff - in->sprs_cut) : in->sprs + zoff);
-		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
-		for (int q = 0; q < 4; q++) {
-			const uint8_t *zb = (const uint8_t *)z++;
-			uint32_t mk = (uint32_t)zb[0] << 24 | (uint32_t)zb[1] << 16 | (uint32_t)zb[2] << 8 | zb[3];   /* (big-endian) */
-			const uint8_t *b = (const uint8_t *)z; int n = 0;
-			for (int w = 0; w < 8; w++) {
-				uint32_t v = 0;
-				for (int k = 0; k < 4; k++) { v <<= 8; if (mk & 0x80000000u) v |= b[n++]; mk <<= 1; }
-				d[8 * q + w] = sc_be32(v);
-			}
-			z += (n + 3) >> 2;
-		}
+		spr_unpack(z, buf);
+#ifdef SC_VERIFY
+		{ uint32_t chk[32]; int tries = 0, bad;
+		  do {
+			bad = 0;
+			spr_unpack((const uint32_t *)SC_NC(z), chk);
+			for (int i = 0; i < 32; i++) if (chk[i] != buf[i]) { bad = 1; buf[i] = chk[i]; }
+			if (bad) o->rderr++;
+		  } while (bad && ++tries < 8); }
+#endif
 	} else {
 		const uint8_t *src = in->sbm || (in->soff && in->sidx) ? (const uint8_t *)blank : !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
-		volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
-		for (int i = 0; i < 32; i++) d[i] = ((const uint32_t *)src)[i];   /* (the packs are 4-byte aligned) */
+		for (int i = 0; i < 32; i++) buf[i] = ((const uint32_t *)src)[i];   /* (the packs are 4-byte aligned) */
+	}
+	{ volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
+	  for (int i = 0; i < 32; i++) d[i] = buf[i];
+#ifdef SC_VERIFY
+	  for (int tries = 0; tries < 4; tries++) {
+		int bad = 0;
+		for (int i = 0; i < 32; i++) if (d[i] != buf[i]) { bad = 1; d[i] = buf[i]; }
+		if (!bad) break;
+		o->wrerr++;
+	  }
+#endif
 	}
 	o->skey[c] = (uint32_t)code; o->suse[c] = o->frame; ht_put(SKEY(code), c); o->snew++;
 	return c;
@@ -171,13 +219,17 @@ void sc_init(struct sc_out *o)
 	o->frame = 1;
 }
 
-/* which NBG shows which playfield, and how a tile's priority group picks its cell there */
-static const int nbg_pf[4] = { 0, 1, 0, 2 };           /* NBG0 PF1 back, NBG1 PF2, NBG2 PF1 front, NBG3 PF3 */
+/* which NBG shows which playfield, and how a tile's priority group picks its cell there.
+   docs/31: PF1's group 2 tiles (all pens in front of the sprites: the status bar is made of them) are on NBG0 with
+   VDP2's special priority bit, per character - a priority number up, as PF2's front dots. They were on NBG2, whose split
+   at the status bar is a register write at a timer interrupt (only NBG0 and NBG1 have a line scroll table); the
+   console at times made it a line late - the bar a line down. NBG2 keeps group 1's pens 8-15 alone. */
+static const int nbg_pf[4] = { 0, 1, 0, 2 };           /* NBG0 PF1, NBG1 PF2, NBG2 PF1 group 1's front pens, NBG3 PF3 */
 static int variant(int nbg, int grp)
 {
 	switch (nbg) {
-	case 0: return grp == 0 ? V_FULL : grp == 1 ? V_LOW : V_NONE;     /* PF1's back */
-	case 2: return grp == 0 ? V_NONE : grp == 1 ? V_HIGH : V_FULL;    /* PF1's front */
+	case 0: return grp == 1 ? V_LOW : V_FULL;                         /* PF1: group 1's pens 1-7; groups 0 and 2 whole */
+	case 2: return grp == 1 ? V_HIGH : V_NONE;                        /* PF1 group 1's pens 8-15 */
 	default: return V_FULL;                                           /* PF2 (group 1: the special bit), PF3 */
 	}
 }
@@ -188,7 +240,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	struct sc_layer *ly = &o->nbg[nbg];
 	int L = nbg_pf[nbg];
 	ly->prio = (uint8_t)(nbg == 2 ? P_BASE + 2 : P_BASE);
-	ly->special = nbg == 1; ly->opaque = nbg == 3;
+	ly->special = (uint8_t)(nbg == 1 ? 2 : nbg == 0 ? 1 : 0); ly->opaque = nbg == 3;
 	ly->nmap = 0;
 	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
 	/* the rows of each map the lines show (to build only those) */
@@ -289,6 +341,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (attr & 0x200) nm |= 1u << 30;
 				if (attr & 0x400) nm |= 1u << 31;
 				if (nbg == 1 && grp == 1) nm |= 1u << 29;
+				if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
 				if (nbg == 1 && grp == 2) o->warn |= 4;   /* (PF2's group 2: all pens in front - not seen) */
 				ly->name[m][r * 64 + c] = nm;
 			}

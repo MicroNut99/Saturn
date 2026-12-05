@@ -110,6 +110,7 @@ COLD static void line(char *b, const char *name, const char *val)
 	if (val) { p = cat(p, "< "); p = cat(p, val); cat(p, " >"); }
 }
 COLD static char *hx(char *p, uint32_t v, int n);
+uint32_t gm_mem_check(int set); uint32_t gm_cell_errs(void);       /* (main.c, docs/31) */
 COLD static void draw(int sel, int credits)
 {
 	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
@@ -130,7 +131,8 @@ COLD static void draw(int sel, int credits)
 		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
 		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 172, b, BANK_G);
 		  q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6); put_text(48, 182, b, BANK_G); }
-		put_text(48, 196, "B - BACK", BANK_G);
+		{ char *q = cat(b, "MEMORY "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); } put_text(48, 192, b, BANK_G); }
+		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
 		for (int i = 0; i < M_N; i++) {
@@ -149,7 +151,8 @@ COLD static void draw(int sel, int credits)
 			line(p, nm, v);
 			put_text(40, 52 + i * 12, b, i == sel ? BANK_Y : BANK_W);
 		}
-		put_text(40, 200, "LIVES ETC. FROM THE NEXT GAME", BANK_G);
+		put_text(40, 188, "LIVES ETC. FROM THE NEXT GAME", BANK_G);
+		put_text(40, 204, "PORTED BY MICRONUT99", BANK_Y);            /* (the owner, 5 Dec) */
 	}
 	cmd[0] = 0x8000;
 }
@@ -178,6 +181,7 @@ COLD static void menu_run(void)
 {
 	/* the slave done with the picture it has (its last upload stands; ours go after it) */
 	for (uint32_t t = 0; *NCV(&gm_stat[0]) != *NCV(&gm_frame_no) && t < 2000000; t++) { }
+	{ extern int gm_pv_on(void); for (uint32_t t = 0; gm_pv_on() && t < 2000000; t++) { } }   /* (and with that picture's colours: docs/31) */
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
 	for (int i = 0; i < 2100 && !(c[0] & 0x8000); i++) c += 16;
 	cmd0 = c;
@@ -204,7 +208,7 @@ COLD static void menu_run(void)
 		if (d || go) {
 			redraw = 1;
 			if (sel == M_RESUME && go) break;
-			if (sel == M_CREDITS && go) credits = 1;
+			if (sel == M_CREDITS && go) { credits = 1; draw(sel, credits); credits = (int)(gm_mem_check(0) | 0x80000000u); }   /* (the page, then the memory's sums on it: a second - docs/31) */
 			if (d) switch (sel) {
 			case M_LIVES: gm_opt[O_LIVES] = (uint8_t)((gm_opt[O_LIVES] + 4 + d) & 3); break;
 			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
@@ -293,20 +297,24 @@ COLD static char *hx(char *p, uint32_t v, int n) { for (int i = n - 1; i >= 0; i
 COLD void gm_report(int who, const uint32_t *v, int n)
 {
 	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
-	static const char *const nm[] = { "V33 PS:IP", "MASTER AT", "SLAVE AT", "M92 FRAMES", "PICTURES", "VBLANKS",
-	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG", "VRAM MISSED" };
+	/* (docs/31: the master's SH-2 PC and PR at the last blanks; MEMORY CHANGED - the 64 KB blocks whose sum is not the
+	   load's, and the first one's address >> 16, bit 31 once they are summed; a cell's source read twice and not the
+	   same, a cell read back not as written; LOAD BAD - the blocks not as the build's sums had them) */
+	static const char *const nm[] = { "V33 PS:IP", "AT MASTER SLAVE", "M92 FRAMES", "PICTURES", "VBLANKS",
+	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG", "VRAM MISSED", "MASTER PC", "MASTER PC -1", "MASTER PR",
+	                                  "MEMORY CHANGED", "CELL READ BAD", "CELL WRITE BAD", "LOAD BAD" };
 	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;
 	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
 	cmd = (volatile uint16_t *)VDP1_VRAM + 48;
 	put_box(16, 16, 304, 224);
 	put_text(32, 28, who ? "STOPPED - THE SLAVE CPU" : "STOPPED - THE MASTER CPU", BANK_Y);
 	char b[48];
-	for (int i = 0; i < n && i < 13; i++) {
+	for (int i = 0; i < n && i < 19; i++) {
 		char *p = cat(b, nm[i]);
-		while (p - b < 15) *p++ = ' ';
+		while (p - b < 16) *p++ = ' ';
 		hx(p, v[i], 8);
-		put_text(32, 48 + 12 * i, b, BANK_W);
+		put_text(32, 40 + 9 * i, b, BANK_W);
 	}
-	put_text(32, 204, "R-TYPE LEO V12 - PHOTOGRAPH THIS", BANK_G);
+	put_text(32, 213, "R-TYPE LEO V13 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }

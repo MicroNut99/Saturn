@@ -181,7 +181,7 @@ static void vdp_init(void)
 	for (int o = 0x0C0; o <= 0x0DE; o += 2) VDP2_REG(o) = 0;          /* no windows */
 	VDP2_REG(0x0E0) = 0x0000;                 /* SPCTL: sprite type 0, palette data */
 	VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
-	VDP2_REG(0x0EA) = 0x0008;                 /* SFPRMD: NBG1 special priority per dot */
+	VDP2_REG(0x0EA) = 0x0009;                 /* SFPRMD: NBG0 special priority per character (PF1's group 2, docs/31), NBG1 per dot */
 	VDP2_REG(0x0EC) = 0; VDP2_REG(0x0EE) = 0;
 	VDP2_REG(0x0F0) = 0x0502;                 /* PRISA: sprite priority 0 -> 2, 1 -> 5 */
 	VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;

@@ -202,7 +202,7 @@ static void sat_draw(const sc_out *o)
 				int pen = (cell[gy * 4 + gx / 2] >> ((gx & 1) ? 0 : 4)) & 15;
 				if (!pen && !ly.opaque) continue;
 				int pr = ly.prio;
-				if (ly.special) pr = (pr & ~1) | (((nm >> 29) & 1) && pen >= 8);
+				if (ly.special) pr = (pr & ~1) | (((nm >> 29) & 1) && (ly.special == 1 || pen >= 8));
 				if (pr > best) { best = pr; col = (int)(((nm >> 16) & 0x7f) * 16 + pen); }
 			}
 			sat_idx[y][x] = (uint16_t)col;

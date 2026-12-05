@@ -7,7 +7,7 @@
 set -e
 H=$(cd "$(dirname "$0")" && pwd); J=$(cd "$1" && pwd); V=$(cd "$H/../../v33" && pwd); P=$(cd "$H/../../pic" && pwd); G=$(cd "$H/.." && pwd)
 O=$H/out; rm -rf $O; mkdir -p $O/cd
-cp $H/*.c $H/*.h $H/makefile $H/conv.sh $G/m92m.c $G/m92m.h $P/satconv.c $P/satconv.h $O/
+cp $H/*.c $H/*.h $H/makefile $H/conv.sh $H/sums.py $G/m92m.c $G/m92m.h $P/satconv.c $P/satconv.h $O/
 cp "$4"/PRG.BIN "$4"/G.BIN "$4"/G2.BIN $O/cd/
 rm -f $O/cd/G3.BIN; if [ -f "$4"/G3.BIN ]; then cp "$4"/G3.BIN $O/cd/; fi
 rm -f $O/cd/LOAD.BIN; if [ -f "$4"/LOAD.BIN ]; then cp "$4"/LOAD.BIN $O/cd/; fi   # (the loading picture: pack_load.py, docs/30)

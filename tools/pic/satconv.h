@@ -4,8 +4,9 @@
 
    The Saturn's picture:
    - colour RAM: the M92's 1,024 colours as they are (xBGR 555 both);
-   - NBG0 = PF1's front, NBG1 = PF2, NBG2 = PF1's back, NBG3 = PF3, 16-colour 8 x 8 cells, 2-word names; NBG1's group 1
-     tiles carry VDP2's special priority bit (per-dot, colour codes 8-15 a step up);
+   - NBG0 = PF1 (group 2's tiles with VDP2's special priority bit, per character: a step up - docs/31), NBG1 = PF2
+     (group 1's tiles with the bit, per dot: colour codes 8-15 a step up), NBG2 = PF1 group 1's pens 8-15, NBG3 = PF3;
+     16-colour 8 x 8 cells, 2-word names;
    - VDP1: a command a 16 x 16 sprite cell, 16-colour bank mode, in the reverse of the M92's order;
    - each layer's lines: scroll X / Y and which of its maps (a raster split can change the VRAM base).
    Cells (tiles and their split variants, sprite cells) are caches over the graphics in RAM. */
@@ -60,7 +61,7 @@ struct sc_layer {
 	   whose look is the same is not gone through again) */
 	uint32_t sig[SC_MAPS][64][3];
 	int non;                        /* (the lines on: the upload's BGON and windows) */
-	uint8_t prio, special, opaque;     /* priority number; special priority per dot (codes 8-15); colour 0 drawn */
+	uint8_t prio, special, opaque;     /* priority number; special priority: 1 per character, 2 per dot (codes 8-15); colour 0 drawn */
 };
 struct sc_cmd { int16_t x, y; uint16_t colr; uint16_t cell; uint8_t flip; };   /* colr: priority bit 14, colour bank */
 struct sc_out {
@@ -78,6 +79,7 @@ struct sc_out {
 	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
+	uint32_t rderr, wrerr;             /* (SC_VERIFY: a cell's source read twice not the same, a cell read back not as written - all pictures, docs/31) */
 	int vbad;                          /* (rows changed that the write counts missed, all pictures: docs/27) */
 	int vbad_row;                      /* (the first such row: its 256 bytes' number in the M92's VRAM) */
 };

@@ -65,11 +65,26 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 13:30)
+## Pick up here (5 Dec 2026, 16:00)
+
+- docs/31: **V12 on the console** (the owner's capture): the attract mode at speed; the status bar a line down at times;
+  in the third demo a row of white dots in the sky (one tile's cell with bit 15 of its words clear) and the stop report
+  25 s later (V33 0000:62FF, the master in the program). **Neither the dots nor the stop is found: they are the
+  console's alone.** Game V13 (kit `work_claude\game_v13`): a picture's VDP2 part kept a blank (the sprites were a
+  frame behind the layers; `upload()`, `PV[]`, two line tables a layer), the upload's order (registers and VDP1 first,
+  colours last), PF1's group 2 on NBG0 with the special priority bit (the status bar by the line table), NBG2's timer
+  split waited for in a loop; and the checks - `SC_VERIFY` (a new cell's source read twice, the cell read back),
+  `gm_mem_check` / `sums.py` / SUMS.BIN (64 KB sums of the program, the ROM, COLD.BIN, G.BIN at the load, the stop and
+  the CREDITS page), the master's SH-2 PC and PR on the stop report (`rtwork/kit13/game.map` names the function).
+  **Compare Ymir's pictures with MAME's (`tools/ymir/attcmp.py`, snapshots `rtwork/mref/snapa`: 0 pixels where a
+  snapshot exists) after any change to the upload.** Waiting for the console: V13 - MEMORY RIGHT / BAD at the load,
+  the status bar, the report or the CREDITS page's MEMORY line.
+- The container's disk is the session's allowance and nearly full; other projects' run folders (`ojwork/sw1`,
+  `hurwork/ares`) and old uploads hold it. Deleting them needs the owner's word.
 
 - docs/30: game V12 (kit `work_claude\game_v12`) = V11 + the loading picture (`pack_load.py <picture> rtwork/gamecd8`
-  -> LOAD.BIN; the owner's `splash_loading.jpg`, his art: never committed; the text stays upper left, white, no box).
-  **Waiting for the console: V12.**
+  -> LOAD.BIN; the owner's `splash_loading.jpg`, his art: never committed; the text upper left, no box - black over the
+  picture since V13, the owner).
 - docs/29: **V10 on the console failed** (title ~2 fps, no coin, demo ~1 fps, the stop report): the attract mode ran on
   the fallback, whole subroutines at a time. Game V11 (kit `work_claude\game_v11`): `OPEN=rtwork/sat/open.txt` (xlat
   `--open`, `tools/game/open_iter.sh` remakes it over all six logs), coverage `rtwork/sat/game2f` (`covadd.py`), pack
