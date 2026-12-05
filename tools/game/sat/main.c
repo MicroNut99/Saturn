@@ -30,7 +30,7 @@
 
 volatile uint32_t gm_stat[16] __attribute__((used));
 #ifdef SPRPROF
-volatile uint32_t gm_sprprof[7] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
+volatile uint32_t gm_sprprof[8] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
 #endif    /* (figures for Ymir's runner and the screen) */
 
 /* ---- interrupts (the master's) */
@@ -276,7 +276,7 @@ static void slave_main(void)
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */
 		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = gm_spare; }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
 #ifdef SPRPROF
-		gm_sprprof[0] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_sprprof[1] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_sprprof[2] += (uint16_t)(t1 - sc_prof[6]); gm_sprprof[3]++; gm_sprprof[4] += (uint32_t)SC.ncmd; gm_sprprof[5] += (uint32_t)SC.snew; gm_sprprof[6] += (uint32_t)SC.tnew;
+		gm_sprprof[0] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_sprprof[1] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_sprprof[2] += (uint16_t)(t1 - sc_prof[6]); gm_sprprof[3]++; gm_sprprof[4] += (uint32_t)SC.ncmd; gm_sprprof[5] += (uint32_t)SC.snew; gm_sprprof[6] += (uint32_t)SC.tnew; gm_sprprof[7] += (uint16_t)(sc_prof[4] - sc_prof[0]);
 #endif
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}

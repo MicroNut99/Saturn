@@ -34,6 +34,9 @@ struct sc_in {
 	   before each word; smap a sprite code's sprite (by its rank), soff that sprite's offset in sprs. Big-endian, as
 	   the pack is: the Saturn reads it as it is. tbm set: tiles in code order, the rank is the tile) */
 	const uint8_t *tbm, *trk, *sbm, *srk, *smap, *soff2;
+	const volatile uint32_t *vgen;     /* (optional: 256 counts, one per 256 bytes of the M92's VRAM, each raised by the
+	                                      writer after a write there; vall raised for a write it could not place - docs/27) */
+	const volatile uint32_t *vall;
 	const uint8_t *sprs_over; long sprs_cut;   /* (packed sprites at sprs + cut and on are at sprs_over: G3.BIN, docs/25) */
 	const uint32_t *soff;           /* (the game's pack, tools/game/pack_game.py: the sprites packed - sidx's place n at
 	                                   sprs + soff[n - 1], four quarters of a 32-bit mask of the non-zero bytes and those
@@ -73,6 +76,7 @@ struct sc_out {
 	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
+	int vbad;                          /* (rows changed that the write counts missed, all pictures: docs/27) */
 };
 
 /* sc_init: the caller sets tcell, scell and every layer's name[] after it (sc_init clears the rest) */

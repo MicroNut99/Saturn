@@ -178,6 +178,7 @@ static int variant(int nbg, int grp)
 	}
 }
 
+static int vgen_off;               /* (the master's write counts found wrong once: not used again - docs/27) */
 static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 {
 	struct sc_layer *ly = &o->nbg[nbg];
@@ -214,6 +215,8 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		int c0 = x >> 3;
 		xm[m] = xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;
 	}
+	const volatile uint32_t *vgen = in->vgen && !vgen_off ? in->vgen : 0;
+	static uint8_t vrr_a[4]; int vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);   /* (the row read anyway this time) */
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
 	for (int m = 0; m < ly->nmap; m++) {
 		int base = ly->base[m] * 0x2000;
@@ -223,7 +226,14 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			if (!need[m][r]) continue;
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
-			if (srow) {             /* (the row as it was last time: nothing to do) */
+			int vchk = 0;
+			if (srow && vgen) {     /* (the master's count of its writes to the row's 256 bytes: the same, and the same columns -
+			                           the row as it was, not read; one row a layer a picture read anyway - docs/27) */
+				uint32_t g = vgen[((base + 128 * r) & 0x7fff) >> 7] + *in->vall;   /* (before the row: the master counts after its write) */
+				uint32_t *sg = ly->sig[m][r];
+				if (sg[0] == tag && sg[1] == g) { if (r != vrr) continue; vchk = 1; }
+				sg[0] = tag; sg[1] = g;
+			} else if (srow) {      /* (the row as it was last time: nothing to do) */
 				uint32_t s1 = 0, s2 = 0;
 				/* (two runs - to the row's end, then from its start - no wrap in the loop; a rotate by one: the SH-2 has
 				   no barrel shifter, a rotate by 5 cost five instructions an entry - docs/24) */
@@ -240,6 +250,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
 					uint32_t old = srow[c];
 					if (old == key) continue;
+					if (vchk) o->vbad++;    /* (changed with no write counted: counting is off from here, sc_frame) */
 					srow[c] = key;
 					if (old != 0xffffffffu) {
 						uint16_t oa = (uint16_t)old;
@@ -275,6 +286,7 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 #else
 	for (int n = 0; n < 4; n++) layer(o, in, n);
 #endif
+	if (o->vbad && !vgen_off) { vgen_off = 1; for (int l = 0; l < 4; l++) for (int m = 0; m < SC_MAPS; m++) for (int r = 0; r < 64; r++) o->nbg[l].sig[m][r][0] = 0; }
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
 	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;
 	/* (the commands are written from the top of cmd[] down: the M92's first sprite ends last, as VDP1 must draw it -
