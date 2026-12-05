@@ -289,6 +289,6 @@ COLD void gm_report(int who, const uint32_t *v, int n)
 		hx(p, v[i], 8);
 		put_text(32, 48 + 12 * i, b, BANK_W);
 	}
-	put_text(32, 204, "R-TYPE LEO V9 - PHOTOGRAPH THIS", BANK_G);
+	put_text(32, 204, "R-TYPE LEO V10 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }

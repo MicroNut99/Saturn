@@ -65,8 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 06:00)
+## Pick up here (5 Dec 2026, 09:30)
 
+- docs/28: game V10 (kit `work_claude\game_v10`) = V9 + the upload only what changed (`PSITES=rtwork/vsites/psites.txt`,
+  run.sh's default; satconv `lchg`): upload ~23 k cycles a picture. `sp.sh` with `EXTRA2=-DUPCHECK` checks the skips.
+  Next to measure: the ~1.5 % of game frames with no picture (not the slave's time).
 - docs/27: game V9 (kit `work_claude\game_v9`) = V8 + the master's VRAM write counts (`VSITES=rtwork/vsites/all.txt`,
   run.sh's default; `tools/game/vsites.lua` makes the list): converting 140 k cycles a picture - layers ~15 k each,
   sprites ~57 k, upload ~48 k. `sp.sh` (`EXTRA2=-DSC_VGEN_CHECKALL`: every skipped row checked; `vbad` must be 0).
