@@ -17,7 +17,7 @@
 #define SCU_T1MD (*(volatile uint32_t *)0x25FE0098)
 #define NC(p) ((uint32_t)(p) | 0x20000000u)            /* (an address without the cache) */
 
-/* VDP2 VRAM (docs/16): cells 0x00000-0x3FFFF, the maps 0x40000-0x5FFFF (layer n's map m at index 16 + 2n + m), line
+/* VDP2 VRAM (docs/16): cells 0x00000-0x1FFFF (the resume hash 0x20000, G3.BIN 0x30000: docs/22, 25), the maps 0x40000-0x5FFFF (layer n's map m at index 16 + 2n + m), line
    scroll tables (NBG0 0x60000, NBG1 0x61000), the back colour 0x62000. VDP1 VRAM: commands at 0, sprite cells 0x20000 */
 #define MAP_INDEX(n, m) (16 + 2 * (n) + (m))
 #define LST0 0x60000
@@ -103,7 +103,7 @@ static void vdp_init(void)
 	c[16] = 0x0008; c[16 + 6] = 0; c[16 + 7] = 0; c[16 + 10] = 319; c[16 + 11] = 239;
 	c[32] = 0x000A; c[32 + 6] = 0; c[32 + 7] = 0;
 	c[48] = 0x8000;
-	for (int i = 0; i < 0x40000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;   /* (cell 0 blank, the maps empty) */
+	for (int i = 0; i < 0x30000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;   /* (cell 0 blank; not 0x30000-0x3FFFF: G3.BIN, read before - docs/25) */
 	for (int i = 0x40000 / 4; i < 0x60000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;
 	__jo_core_set_interrupt_handler(0x40, vblank_in);
 	__jo_core_set_interrupt_handler(0x41, vblank_out);
