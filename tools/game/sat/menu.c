@@ -148,11 +148,17 @@ COLD static void draw(int sel, int credits)
 
 /* the pad's keys this frame and the last */
 static uint32_t keys, keys_was;
+static const jo_gamepad_keys ks[] = { JO_KEY_UP, JO_KEY_DOWN, JO_KEY_LEFT, JO_KEY_RIGHT, JO_KEY_A, JO_KEY_B, JO_KEY_C, JO_KEY_X, JO_KEY_Y, JO_KEY_Z, JO_KEY_START };
 static uint32_t read_keys(void)
 {
 	uint32_t k = 0;
-	static const jo_gamepad_keys ks[] = { JO_KEY_UP, JO_KEY_DOWN, JO_KEY_LEFT, JO_KEY_RIGHT, JO_KEY_A, JO_KEY_B, JO_KEY_C, JO_KEY_X, JO_KEY_Y, JO_KEY_Z, JO_KEY_START };
 	for (unsigned i = 0; i < sizeof ks / sizeof ks[0]; i++) if (jo_is_pad1_key_pressed(ks[i])) k |= 1u << i;
+	return k;
+}
+static uint32_t read_keys2(void)                /* (pad 2: player 2 - docs/25) */
+{
+	uint32_t k = 0;
+	for (unsigned i = 0; i < sizeof ks / sizeof ks[0]; i++) if (jo_is_pad2_key_pressed(ks[i])) k |= 1u << i;
 	return k;
 }
 enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_A = 16, K_B = 32, K_C = 64, K_X = 128, K_Y = 256, K_Z = 512, K_START = 1024 };
@@ -239,6 +245,19 @@ void gm_pad_frame(void)
 		st_held = 0;
 	}
 	if (st_send) { st_send--; c &= ~0x01; }
+	/* (pad 2, MAME's P1_P2 high byte: right 0100h, left 0200h, down 0400h, up 0800h, button 2 4000h, button 1 8000h;
+	   COINS_DSW3 coin 2 08h, 2 Players Start 02h - a tap of its START; the menu is pad 1's alone) */
+	{ static uint32_t k2_was; static int st2_send; uint32_t k2 = read_keys2();
+	  if (k2 & K_RIGHT) p &= ~0x0100;
+	  if (k2 & K_LEFT) p &= ~0x0200;
+	  if (k2 & K_DOWN) p &= ~0x0400;
+	  if (k2 & K_UP) p &= ~0x0800;
+	  if (k2 & K_B) p &= ~0x4000;
+	  if ((k2 & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x8000;
+	  if (k2 & (K_X | K_Y | K_Z)) c &= ~0x08;
+	  if ((k2 & K_START) && !(k2_was & K_START)) st2_send = 6;
+	  if (st2_send) { st2_send--; c &= ~0x02; }
+	  k2_was = k2; }
 	gm_pad1 = p; gm_coins = c;
 	keys_was = keys;
 	/* the cheats: in a game a player started (the demo is in play too, but never shows the ship's launch, state 9) */

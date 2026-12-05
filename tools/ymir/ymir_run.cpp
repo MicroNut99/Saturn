@@ -20,11 +20,12 @@
 static std::vector<uint32_t> last; static uint32_t lw, lh; static uint64_t nframes;
 // YMIR_PAD="<from>-<to>:<keys>,...": pad 1's keys held over those frames (S start, A B C X Y Z, U D L R) - the tests
 // of the menu and the game without a person (docs/21)
-struct PadSpan { long a, b; uint16_t k; }; static std::vector<PadSpan> pad_spans; static long cur_frame;
-static void pad_report(ymir::peripheral::PeripheralReport &r, void *) {
+// YMIR_PAD2: the same for pad 2 (player 2, docs/25)
+struct PadSpan { long a, b; uint16_t k; }; static std::vector<PadSpan> pad_spans, pad2_spans; static long cur_frame;
+static void pad_report(ymir::peripheral::PeripheralReport &r, void *ctx) {
     using B = ymir::peripheral::Button;
     uint16_t down = 0;
-    for (auto &s : pad_spans) if (cur_frame >= s.a && cur_frame <= s.b) down |= s.k;
+    for (auto &s : *(std::vector<PadSpan> *)ctx) if (cur_frame >= s.a && cur_frame <= s.b) down |= s.k;
     if (r.type == ymir::peripheral::PeripheralType::ControlPad) r.report.controlPad.buttons = (B)((uint16_t)B::All & ~down);
 }
 // YMIR_PROF=<file>,<from frame>[,<to frame>]: the master SH-2's instructions counted by address from that frame (the
@@ -69,7 +70,7 @@ int main(int argc, char **argv) {
     }
     // YMIR_WAV=<file>: the SCSP's output, 44,100 Hz stereo 16 bits (docs/20: the sound)
     if (const char *t = getenv("YMIR_WAV")) { wav = fopen(t, "wb"); fseek(wav, 44, SEEK_SET); sat->SCSP.SetSampleCallback({nullptr, sample_out}); }
-    if (const char *t = getenv("YMIR_PAD")) {
+    for (int pn = 1; pn <= 2; pn++) if (const char *t = getenv(pn == 1 ? "YMIR_PAD" : "YMIR_PAD2")) {
         using B = ymir::peripheral::Button;
         std::string s(t); size_t i = 0;
         while (i < s.size()) {
@@ -82,12 +83,13 @@ int main(int argc, char **argv) {
                 case 'C': k |= (uint16_t)B::C; break; case 'X': k |= (uint16_t)B::X; break; case 'Y': k |= (uint16_t)B::Y; break;
                 case 'Z': k |= (uint16_t)B::Z; break; case 'U': k |= (uint16_t)B::Up; break; case 'D': k |= (uint16_t)B::Down; break;
                 case 'L': k |= (uint16_t)B::Left; break; case 'R': k |= (uint16_t)B::Right; break; }
-                pad_spans.push_back({a, b, k});
+                (pn == 1 ? pad_spans : pad2_spans).push_back({a, b, k});
             }
             i = j + 1;
         }
-        sat->SMPC.GetPeripheralPort1().ConnectControlPad();
-        sat->SMPC.GetPeripheralPort1().SetPeripheralReportCallback({nullptr, pad_report});
+        auto &port = pn == 1 ? sat->SMPC.GetPeripheralPort1() : sat->SMPC.GetPeripheralPort2();
+        port.ConnectControlPad();
+        port.SetPeripheralReportCallback({pn == 1 ? (void *)&pad_spans : (void *)&pad2_spans, pad_report});
     }
     if (const char *t = getenv("YMIR_PROF")) {
         std::string s(t); size_t k = s.find(','); prof_file = s.substr(0, k);
