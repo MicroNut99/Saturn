@@ -28,7 +28,10 @@
 #define SCELL 0x20000
 #define SPLIT_ADJ 1
 
-volatile uint32_t gm_stat[16] __attribute__((used));    /* (figures for Ymir's runner and the screen) */
+volatile uint32_t gm_stat[16] __attribute__((used));
+#ifdef SPRPROF
+volatile uint32_t gm_sprprof[7] __attribute__((used));   /* (a test build: the sprites' parts, run totals in ticks - docs/26) */
+#endif    /* (figures for Ymir's runner and the screen) */
 
 /* ---- interrupts (the master's) */
 #define SCU_IMS_RESTORE() (*(volatile uint32_t *)0x25FE00A0 = *(volatile uint32_t *)0x06000348)
@@ -185,7 +188,7 @@ static void upload(void)
 	if (gm_vdp1_dirty) { cmax = 0; gm_vdp1_dirty = 0; }
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
 	for (int i = 0; i < o->ncmd; i++, c += 16) {
-		const struct sc_cmd *k = &o->cmd[i];
+		const struct sc_cmd *k = &o->cmds[i];
 		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0));
 		if (i >= cmax) { c[1] = 0; c[2] = 0x0080; c[5] = 0x0210; }
 		c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3);
@@ -272,6 +275,9 @@ static void slave_main(void)
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */
 		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = gm_spare; }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = gm_save_stat;   /* (the save: save.c) */
+#ifdef SPRPROF
+		gm_sprprof[0] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_sprprof[1] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_sprprof[2] += (uint16_t)(t1 - sc_prof[6]); gm_sprprof[3]++; gm_sprprof[4] += (uint32_t)SC.ncmd; gm_sprprof[5] += (uint32_t)SC.snew; gm_sprprof[6] += (uint32_t)SC.tnew;
+#endif
 		*(volatile uint32_t *)NC(&gm_stat[0]) = f;
 	}
 }
@@ -290,7 +296,7 @@ void jo_main(void)
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V7");
+	jo_printf(2, 2, "RTYPE LEO SATURN GAME V8");
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */

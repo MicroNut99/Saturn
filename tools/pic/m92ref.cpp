@@ -170,7 +170,7 @@ static void sat_draw(const sc_out *o)
 {
 	memset(sat_fb, 0, sizeof sat_fb);
 	for (int i = 0; i < o->ncmd; i++) {          // VDP1: in order, the last pixel stays; pen 0 not drawn; clipped to 320 x 240
-		const sc_cmd &c = o->cmd[i];
+		const sc_cmd &c = o->cmds[i];
 		const uint8_t *cell = o->scell + (size_t)c.cell * 128;
 		for (int py = 0; py < 16; py++) {
 			int y = c.y + py; if (y < 0 || y >= SC_LINES) continue;

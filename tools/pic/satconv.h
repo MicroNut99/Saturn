@@ -63,6 +63,7 @@ struct sc_out {
 	struct sc_layer nbg[4];
 	uint16_t back;                     /* the back screen's colour (the M92's backdrop: colour 0) */
 	struct sc_cmd cmd[SC_MAXCMD]; int ncmd;
+	const struct sc_cmd *cmds;         /* (the ncmd commands in VDP1's order: at the top of cmd[], docs/26) */
 	uint8_t sprio[2];                  /* priority number of a sprite: normal, over everything */
 	/* the caches: the cells are the caller's (VDP2 / VDP1 VRAM on the Saturn: written there by longwords, 4-byte
 	   aligned), what they hold is here */

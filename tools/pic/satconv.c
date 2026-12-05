@@ -113,7 +113,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 static unsigned svict;
 #define SC_MEMO 1024
 static uint16_t memo_code[SC_MEMO], memo_cell[SC_MEMO];
-static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
+__attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 {
 	int c = ht_find(SKEY(code));
 	if (c >= 0) { o->suse[c] = o->frame; return c; }
@@ -277,50 +277,52 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 #endif
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
 	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;
-	static struct sc_cmd tmp[SC_MAXCMD]; int n = 0;
+	/* (the commands are written from the top of cmd[] down: the M92's first sprite ends last, as VDP1 must draw it -
+	   no copy in reverse, docs/26) */
+	struct sc_cmd *const top = o->cmd + SC_MAXCMD; struct sc_cmd *cp = top;
 	const uint16_t *src = in->sbuf;
 	/* (the list once: each entry's place, by layer in the list's order) */
 	static uint16_t ent[256]; int nent[8] = { 0 }, first[9], ne = 0;
-	for (int offs = 0; offs < in->sprite_list && ne < 256;) { ent[ne++] = (uint16_t)offs; nent[(src[offs] >> 13) & 7]++; offs += 4 << ((src[offs] >> 11) & 3); }
+	for (int offs = 0; offs < in->sprite_list && ne < 256;) { uint16_t w = src[offs]; ent[ne++] = (uint16_t)offs; nent[(w >> 13) & 7]++; offs += 4 << ((w >> 11) & 3); }
 	static uint16_t ord[256]; first[0] = 0; for (int l = 0; l < 8; l++) first[l + 1] = first[l] + nent[l];
 	{ int at[8]; for (int l = 0; l < 8; l++) at[l] = first[l]; for (int i = 0; i < ne; i++) ord[at[(src[ent[i]] >> 13) & 7]++] = ent[i]; }
 #ifdef SC_PROF
 	sc_prof[5] = sc_prof_clock();
 #endif
+	uint32_t *const skey = o->skey; uint16_t *const suse = o->suse; const uint16_t frame = o->frame;
 	for (int i = 0; i < ne; i++) {
-			int offs = ord[i];
-			int x = src[offs + 3] & 0x1ff, y = src[offs + 0] & 0x1ff;
-			int code = src[offs + 1], color = src[offs + 2] & 0x3f;
-			int top = (src[offs + 2] >> 7) & 1;
-			int flipx = (src[offs + 2] >> 8) & 1, flipy = (src[offs + 2] >> 9) & 1;
-			int ncol = 1 << ((src[offs + 0] >> 11) & 3), nrow = 1 << ((src[offs + 0] >> 9) & 3);
-			x = (x - 16) & 0x1ff; y = 384 - 16 - y;
-			if (flipx) x += 16 * (ncol - 1);
-			for (int col = 0; col < ncol; col++) {
-				int s = 8 * col;
-				if (!flipy) s += nrow - 1;
-				for (int row = 0; row < nrow; row++) {
-					for (int k = 0; k < 2; k++) {
-						int sx = x - 512 * k - 80, sy = y - row * 16 - 8;
-						if (sx <= -16 || sx >= 320 || sy <= -16 || sy >= SC_LINES) continue;
-						if (n == SC_MAXCMD) { o->warn |= 8; continue; }
-						/* (a small direct table first, code -> cell, checked by the cell's own key: the big table only on a miss) */
-						int sc = (code + s) & 0x7fff, cell, mi = sc & (SC_MEMO - 1);
-						if (memo_code[mi] == (uint16_t)sc && o->skey[memo_cell[mi]] == (uint32_t)sc) { cell = memo_cell[mi]; o->suse[cell] = o->frame; }
-						else { cell = spr_cell(o, in, sc); if (cell < 0) continue; memo_code[mi] = (uint16_t)sc; memo_cell[mi] = (uint16_t)cell; }
-						tmp[n].x = (int16_t)sx; tmp[n].y = (int16_t)sy;
-						tmp[n].colr = (uint16_t)(top << 14 | color << 4);
-						tmp[n].cell = (uint16_t)cell; tmp[n].flip = (uint8_t)(flipx | flipy << 1);
-						n++;
-					}
-					s += flipy ? 1 : -1;
+		const uint16_t *e = src + ord[i];
+		uint16_t w0 = e[0], code = e[1], w2 = e[2];
+		int ncol = 1 << ((w0 >> 11) & 3), nrow = 1 << ((w0 >> 9) & 3);
+		/* (the sprite's lines: the bottom row at y0, each row 16 above; all off the screen - next sprite) */
+		int y0 = 384 - 16 - (w0 & 0x1ff) - 8;
+		if (y0 <= -16 || y0 - 16 * (nrow - 1) >= SC_LINES) continue;
+		int flipx = (w2 >> 8) & 1, flipy = (w2 >> 9) & 1;
+		uint16_t colr = (uint16_t)(((w2 >> 7) & 1) << 14 | (w2 & 0x3f) << 4); uint8_t flip = (uint8_t)(flipx | flipy << 1);
+		int x = ((e[3] & 0x1ff) - 16) & 0x1ff;
+		if (flipx) x += 16 * (ncol - 1);
+		for (int col = 0; col < ncol; col++, x += flipx ? -16 : 16) {
+			int sx0 = x - 80, sx1 = x - 512 - 80;          /* (the two places on the 512-wide circle) */
+			int v0 = sx0 > -16 && sx0 < 320, v1 = sx1 > -16 && sx1 < 320;
+			if (!v0 && !v1) continue;
+			int s = 8 * col + (flipy ? 0 : nrow - 1), ds = flipy ? 1 : -1;
+			for (int row = 0, sy = y0; row < nrow; row++, sy -= 16, s += ds) {
+				if (sy <= -16 || sy >= SC_LINES) continue;
+				if (cp == o->cmd) { o->warn |= 8; continue; }
+				/* (a small direct table first, code -> cell, checked by the cell's own key: the big table only on a miss) */
+				int sc = (code + s) & 0x7fff, cell, mi = sc & (SC_MEMO - 1);
+				if (memo_code[mi] == (uint16_t)sc && skey[cell = memo_cell[mi]] == (uint32_t)sc) suse[cell] = frame;
+				else { cell = spr_cell(o, in, sc); if (cell < 0) continue; memo_code[mi] = (uint16_t)sc; memo_cell[mi] = (uint16_t)cell; }
+				for (int k = 0; k < 2; k++) {
+					if (!(k ? v1 : v0)) continue;
+					if (cp == o->cmd) { o->warn |= 8; break; }
+					--cp; cp->x = (int16_t)(k ? sx1 : sx0); cp->y = (int16_t)sy; cp->colr = colr; cp->cell = (uint16_t)cell; cp->flip = flip;
 				}
-				x += flipx ? -16 : 16;
 			}
 		}
+	}
 #ifdef SC_PROF
 	sc_prof[6] = sc_prof_clock();
 #endif
-	for (int i = 0; i < n; i++) o->cmd[i] = tmp[n - 1 - i];
-	o->ncmd = n;
+	o->cmds = cp; o->ncmd = (int)(top - cp);
 }

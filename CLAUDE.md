@@ -65,12 +65,14 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (4 Dec 2026, 17:00)
+## Pick up here (4 Dec 2026, 17:40)
 
+- docs/26: game V8 (kit `work_claude\game_v8`) = V7 + the sprite loop rewritten (232 k cycles a picture to convert).
+  The slave's parts now: layers ~42 k each (reading the M92's VRAM from RAM-L after the cache purge), sprites ~57 k,
+  upload ~48 k. `EXTRA=-DSPRPROF` + `rtwork/game_ymir/sp.sh`: the sprites' parts.
 - docs/25: game V7 (kit `work_claude\game_v7`): docs/24's slave work, the pack `rtwork/gamecd7` (`gfx_all3.txt`: + the
   run without MAXIMUM POWER and the two-player run), G3.BIN in VDP2 VRAM 0x30000, player 2. Waiting for the console:
-  the sound, the title, the intro, two players, the stop report if it freezes. Sprites (~129 k cycles a picture) are
-  the slave's largest part.
+  the sound, the title, the intro, two players, the stop report if it freezes.
 - MAME logs for the PC check: also `glog5` (`NOPOWER=1`), `glog6` (`NOPOWER=1 TWOPLAYER=1`).
 - Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd7 HOTLIST=rtwork/sat/hot_v5.txt`
   (`TRACKS=` the test tones for Ymir); the PC check `tools/game/ghost_build.sh <roms> <cover> <out>`, logs `glog2`
