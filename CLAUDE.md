@@ -65,8 +65,15 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 09:30)
+## Pick up here (5 Dec 2026, 11:20)
 
+- docs/29: **V10 on the console failed** (title ~2 fps, no coin, demo ~1 fps, the stop report): the attract mode ran on
+  the fallback, whole subroutines at a time. Game V11 (kit `work_claude\game_v11`): `OPEN=rtwork/sat/open.txt` (xlat
+  `--open`, `tools/game/open_iter.sh` remakes it over all six logs), coverage `rtwork/sat/game2f` (`covadd.py`), pack
+  `rtwork/gamecd8`, G.BIN at 0x025BE000. **Test the attract mode for minutes with no input (Ymir, 24,000 frames) and
+  `ghost` on `glog7` (`NOPOKE=1`) after any change to the translation.** The console's MAME core is far slower than the
+  model's: keep the fallback's count near nothing. Waiting for the console: V11 (START alone starts; the menu's CREDITS
+  page shows the run's counts - a photograph of it).
 - docs/28: game V10 (kit `work_claude\game_v10`) = V9 + the upload only what changed (`PSITES=rtwork/vsites/psites.txt`,
   run.sh's default; satconv `lchg`): upload ~23 k cycles a picture. `sp.sh` with `EXTRA2=-DUPCHECK` checks the skips.
   Next to measure: the ~1.5 % of game frames with no picture (not the slave's time).
@@ -78,10 +85,10 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 - docs/25: game V7 (kit `work_claude\game_v7`): docs/24's slave work, the pack `rtwork/gamecd7` (`gfx_all3.txt`: + the
   run without MAXIMUM POWER and the two-player run), G3.BIN in VDP2 VRAM 0x30000, player 2. Waiting for the console:
   the sound, the title, the intro, two players, the stop report if it freezes.
-- MAME logs for the PC check: also `glog5` (`NOPOWER=1`), `glog6` (`NOPOWER=1 TWOPLAYER=1`).
-- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2e GAMECD=rtwork/gamecd7 HOTLIST=rtwork/sat/hot_v5.txt`
+- MAME logs for the PC check: also `glog5` (`NOPOWER=1`), `glog6` (`NOPOWER=1 TWOPLAYER=1`), `glog7` (no input, 22,000 frames, `NOPOKE=1`).
+- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2f GAMECD=rtwork/gamecd8 HOTLIST=rtwork/sat/hot_v5.txt`
   (`TRACKS=` the test tones for Ymir); the PC check `tools/game/ghost_build.sh <roms> <cover> <out>`, logs `glog2`
   (step 1), `glog3`, `glog4` (`NOPOKE=1`).
 - The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN).
-- Memory: the cart is full (cold 0x025B67C8, G.BIN 0x025B8000-0x027F7D54, hash keys 0x027F8000); RAM-H ~11 KB free;
-  VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x30000-0x3FFFF G3.BIN (31.6 of 64 KB), 0x65000- G2.BIN (105 of 110.6 KB); VDP1 VRAM 0x70800- free.
+- Memory: the cart is full (COLD.BIN 1,818,672 of 1,826,816 bytes - conv.sh stops the build past it; G.BIN 0x025BE000-0x027F8000, hash keys 0x027F8000); RAM-H ~11 KB free;
+  VDP2 VRAM 0x20000-0x2FFFF the resume hash, 0x30000-0x3FFFF G3.BIN (56.2 of 64 KB), 0x65000- G2.BIN (105 of 110.6 KB); VDP1 VRAM 0x70800- free.
