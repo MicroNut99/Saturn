@@ -21,3 +21,4 @@ tools/pictest/out/
 *.CUE
 *.rgb
 tools/game/sat/out/
+tools/carttest/out/
