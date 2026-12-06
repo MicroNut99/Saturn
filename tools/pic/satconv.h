@@ -42,6 +42,8 @@ struct sc_in {
 	                                      writer after a write there; vall raised for a write it could not place - docs/27) */
 	const volatile uint32_t *vall;
 	const uint8_t *sprs_over; long sprs_cut;   /* (packed sprites at sprs + cut and on are at sprs_over: G3.BIN, docs/25) */
+	const uint8_t *tsum, *ssum;     /* (docs/39, optional: the sum of each tile's 32 bytes, by its rank; of each packed
+	                                   sprite's 128, by its place - modulo 256. A new cell's source is held against it) */
 	const uint32_t *soff;           /* (the game's pack, tools/game/pack_game.py: the sprites packed - sidx's place n at
 	                                   sprs + soff[n - 1], four quarters of a 32-bit mask of the non-zero bytes and those
 	                                   bytes, each padded to 4; NULL: plain 128-byte cells) */
@@ -82,6 +84,10 @@ struct sc_out {
 	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
+#ifdef SC_DBGCNT
+	uint32_t dbg[6];                   /* (a test, docs/39 - a picture's: rows gone through whole, in part, entries looked at, entries changed, rows let go, purge entries) */
+#endif
+	uint32_t rdbad;                    /* (docs/39: cells made from a source that was not its sum's after eight reads) */
 	uint32_t rderr, wrerr;             /* (SC_VERIFY: a cell's source read twice not the same, a cell read back not as written - all pictures, docs/31) */
 	uint32_t tmiss_pics, smiss_pics, tpurged;   /* (docs/37, all pictures: those with no cell for a tile / a sprite; rows of unseen entries let go) */
 	int vbad;                          /* (rows changed that the write counts missed, all pictures: docs/27) */

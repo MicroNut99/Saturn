@@ -11,6 +11,7 @@ O=$H/out; rm -rf $O; mkdir -p $O/cd
 cp $H/*.c $H/*.h $H/makefile $H/conv.sh $H/sums.py $G/m92m.c $G/m92m.h $P/satconv.c $P/satconv.h $V/pg.h $V/pgsum.py $O/
 cp "$4"/PRG.BIN "$4"/G.BIN "$4"/G2.BIN $O/cd/
 rm -f $O/cd/G3.BIN; if [ -f "$4"/G3.BIN ]; then cp "$4"/G3.BIN $O/cd/; fi
+rm -f $O/cd/G4.BIN; if [ -f "$4"/G4.BIN ]; then cp "$4"/G4.BIN $O/cd/; fi   # (the cells' sums, pack_game.py - docs/39)
 rm -f $O/cd/LOAD.BIN; if [ -f "$4"/LOAD.BIN ]; then cp "$4"/LOAD.BIN $O/cd/; fi   # (the loading picture: pack_load.py, docs/30)
 [ -f "$4"/SND.BIN ] && cp "$4"/SND.BIN $O/cd/   # (the effects, tools/snd/pack_snd.py)
 CC=$J/Compiler/LINUX/bin/sh-none-elf-gcc-8.2.0

@@ -259,6 +259,13 @@ int main(int argc, char **argv)
 				  if (!t3) { t3 = true; if (FILE *f3 = fopen(p.c_str(), "rb")) { fclose(f3); g3 = ld(p); } }
 				  if (!g3.empty()) { in.sprs_over = g3.data(); in.sprs_cut = (long)g.size() - (long)(in.sprs - g.data()); } }
 				in.tidx = in.sidx = nullptr; in.soff = nullptr;
+				// (G4.BIN, docs/39: the cells' sums - satconv built with SC_VERIFY holds each new cell's source against them.
+				//  M92_GFLIP=<n>: n bits of the pack's graphics changed first, as the console's cart does - they must be found)
+				{ static std::vector<uint8_t> g4; static bool t4; std::string p(gp); p = p.substr(0, p.rfind('/') + 1) + "G4.BIN";
+				  if (!t4) { t4 = true; if (FILE *f4 = fopen(p.c_str(), "rb")) { fclose(f4); g4 = ld(p); }
+				    if (const char *fl = getenv("M92_GFLIP")) { uint32_t x = 12345; size_t lo = 16 + 8192 + 4096;
+				      for (int i = 0; i < atoi(fl); i++) { x = x * 1664525u + 1013904223u; size_t a = lo + (x >> 4) % (g.size() - lo); g[a] ^= (uint8_t)(1 << (x & 7)); } } }
+				  if (g4.size() >= ((nt + 3) & ~3u) + ns) { in.tsum = g4.data(); in.ssum = g4.data() + ((nt + 3) & ~3u); } }
 			}
 			sc_frame(sc, &in);
 			sat_draw(sc);
@@ -323,8 +330,9 @@ int main(int argc, char **argv)
 			printf("stats %d: backdrop %d | PF3 b %d f %d | PF2 b %d f %d | PF1 b %d f %d | spr %d top %d | spr hidden %d, under a back pixel %d | segments %d\n",
 				n, c[0], c[5], c[6], c[3], c[4], c[1], c[2], c[7], c[8], hidden, quirk, nseg);
 		}
+		if (sat && (sc->rderr || sc->rdbad)) printf("sums %d: reads made again %u, cells from a source not its sum's %u\n", n, sc->rderr, sc->rdbad);   // (docs/39)
 		memcpy(prev, bmp, sizeof prev); have = true;
 	}
-	if (sat) printf("sat: %ld pixels off in all\n", sat_off);
+	if (sat) printf("sat: %ld pixels off in all; reads made again %u, cells from a source not its sum's %u\n", sat_off, sc->rderr, sc->rdbad);
 	return bad_total ? 1 : 0;
 }

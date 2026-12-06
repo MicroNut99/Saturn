@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "19"
+#define GM_VER "20"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define TIDX_AT 0x60000                            /* (VDP1 VRAM: the tiles' index, 12 KB - docs/37) */
@@ -635,11 +635,14 @@ static void report(int who, int why)
 	if (!mem_done && on_slave) { memv = gm_mem_check(0) | 0x80000000u; mem_done = 1; v[11] = memv; gm_report(who, v, 22, r, 22); }
 	if (fbad < 0 && on_slave) fbad = gm_fine_check(fev, 14);
 }
-uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff); }   /* (the menu's CREDITS page) */
+uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.rdbad) & 0xffff); }   /* (docs/39: reads made again, cells made from a source not its sum's) */   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
-static int gm_g3_len;
+static int gm_g3_len, gm_g4_len;                 /* (G4.BIN: the cells' sums, after G3.BIN's bytes in VDP2 VRAM - docs/39) */
 volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
-volatile uint32_t gm_cell_stat[4];              /* (docs/37: pictures with no cell for a tile, for a sprite; rows of unseen names let go; the most new tile cells in a picture) */
+#ifdef SLOWLOG
+volatile uint32_t gm_slow_log[12 * 160] __attribute__((used)), gm_slow_n __attribute__((used));
+#endif
+volatile uint32_t gm_cell_stat[6];              /* (docs/37: pictures with no cell for a tile, for a sprite; rows of unseen names let go; the most new tile cells in a picture) */
 void gm_abus_lock(void); void gm_abus_unlock(void);
 static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
 static void slave_main(void)
@@ -674,6 +677,7 @@ static void slave_main(void)
 	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
 	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
 	if (gm_g3_len) { IN.sprs_over = (const uint8_t *)GM_G3_VRAM; IN.sprs_cut = (long)(GM_G_END - GM_G_AT) - (long)(IN.sprs - g); }
+	if (gm_g4_len >= (int)((nt + 3) & ~3u) + (int)ns) { IN.tsum = (const uint8_t *)(GM_G3_VRAM + ((uint32_t)(gm_g3_len + 3) & ~3u)); IN.ssum = IN.tsum + ((nt + 3) & ~3u); }
 #ifdef GM_VGEN
 	{ extern volatile uint32_t gm_vgen[256], gm_vall; IN.vgen = (const volatile uint32_t *)NC(gm_vgen); IN.vall = (const volatile uint32_t *)NC(&gm_vall); }   /* (docs/27: read past the cache) */
 #endif
@@ -750,7 +754,7 @@ static void slave_main(void)
 		uint16_t t0 = frt();
 		SWHERE(2);
 		sc_frame(&SC, &IN);
-		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = SC.smiss_pics; cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; }
+		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = SC.smiss_pics; cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; cs[4] = (uint32_t)SC.vbad; cs[5] = SC.rderr << 16 | (SC.rdbad & 0xffff); }
 		vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
 		uint16_t t1 = frt();
 		SWHERE(3);
@@ -773,7 +777,11 @@ static void slave_main(void)
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
-		{ volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); uint32_t ct = (uint16_t)(t1 - t0); ch[ct >> 8 < 15 ? ct >> 8 : 15]++; if (ct * 128 > ch[17]) ch[17] = ct * 128; }
+		{ volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); uint32_t ct = (uint16_t)(t1 - t0); ch[ct >> 8 < 15 ? ct >> 8 : 15]++; if (ct * 128 > ch[17]) ch[17] = ct * 128;
+#ifdef SLOWLOG                                   /* (docs/39, a test build: the pictures over 400,000 cycles - the blank, the cycles, the new tile and sprite cells; pgrun.py) */
+		  { extern volatile uint32_t gm_slow_log[12 * 160], gm_slow_n; if (ct * 128 > 400000 && gm_slow_n < 160) { volatile uint32_t *sl = (volatile uint32_t *)NC(&gm_slow_log[12 * gm_slow_n]); sl[0] = *(volatile uint32_t *)NC(&gm_vbl); sl[1] = ct * 128; sl[2] = (uint32_t)SC.tnew << 16 | ((uint32_t)SC.snew & 0xffff); sl[3] = SC.dbg[0] << 16 | (SC.dbg[1] & 0xffff); sl[4] = SC.dbg[2] << 16 | (SC.dbg[3] & 0xffff); sl[5] = SC.dbg[5]; for (int i = 0; i < 4; i++) sl[6 + i] = (uint32_t)(uint16_t)(sc_prof[i + 1] - sc_prof[i]) * 128; sl[10] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128; sl[11] = 0; gm_slow_n++; } for (int i = 0; i < 6; i++) SC.dbg[i] = 0; }
+#endif
+		}
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */
 		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = *(volatile uint32_t *)NC(&gm_spare); }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = *(volatile uint32_t *)NC(&gm_save_stat);   /* (the save: save.c) */
 #ifdef SPRPROF
@@ -845,6 +853,9 @@ void jo_main(void)
 	jo_printf(2, 3, "READING G3.BIN  ");
 	if (!jo_fs_read_file_ptr("G3.BIN", v + 0xd0000, &len) || len > 0x10000) len = 0;
 	gm_g3_len = len;
+	{ int l4 = 0, at = (gm_g3_len + 3) & ~3;
+	  if (!jo_fs_read_file_ptr("G4.BIN", v + 0xd0000 + at, &l4) || at + l4 > 0x10000) l4 = 0;
+	  gm_g4_len = l4; }
 	/* (G2.BIN, for VDP2 VRAM 0x65000, held in the V33's pages E-F the same way: written at once it lay over the loading
 	   text's screen - the characters all over the picture, docs/30) */
 	jo_printf(2, 3, "READING G2.BIN  ");
@@ -880,7 +891,7 @@ void jo_main(void)
 	  gm_load_bad = (uint32_t)bad << 16 | first; }
 	gm_save_init();                                           /* (the high scores saved before: save.c) */
 	jo_core_tv_off();                                         /* (the loading picture's last lines are where G3.BIN goes) */
-	for (int i = 0; i < gm_g3_len; i += 2) *(volatile uint16_t *)(GM_G3_VRAM + i) = (uint16_t)(v[0xd0000 + i] << 8 | v[0xd0001 + i]);
+	for (int i = 0; i < ((gm_g3_len + 3) & ~3) + gm_g4_len; i += 2) *(volatile uint16_t *)(GM_G3_VRAM + i) = (uint16_t)(v[0xd0000 + i] << 8 | v[0xd0001 + i]);
 	for (int i = 0; i < g2_len; i += 2) *(volatile uint16_t *)(GM_G2_VRAM + i) = (uint16_t)(v[0xe0000 + i] << 8 | v[0xe0001 + i]);
 	for (uint32_t i = 0xd0000; i < 0xfb000; i += 4) *(uint32_t *)(v + i) = 0;
 	vdp_init();

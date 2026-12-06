@@ -9,7 +9,24 @@
    the caller's address of p past the cache - and the cell is read back from VRAM after it is written; a read or a write
    that does not agree is done again and counted (rderr, wrerr). The console showed one tile cell with bit 15 of its
    words lost for as long as the cell lived. */
+/* (docs/39) With the pack's sums (sc_in tsum / ssum: a byte a tile, a byte a sprite - the sum of its bytes, kept where
+   reads are not in doubt) a new cell's source is read once, through the cache, and held against its sum; only a read
+   that does not agree is made again (past the cache, the cache's lines of it thrown away - SC_PURGE), rderr counted;
+   eight reads none right: rdbad, the cell made from the last. The cell is not read back from VRAM (wrerr: 0 in every
+   report of the console since V15's VRAM cycle patterns) unless SC_WRCHECK. Two reads and a read back of every new
+   cell were most of a new cell's time: a screen of new tiles stood the picture still for 12 frames on the console,
+   a scene of new sprites every frame ran at half the pictures. */
 static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
+#ifndef SC_PURGE                     /* (the caller's: the CPU cache's lines of n bytes at p thrown away) */
+#define SC_PURGE(p, n) ((void)0)
+#endif
+/* the sum of n longs' bytes, modulo 256 (n <= 128: each half of acc holds two bytes' sums) */
+__attribute__((unused)) static unsigned sc_bsum(const uint32_t *w, int n)
+{
+	uint32_t acc = 0;
+	for (int i = 0; i < n; i++) acc += (w[i] & 0x00ff00ffu) + ((w[i] >> 8) & 0x00ff00ffu);
+	return (acc + (acc >> 16)) & 0xffu;
+}
 
 /* (a word whose bytes, high first, are to be stored in memory order: as it is on the big-endian SH-2) */
 static uint32_t sc_be32(uint32_t v)
@@ -87,6 +104,23 @@ static int code_rank(const uint8_t *bm, const uint8_t *rk, int c)
 	return (int)(rk[2 * (c >> 5)] << 8 | rk[2 * (c >> 5) + 1]) + (b == 31 ? 0 : pop32(w >> (b + 1)));
 }
 static unsigned tvict = 1;
+/* (docs/39) The tile keys looked up last, a direct table: a screen's names come back to a few hundred tiles, and each
+   name made again asks twice - the old entry's cell, the new one's. The hash table's keys are in the low work RAM on the
+   Saturn (60 cycles a miss, a probe or more a miss); these 6 KB are with the program. A picture of 3,600 names made
+   again stood 12 frames on the console. A cell given to another tile: its key's place here emptied. */
+#ifndef SC_TMEMO
+#define SC_TMEMO 1024
+#endif
+static uint32_t tm_key[SC_TMEMO]; static uint16_t tm_cell[SC_TMEMO];
+#define TM_AT(k) (((k) ^ (k) >> 10) & (SC_TMEMO - 1))
+static int tfind(uint32_t k)
+{
+	unsigned i = TM_AT(k);
+	if (tm_key[i] == k) return tm_cell[i];
+	int c = ht_find(k);
+	if (c >= 0) { tm_key[i] = k; tm_cell[i] = (uint16_t)c; }
+	return c;
+}
 
 static int refmode;               /* (the layers keep src[]: tuse[] is a cell's reference count, not its frame) */
 /* (SC_NAME_PUT, docs/33: the caller puts a picture's names into VRAM later than its cells - with the picture's registers,
@@ -122,57 +156,65 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 {
 	if (var == V_NONE) return 0;
 	uint32_t k = (uint32_t)code << 2 | (uint32_t)var;
-	int c = ht_find(k);
+	int c = tfind(k);
 	if (c >= 0) { if (refmode) o->tuse[c]++; else o->tuse[c] = o->frame; return c; }
 	if (tfull_at == o->frame) { o->tmiss_full++; return -1; }
 	/* a cell not used this frame - or, counting references, used by no name (cell 0: blank, kept) */
 	int tries = 0;
 	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; tfull_at = o->frame; return -1; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
-	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
-	static const uint8_t blank[128];
-	const uint8_t *src;
+	if (o->tkey[c] != 0xffffffffu) { uint32_t ok = o->tkey[c]; ht_del(ok); if (tm_key[TM_AT(ok)] == ok) tm_key[TM_AT(ok)] = 0xffffffffu; }
+	static const uint32_t blankw[32];
+	const uint8_t *const blank = (const uint8_t *)blankw;
+	const uint8_t *src; int r = -1;
 	SC_BUS_LOCK();                 /* (the Saturn: the pack is in the cart - its reads with the A-bus lock held, docs/35) */
 	if (in->tbm) {
-		int r = code_rank(in->tbm, in->trk, code);
-#ifdef SC_VERIFY                    /* (docs/37: the pack's index too - a wrong rank is another tile's graphics, read right twice) */
-		{ int r2 = code_rank((const uint8_t *)SC_NC(in->tbm), (const uint8_t *)SC_NC(in->trk), code);
-		  for (int t = 0; r2 != r && t < 8; t++) { o->rderr++; r = r2; r2 = code_rank((const uint8_t *)SC_NC(in->tbm), (const uint8_t *)SC_NC(in->trk), code); } }
-#endif
+		r = code_rank(in->tbm, in->trk, code);         /* (the index is in VRAM since docs/37: read once) */
 		src = r < 0 ? blank : in->tiles + (unsigned long)r * 32;
 	}
 	else src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
 #ifdef SC_VERIFY
 	uint32_t raw[8];
 	{ const uint32_t *ca = (const uint32_t *)src; const volatile uint32_t *nc = (const volatile uint32_t *)SC_NC(src);
-	  int tries = 0, bad;
-	  do {
-		bad = 0;
-		for (int i = 0; i < 8; i++) raw[i] = nc[i];
-		for (int i = 0; i < 8; i++) if (raw[i] != (tries ? nc[i] : ca[i])) bad = 1;
-		if (bad) o->rderr++;
-	  } while (bad && ++tries < 8);
+	  if (in->tsum && r >= 0) {
+		unsigned want = in->tsum[r];
+		for (int i = 0; i < 8; i++) raw[i] = ca[i];
+		for (int tries = 0; sc_bsum(raw, 8) != want; tries++) {
+			o->rderr++;
+			if (tries >= 7) { o->rdbad++; break; }
+			SC_PURGE(src, 32);
+			for (int i = 0; i < 8; i++) raw[i] = nc[i];
+		}
+	  } else {
+		int tries = 0, bad;
+		do {
+			bad = 0;
+			for (int i = 0; i < 8; i++) raw[i] = nc[i];
+			for (int i = 0; i < 8; i++) if (raw[i] != (tries ? nc[i] : ca[i])) bad = 1;
+			if (bad) o->rderr++;
+		} while (bad && ++tries < 8);
+	  }
 	  src = (const uint8_t *)raw; }
 	SC_BUS_UNLOCK();
 #endif
-	union { uint8_t b[32]; uint32_t w[8]; } t;
-	for (int i = 0; i < 32; i++) {
-		uint8_t b = src[i], hi = b >> 4, lo = b & 15;
-		if (var == V_LOW) { if (hi >= 8) hi = 0; if (lo >= 8) lo = 0; }
-		else if (var == V_HIGH) { if (hi < 8) hi = 0; if (lo < 8) lo = 0; }
-		t.b[i] = (uint8_t)(hi << 4 | lo);
-	}
+	/* (the variants by longs: a pen is a nibble - its high bit in m, every bit of a front pen's nibble in m * 15) */
+	uint32_t tw[8];
+	{ const uint32_t *sw = (const uint32_t *)src;      /* (the packs are 4-byte aligned) */
+	  if (var == V_LOW) for (int i = 0; i < 8; i++) { uint32_t w = sw[i], m = (w >> 3) & 0x11111111u; tw[i] = w & ~(m * 15u); }
+	  else if (var == V_HIGH) for (int i = 0; i < 8; i++) { uint32_t w = sw[i], m = (w >> 3) & 0x11111111u; tw[i] = w & (m * 15u); }
+	  else for (int i = 0; i < 8; i++) tw[i] = sw[i]; }
 	volatile uint32_t *d = (volatile uint32_t *)(o->tcell + (unsigned long)c * 32);
-	for (int i = 0; i < 8; i++) d[i] = t.w[i];
-#ifdef SC_VERIFY
+	for (int i = 0; i < 8; i++) d[i] = tw[i];
+#if defined(SC_VERIFY) && defined(SC_WRCHECK)
 	for (int tries = 0; tries < 4; tries++) {
 		int bad = 0;
-		for (int i = 0; i < 8; i++) if (d[i] != t.w[i]) { bad = 1; d[i] = t.w[i]; }
+		for (int i = 0; i < 8; i++) if (d[i] != tw[i]) { bad = 1; d[i] = tw[i]; }
 		if (!bad) break;
 		o->wrerr++;
 	}
 #endif
 	o->tkey[c] = k; o->tuse[c] = refmode ? 1 : o->frame; ht_put(k, c); o->tnew++;
+	tm_key[TM_AT(k)] = k; tm_cell[TM_AT(k)] = (uint16_t)c;
 	return c;
 }
 
@@ -187,9 +229,12 @@ static void spr_unpack(const uint32_t *z, uint32_t *out)
 		const uint8_t *zb = (const uint8_t *)z++;
 		uint32_t mk = (uint32_t)zb[0] << 24 | (uint32_t)zb[1] << 16 | (uint32_t)zb[2] << 8 | zb[3];   /* (big-endian) */
 		const uint8_t *b = (const uint8_t *)z; int n = 0;
-		for (int w = 0; w < 8; w++) {
-			uint32_t v = 0;
-			for (int k = 0; k < 4; k++) { v <<= 8; if (mk & 0x80000000u) v |= b[n++]; mk <<= 1; }
+		for (int w = 0; w < 8; w++) {          /* (four bytes of the cell at a time: none kept, all kept, else one by one) */
+			unsigned nib = mk >> 28; uint32_t v;
+			mk <<= 4;
+			if (!nib) v = 0;
+			else if (nib == 15) { v = (uint32_t)b[n] << 24 | (uint32_t)b[n + 1] << 16 | (uint32_t)b[n + 2] << 8 | b[n + 3]; n += 4; }
+			else { v = 0; if (nib & 8) v = (uint32_t)b[n++] << 24; if (nib & 4) v |= (uint32_t)b[n++] << 16; if (nib & 2) v |= (uint32_t)b[n++] << 8; if (nib & 1) v |= b[n++]; }
 			out[8 * q + w] = sc_be32(v);
 		}
 		z += (n + 3) >> 2;
@@ -207,27 +252,33 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
 	static const uint32_t blank[32];
-	long zoff = -1;
+	long zoff = -1; int sk = -1;
 	SC_BUS_LOCK();
-	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code);
-#ifdef SC_VERIFY
-		{ int r2 = code_rank((const uint8_t *)SC_NC(in->sbm), (const uint8_t *)SC_NC(in->srk), code);
-		  for (int t = 0; r2 != r && t < 8; t++) { o->rderr++; r = r2; r2 = code_rank((const uint8_t *)SC_NC(in->sbm), (const uint8_t *)SC_NC(in->srk), code); } }
-#endif
-		if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
+	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code);          /* (the index is in VRAM: read once) */
+		if (r >= 0) { sk = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * sk); } }
 	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
 	uint32_t buf[32];
 	if (zoff >= 0) {
 		const uint32_t *z = (const uint32_t *)(in->sprs_over && zoff >= in->sprs_cut ? in->sprs_over + (zoff - in->sprs_cut) : in->sprs + zoff);
 		spr_unpack(z, buf);
 #ifdef SC_VERIFY
-		{ uint32_t chk[32]; int tries = 0, bad;
-		  do {
-			bad = 0;
-			spr_unpack((const uint32_t *)SC_NC(z), chk);
-			for (int i = 0; i < 32; i++) if (chk[i] != buf[i]) { bad = 1; buf[i] = chk[i]; }
-			if (bad) o->rderr++;
-		  } while (bad && ++tries < 8); }
+		if (in->ssum && sk >= 0) {
+			unsigned want = in->ssum[sk];
+			for (int tries = 0; sc_bsum(buf, 32) != want; tries++) {
+				o->rderr++;
+				if (tries >= 7) { o->rdbad++; break; }
+				SC_PURGE(z, 160);                              /* (a packed cell is 144 bytes at most) */
+				spr_unpack((const uint32_t *)SC_NC(z), buf);
+			}
+		} else {
+			uint32_t chk[32]; int tries = 0, bad;
+			do {
+				bad = 0;
+				spr_unpack((const uint32_t *)SC_NC(z), chk);
+				for (int i = 0; i < 32; i++) if (chk[i] != buf[i]) { bad = 1; buf[i] = chk[i]; }
+				if (bad) o->rderr++;
+			} while (bad && ++tries < 8);
+		}
 #endif
 	} else {
 		const uint8_t *src = in->sbm || (in->soff && in->sidx) ? (const uint8_t *)blank : !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
@@ -236,7 +287,7 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	SC_BUS_UNLOCK();
 	{ volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
 	  for (int i = 0; i < 32; i++) d[i] = buf[i];
-#ifdef SC_VERIFY
+#if defined(SC_VERIFY) && defined(SC_WRCHECK)
 	  for (int tries = 0; tries < 4; tries++) {
 		int bad = 0;
 		for (int i = 0; i < 32; i++) if (d[i] != buf[i]) { bad = 1; d[i] = buf[i]; }
@@ -261,6 +312,7 @@ void sc_init(struct sc_out *o)
 	/* (the blank cell 0) */
 	if (tc) for (int i = 0; i < 8; i++) ((volatile uint32_t *)tc)[i] = 0;
 	for (int i = 0; i < HT; i++) ht_key[i] = 0xffffffffu;
+	for (int i = 0; i < SC_TMEMO; i++) tm_key[i] = 0xffffffffu;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
 	tvict = 1; svict = 0; tfull_at = sfull_at = 0; purge_all = 0;
@@ -298,7 +350,7 @@ static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
 	uint16_t oa = (uint16_t)old;
 	if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
 	int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
-	if (ov != V_NONE) { int oc = ht_find((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
+	if (ov != V_NONE) { int oc = tfind((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
 }
 /* (docs/37) The entries a picture does not show - a row no line shows, the columns outside the 41 its lines start at,
    a map no part uses - kept their cells for as long as the game left them alone: over a few minutes every one of the
@@ -363,6 +415,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
 			int vchk = 0;
+			int pi0 = 0, pi1 = nc;              /* (the columns gone through, of the nc from c0: all of them, or - below - the new ones) */
 			if (nbg == 1 && !srow) pf2_grp[0][m][r] = pf2_grp[1][m][r] = 0;   /* (the row made whole: counted again) */
 			if (srow && vgen) {     /* (the master's count of its writes to the row's 256 bytes: the same, and the same columns -
 			                           the row as it was, not read; one row a layer a picture read anyway - docs/27) */
@@ -372,9 +425,26 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (sg[0] == tag && sg[1] == g) vchk = 1;
 #else
 				if (sg[0] == tag && sg[1] == g) { if (r != vrr) continue; vchk = 1; }
+				/* (docs/39) Not written, and the lines' left edge a few columns on: the columns that came into the 41
+				   are the only ones to go through. Up to V19 every row of the layer was gone through whole each time
+				   the scroll passed 8 pixels - 250,000 cycles, a picture lost every 32 frames of a slow scroll. */
+				else if (sg[1] == g && nc == 41 && r != vrr && (sg[0] & 0xffffff00u) == (tag & 0xffffff00u) && (sg[0] & 0xff) < 64) {
+					int d = (c0 - (int)(sg[0] & 0xff)) & 63;
+					if (d >= 1 && d <= 8) pi0 = 41 - d;                  /* (to the right: the last d columns are new) */
+					else if (d >= 56) pi1 = 64 - d;                      /* (to the left: the first 64 - d) */
+				}
 #endif
 				sg[0] = tag; sg[1] = g;
 				SC_ROW_FRESH(row, 256);   /* (the row's data no older than its count: the cache may hold it from another layer) */
+#ifdef SC_PART_CHECK                    /* (a test, docs/39: the columns not gone through must be as they were - vbad counts one that is not) */
+				if (pi0 || pi1 != nc) for (int i = 0, c = c0; i < nc; i++, c = (c + 1) & 63)
+					if ((i < pi0 || i >= pi1) && srow[c] != SC_PAIR(row + 2 * c)) {
+						const volatile uint32_t *gp = &vgen[((base + 128 * r) & 0x7fff) >> 7]; int t = 20000;   /* (the master between its write and its count: not counted) */
+						while (t && *gp + *in->vall == g) t--;
+						if (!t && !o->vbad++) o->vbad_row = ((base + 128 * r) & 0x7fff) >> 7;
+						pi0 = 0; pi1 = nc; break;
+					}
+#endif
 			} else if (srow) {      /* (the row as it was last time: nothing to do) */
 				uint32_t s1 = 0, s2 = 0;
 				/* (two runs - to the row's end, then from its start - no wrap in the loop; a rotate by one: the SH-2 has
@@ -387,7 +457,10 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (sg[0] == tag && sg[1] == s1 && sg[2] == s2) continue;
 				sg[0] = tag; sg[1] = s1; sg[2] = s2;
 			}
-			for (int i = 0, c = c0; i < nc; i++, c = (c + 1) & 63) {
+#ifdef SC_DBGCNT
+			o->dbg[pi0 || pi1 != nc ? 1 : 0]++; o->dbg[2] += (uint32_t)(pi1 - pi0);
+#endif
+			for (int i = pi0, c = (c0 + pi0) & 63; i < pi1; i++, c = (c + 1) & 63) {
 				uint32_t key = SC_PAIR(row + 2 * c);   /* code << 16 | attribute */
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
 					uint32_t old = srow[c];
@@ -402,6 +475,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					}
 					                        /* (changed with no write counted - the count read again: a write while the row was
 					                           read is counted and caught next time - counting is off from here, sc_frame) */
+#ifdef SC_DBGCNT
+					o->dbg[3]++;
+#endif
 					srow[c] = key; pclean[nbg][m][r] = 0xff;
 					if (old != 0xffffffffu) name_drop(o, nbg, m, r, old);
 				}
@@ -448,7 +524,13 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					if (keep && ((c - c0) & 63) < nc) continue;
 					name_drop(o, nbg, m, r, old); srow[c] = 0xffffffffu; any = 1;
 				}
-				if (any) { ly->sig[m][r][0] = 0; o->tpurged++; }
+#ifdef SC_DBGCNT
+				o->dbg[5]++;
+#endif
+				/* (docs/39: a shown row keeps its mark - what went is outside the columns it was made for this picture, and
+				   comes back only as new columns, which are gone through. With the mark gone every row was gone through
+				   whole at the next 8 pixels of scroll) */
+				if (any) { if (!keep) ly->sig[m][r][0] = 0; o->tpurged++; }
 			}
 		}
 	}

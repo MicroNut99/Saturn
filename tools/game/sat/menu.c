@@ -99,7 +99,7 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 }
 
 /* ---- the menu */
-enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_FLASH, M_CREDITS, M_N };
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_CREDITS, M_N };
 static const char *const lives_name[4] = { "3", "2", "4", "5" };
 static const char *const diff_name[4] = { "NORMAL", "EASY", "HARD", "VERY EASY" };
 COLD static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
@@ -141,12 +141,14 @@ COLD static void draw(int sel, int credits)
 		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long, gm_speed, gm_speed_min, gm_irq_held, gm_revive;
 		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
 		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 152, b, BANK_G);
-		  q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6); put_text(48, 162, b, BANK_G);
+		  /* (docs/39: S - the pictures the slave took over 491,000 cycles to convert, a frame and a tenth, and its longest in ms) */
+		  { extern volatile uint32_t gm_conv_hist[18]; q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6);
+		    q = cat(q, " S "); q = hx(q, *NCV(&gm_conv_hist[15]), 4); *q++ = ' '; q = dc(q, *NCV(&gm_conv_hist[17]) / 26874); put_text(48, 162, b, BANK_G); }
 		  uint32_t sp = *NCV(&gm_speed), lo = *NCV(&gm_speed_min); if (sp > 99) sp = 99; if (lo > 99) lo = 99;
 		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
 		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2); put_text(48, 172, b, BANK_Y); }
 		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
-		{ extern volatile uint32_t gm_cell_stat[4]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
+		{ extern volatile uint32_t gm_cell_stat[6]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
 		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
 		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 204, b, BANK_G); }
 	} else {
@@ -160,7 +162,6 @@ COLD static void draw(int sel, int credits)
 			case M_CONT: nm = "CONTINUE"; v = gm_opt[O_NOCONT] ? "OFF" : "ON"; break;
 			case M_DEMO: nm = "DEMO SOUNDS"; v = gm_opt[O_NODEMO] ? "OFF" : "ON"; break;
 			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
-			case M_FLASH: nm = "SHIP FLASH"; v = gm_opt[O_NOFLASH] ? "OFF" : "ON"; break;
 			case M_CREDITS: nm = "CREDITS"; break;
 			default: nm = cheats[i - M_CHEAT].name; v = (gm_opt[O_CHEATS] >> (i - M_CHEAT)) & 1 ? "ON" : "OFF"; break;
 			}
@@ -194,6 +195,7 @@ enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_A = 16, K_B = 32, K_C = 
 
 void __jo_input_frame_start(void);
 void gm_snd_push(uint8_t c);
+static uint32_t key_hold;                   /* (buttons held as the menu closed: not the game's until let go) */
 COLD static void menu_run(void)
 {
 	/* the slave done with the picture it has (its last upload stands; ours go after it) */
@@ -238,24 +240,22 @@ COLD static void menu_run(void)
 			case M_CONT: gm_opt[O_NOCONT] ^= 1; break;
 			case M_DEMO: gm_opt[O_NODEMO] ^= 1; break;
 			case M_AUTO: gm_opt[O_AUTO] = !gm_opt[O_AUTO]; break;
-			case M_FLASH: gm_opt[O_NOFLASH] = !gm_opt[O_NOFLASH]; break;
 			default: if (sel >= M_CHEAT && sel < M_CHEAT + N_CHEAT) gm_opt[O_CHEATS] ^= (uint8_t)(1 << (sel - M_CHEAT)); break;
 			}
 		}
 		keys_was = keys;
 	}
 	cmd0[0] = 0x8000;
+	/* (docs/39: the box is still in the frame buffer VDP1 shows, and in the one it is drawing - its colours back two
+	   blanks on, and in the blank. V18: one picture with the box in the game's colours, white, at every leave) */
+	for (int w = 0; w < 2; w++) { uint32_t v = *NCV(&gm_vbl); while (*NCV(&gm_vbl) == v) { } }
 	for (int b = 0; b < 3; b++) for (int i = 0; i < 16; i++) VDP2_CRAM[(BANK_G + b) * 16 + i] = keep[b * 16 + i];
 	gm_snd_push(0xFF);                          /* (the music's level back) */
 	int ch = 0; for (int i = 0; i < 8; i++) if (gm_opt[i] != was[i]) ch = 1;
 	if (ch) gm_save_options();
-	/* (B or RESUME still held: not a fire or start) */
-	for (;;) {
-		uint32_t v = *NCV(&gm_vbl);
-		while (*NCV(&gm_vbl) == v) { }
-		__jo_input_frame_start();
-		if (!(read_keys() & (K_A | K_B | K_C | K_START))) break;
-	}
+	/* (B or RESUME still held: not a fire or start - gm_pad_frame leaves each out until it is let go. Up to V18 the
+	   game stood here until then: ten frames or so of a still picture after every menu, docs/39) */
+	key_hold = K_A | K_B | K_C | K_START;
 }
 
 /* ---- each of the program's frames (main.c's hook) */
@@ -266,6 +266,7 @@ void gm_pad_frame(void)
 {
 	__jo_input_frame_start();
 	keys = read_keys();
+	if (key_hold) { key_hold &= keys; keys &= ~key_hold; }
 	uint16_t p = 0xffff, c = 0xffff;
 	if (keys & K_RIGHT) p &= ~0x01;
 	if (keys & K_LEFT) p &= ~0x02;
@@ -314,11 +315,8 @@ void gm_pad_frame(void)
 	int st = gm_peek(GAME_STATE);
 	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
 	if (st != 1 || !real_game) return;
-	/* (docs/37, SHIP FLASH OFF) While the ship cannot be hit the game shows it white every other frame (1393h: bit 2
-	   of the player's [bp+77h] flipped, then the ship's own palette, 13AAh, or the white one, 13BBh) - with INVULNERABLE
-	   for the whole game. The bit set before each frame: 1393h takes the ship's own palette every time (MAME,
-	   tools/game/plays/nowhite_check.lua: 13BBh called 0 times in 1,298 frames, 649 without). Players 1 and 2. */
-	if (gm_opt[O_NOFLASH]) { gm_poke(0xE2867, (uint8_t)(gm_peek(0xE2867) | 4)); gm_poke(0xE28E7, (uint8_t)(gm_peek(0xE28E7) | 4)); }
+	/* (docs/39: V18's SHIP FLASH switch is gone - the owner: "Remove the toggle and make the arcade setting the default".
+	   The ship flashes white while it cannot be hit, as the board shows it; O_NOFLASH's byte of the save is not used) */
 	if (!gm_opt[O_CHEATS]) return;
 	for (int k = 0; k < N_CHEAT; k++) if ((gm_opt[O_CHEATS] >> k) & 1)
 		for (int j = 0; j < 2; j++) if (cheats[k].p[j].a) gm_poke(cheats[k].p[j].a, cheats[k].p[j].v);

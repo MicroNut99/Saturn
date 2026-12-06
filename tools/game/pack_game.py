@@ -100,4 +100,17 @@ open(os.path.join(out, 'G.BIN'), 'wb').write(g)
 if g3: open(os.path.join(out, 'G3.BIN'), 'wb').write(g3)
 elif os.path.exists(os.path.join(out, 'G3.BIN')): os.remove(os.path.join(out, 'G3.BIN'))
 open(os.path.join(out, 'G2.BIN'), 'wb').write(g2)
+# (G4.BIN, docs/39: a byte a tile and a byte a packed sprite, the sum of its bytes modulo 256 - satconv holds a new
+# cell's source against it. VDP2 VRAM after G3.BIN's bytes, with it in 64 KB: the tiles' sums, padded to 4, the sprites')
+def unz(z):
+    o = bytearray(); i = 0
+    for q in range(4):
+        mk = struct.unpack('>I', z[i:i + 4])[0]; i += 4; n = bin(mk).count('1'); o += z[i:i + n]; i += (n + 3) & ~3
+    return o
+g4 = bytearray(sum(x) & 255 for x in tiles)
+while len(g4) & 3: g4 += b'\0'
+g4 += bytes(sum(unz(sdata[o:o + 144])) & 255 for o in soff)
+assert ((len(g3) + 3) & ~3) + len(g4) <= G3_MAX, 'G3.BIN and G4.BIN past their room: %d + %d' % (len(g3), len(g4))
+open(os.path.join(out, 'G4.BIN'), 'wb').write(g4)
+print('pack_game: G4.BIN %d bytes' % len(g4))
 print('pack_game: PRG.BIN %d bytes; G.BIN %d bytes (%d tiles, %d sprite codes, %d sprites in %d bytes); G2.BIN %d bytes; G3.BIN %d bytes' % (0xc0010, len(g), len(tiles), len(scodes), len(soff), len(sdata), len(g2), len(g3)))
