@@ -146,6 +146,8 @@ instructions run, whatever they are. So the way to 60 is fewer SH-2 instructions
 
 ## 7. For the console (kit `work_claude\game_v16`)
 
+`game.cue` + `game.bin` (the disc with the songs); `build\game.iso` md5 `5fff96a763bd5b2a709edbf6f85e7789`.
+
 - Does it stop? If it does: the report's two pages. A stop by the paged code is an illegal instruction of the master
   with R4 the reason (1 a piece's sums wrong on the disc too, 2 no room in the cache, 3 the resume table's sums) and
   R5 its value.
