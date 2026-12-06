@@ -16,8 +16,10 @@
 
 #define SC_LINES 240               /* the visible lines (M92 lines 8-247) */
 #define SC_MAPS 2                  /* maps a layer (VRAM bases a frame) */
+#ifndef SC_TCELLS                   /* (a test may make them few: docs/37) */
 #define SC_TCELLS 4096             /* VDP2 cells for tiles (8 x 8, 32 bytes): 128 KB */
 #define SC_SCELLS 2048             /* VDP1 cells for sprites (16 x 16, 128 bytes): 256 KB */
+#endif
 #define SC_MAXCMD 2048
 
 /* the M92's state for one frame: VRAM, palette, sprite buffer at the frame's end; the raster parts with the ports as
@@ -81,6 +83,7 @@ struct sc_out {
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
 	uint32_t rderr, wrerr;             /* (SC_VERIFY: a cell's source read twice not the same, a cell read back not as written - all pictures, docs/31) */
+	uint32_t tmiss_pics, smiss_pics, tpurged;   /* (docs/37, all pictures: those with no cell for a tile / a sprite; rows of unseen entries let go) */
 	int vbad;                          /* (rows changed that the write counts missed, all pictures: docs/27) */
 	int vbad_row;                      /* (the first such row: its 256 bytes' number in the M92's VRAM) */
 };

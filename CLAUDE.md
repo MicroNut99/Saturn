@@ -65,7 +65,33 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 23:50)
+## Pick up here (6 Dec 2026, 03:30)
+
+- docs/37: **V17 played through on the console** ("still glitches, and red screens, and slow downs. No crashes";
+  "the credits run at a very slow speed"; "invincibility doesnt work"; then "continue optimizing the code for better
+  fps"). **Game V18** (kit `work_claude\game_v18`, `GM_VER` 18):
+  - **the tile cells**: names no picture shows give their cells back (`tools/pic/satconv.c`: a row a layer a picture;
+    no cell free: the blank cell and asked again; one search a picture). The holes, both red screens (`WHY 4`: the
+    slave slow, not stopped) and area 1's slow pictures were this. **A test of the picture must let the attract mode
+    run and then play: `tools/game/plays/play_late.lua` + `capture.lua CAP_NOPIC=1 CAP_POKE=1` + `m92ref M92_SAT=1
+    M92_SRC=1 M92_NOPIC=1` built with `-DSC_NAME_PUT=` (docs/37 section 2); in Ymir `tools/ymir/late.sh` (the coin at
+    11,700, the cheats from the menu) and `fullpad.py` (the whole game without a person).**
+  - **the coverage** `rtwork/sat/game2i` (+ `open.txt`, 309): step 1's + MAME's own traces of four more plays
+    (`tools/game/plays/`, logs `glog8`-`glog11`: the ending, games lost, CONTINUE, GAME OVER). **Code a play has not
+    run is on the fallback, at a quarter speed on the console: a new scene needs a MAME trace (`coverage.lua
+    COV_WIN=`, `covmerge.py`) - `covadd.py` cannot see the jumps through `[bp+0]`.** Check: `open_iter.sh` (ten logs).
+  - **the pack** `rtwork/gamecd9` (`gfx_all4.txt`: + 196 sprite codes); `GM_G_AT` 0x025A8000, no G3.BIN.
+  - the menu: cheats in mid-game, **SHIP FLASH** (the poke of 0xE2867 bit 2), the save record 76 bytes.
+  - **shgen.py smaller and faster**: `gen_bad`, literals shared, `bra` slots filled, `--no-iret-entries`, `shopt.py`.
+    **Check any change with `cd rtwork/sat && PG_CACHE_KB=96 sh tools/v33/pg_build.sh roms all pg1 hot100.txt && bash
+    chk.sh pg1` (base `h_b3`, built with `--no-iret-entries`): 12 windows "irq-states same memory-off 0".** The speed:
+    `tools/ymir/pgrun.py 14000` (56.9 with the boot; 59.6 without; V17 54.9).
+  Build: `rtwork/game_ymir/bp.sh rtwork/sat/core_v1.txt <frames> <name>` (COVER / GAMECD default to game2i / gamecd9).
+  **Open:** the layers a frame's scroll from the sprites in demo 1 (docs/37 section 7; `-DGM_PORT_LAG`, `-DGM_SPR_LAG`
+  tried: both worse); the boot 3 s longer; the cart's graphics not checked while the game runs.
+  Waiting for the console: V18 - the CREDITS page (`T nnnn S nn` should be 0), the ending, the speed.
+- (5 Dec 2026, 23:50:)
+
 
 - docs/36: **V16 on the console: "A lot better. Playable." - no stop** (the attract mode twice round, a game of area 1
   to its boss); 55-60 pictures a second in demo 1, 48-58 in play (`tools/vid/fps.py <capture> <from> <seconds>`). Two

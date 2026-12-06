@@ -26,8 +26,8 @@ extern volatile uint32_t gm_stat[16];
 #define BANK_G 61
 
 /* ---- the options (save.c keeps them) */
-uint8_t gm_opt[8];                          /* lives, difficulty, no continue, demo sounds off, cheats (bits), autofire */
-enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO };
+uint8_t gm_opt[8];                          /* lives, difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
+enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_NOFLASH };
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
 {
@@ -99,7 +99,7 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 }
 
 /* ---- the menu */
-enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_CREDITS, M_N };
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_FLASH, M_CREDITS, M_N };
 static const char *const lives_name[4] = { "3", "2", "4", "5" };
 static const char *const diff_name[4] = { "NORMAL", "EASY", "HARD", "VERY EASY" };
 COLD static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
@@ -142,7 +142,8 @@ COLD static void draw(int sel, int credits)
 		  uint32_t sp = *NCV(&gm_speed), lo = *NCV(&gm_speed_min); if (sp > 99) sp = 99; if (lo > 99) lo = 99;
 		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
 		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2); put_text(48, 172, b, BANK_Y); }
-		{ char *q = cat(b, "MEMORY "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); } put_text(48, 182, b, BANK_G); }
+		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
+		{ extern volatile uint32_t gm_cell_stat[4]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
 		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
 		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 204, b, BANK_G); }
 	} else {
@@ -156,6 +157,7 @@ COLD static void draw(int sel, int credits)
 			case M_CONT: nm = "CONTINUE"; v = gm_opt[O_NOCONT] ? "OFF" : "ON"; break;
 			case M_DEMO: nm = "DEMO SOUNDS"; v = gm_opt[O_NODEMO] ? "OFF" : "ON"; break;
 			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
+			case M_FLASH: nm = "SHIP FLASH"; v = gm_opt[O_NOFLASH] ? "OFF" : "ON"; break;
 			case M_CREDITS: nm = "CREDITS"; break;
 			default: nm = cheats[i - M_CHEAT].name; v = (gm_opt[O_CHEATS] >> (i - M_CHEAT)) & 1 ? "ON" : "OFF"; break;
 			}
@@ -232,7 +234,8 @@ COLD static void menu_run(void)
 			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
 			case M_CONT: gm_opt[O_NOCONT] ^= 1; break;
 			case M_DEMO: gm_opt[O_NODEMO] ^= 1; break;
-			case M_AUTO: gm_opt[O_AUTO] ^= 1; break;
+			case M_AUTO: gm_opt[O_AUTO] = !gm_opt[O_AUTO]; break;
+			case M_FLASH: gm_opt[O_NOFLASH] = !gm_opt[O_NOFLASH]; break;
 			default: if (sel >= M_CHEAT && sel < M_CHEAT + N_CHEAT) gm_opt[O_CHEATS] ^= (uint8_t)(1 << (sel - M_CHEAT)); break;
 			}
 		}
@@ -254,6 +257,7 @@ COLD static void menu_run(void)
 
 /* ---- each of the program's frames (main.c's hook) */
 static int st_held, st_send, real_game, af;
+volatile uint32_t gm_cheat_n;               /* (the frames the cheats were poked in: tools/ymir/pgrun.py) */
 void gm_menu_init(void) { font_init(); }
 void gm_pad_frame(void)
 {
@@ -301,12 +305,21 @@ void gm_pad_frame(void)
 	gm_pad1 = p; gm_coins = c;
 	keys_was = keys;
 	/* the cheats: in a game a player started (the demo is in play too, but never shows the ship's launch, state 9) */
-	if (!gm_opt[O_CHEATS] || !gm_save_ready()) return;
+	/* (docs/37: the game's state followed with the cheats off too - a cheat switched on in the middle of a game did
+	   nothing until the next game's launch) */
+	if (!gm_save_ready()) return;
 	int st = gm_peek(GAME_STATE);
 	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
 	if (st != 1 || !real_game) return;
+	/* (docs/37, SHIP FLASH OFF) While the ship cannot be hit the game shows it white every other frame (1393h: bit 2
+	   of the player's [bp+77h] flipped, then the ship's own palette, 13AAh, or the white one, 13BBh) - with INVULNERABLE
+	   for the whole game. The bit set before each frame: 1393h takes the ship's own palette every time (MAME,
+	   tools/game/plays/nowhite_check.lua: 13BBh called 0 times in 1,298 frames, 649 without). Players 1 and 2. */
+	if (gm_opt[O_NOFLASH]) { gm_poke(0xE2867, (uint8_t)(gm_peek(0xE2867) | 4)); gm_poke(0xE28E7, (uint8_t)(gm_peek(0xE28E7) | 4)); }
+	if (!gm_opt[O_CHEATS]) return;
 	for (int k = 0; k < N_CHEAT; k++) if ((gm_opt[O_CHEATS] >> k) & 1)
 		for (int j = 0; j < 2; j++) if (cheats[k].p[j].a) gm_poke(cheats[k].p[j].a, cheats[k].p[j].v);
+	gm_cheat_n++;
 }
 
 /* ---- the stop report (docs/22): drawn when the master or the slave has stood 3 s - by the other one, or by the
@@ -345,7 +358,7 @@ COLD void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr
 		put_text(16, 36 + 8 * i, b, i >= 15 && v[15] ? BANK_Y : BANK_W);
 		if (i < nr) { p = cat(b, rn[i]); while (p - b < 4) *p++ = ' '; hx(p, r[i], 8); put_text(196, 36 + 8 * i, b, i < 15 ? BANK_G : BANK_W); }
 	}
-	put_text(16, 216, "R-TYPE LEO V17 - PHOTOGRAPH THIS", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V18 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }
 /* the report's other page (docs/33): the cart's 4 KB blocks that are not as loaded - address, the sum's difference, the
@@ -365,6 +378,6 @@ COLD void gm_report2(int bad, const uint32_t *ev, int n)
 		p = hx(b, ev[3 * i], 8); *p++ = ' '; p = hx(p, ev[3 * i + 1], 8); *p++ = ' '; hx(p, ev[3 * i + 2], 8);
 		put_text(16, 52 + 11 * i, b, BANK_W);
 	}
-	put_text(16, 216, "R-TYPE LEO V17 - PHOTOGRAPH THIS TOO", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V18 - PHOTOGRAPH THIS TOO", BANK_G);
 	cmd[0] = 0x8000;
 }

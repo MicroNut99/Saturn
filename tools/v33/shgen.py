@@ -228,13 +228,15 @@ class Asm:
     def pool(self): self.items.append(('pool',))
     ncat = [0]
     def cat(self, c):                # (SHGEN_CAT=1: a symbol where each kind of code starts, for a profile by kind)
-        if os.environ.get('SHGEN_CAT'): Asm.ncat[0] += 1; self.items.append(('lab', 'Q_%s_%d' % (c, Asm.ncat[0])))                     # a place a pool may go (after a jump)
+        if os.environ.get('SHGEN_CAT') and c != 'entry': Asm.ncat[0] += 1; self.items.append(('lab', 'Q_%s_%d' % (c, Asm.ncat[0])))                     # a place a pool may go (after a jump)
     sfx = ''
     def new(self, p='l'): self.n += 1; return '.%s%d%s' % (p, self.n, Asm.sfx)
 
 LAYOUT_REL = {}      # (function -> its literals that are addresses inside it)
 def layout(items, name):
     """the final text: pools within reach of their uses, branches within reach of their targets"""
+    if not os.environ.get('SHGEN_PLAIN') and not os.environ.get('SHGEN_NOOPT'):
+        import shopt; items = shopt.optimise(items, name)       # (docs/37: dead scratch values out, values made where they go)
     far = set()          # indexes of branch items made long
     while True:
         addr = 0; pos = {}; out_addr = []; pend = []; pools = []   # (item index, address)
@@ -259,6 +261,7 @@ def layout(items, name):
             n = size(it, i)
             prev = items[i - 1] if i else None      # (never between a jump and its delay slot)
             slot = prev is not None and prev[0] == 'i' and prev[1].split('\t')[0] in ('jsr', 'jmp', 'bra', 'rts', 'bsr', 'braf', 'bsrf', 'bt/s', 'bf/s')
+            if it[0] == 'i' and it[1].startswith('.word'): slot = True     # (a call's data words stay with its jsr: gen_bad, docs/37)
             if first_use is not None and not slot and addr + n + 4 * len(cur) + 16 - first_use > 600: flush(True)
             if it[0] == 'lit' or (it[0] in ('br', 'bra') and i in far):
                 if first_use is None: first_use = addr
@@ -279,6 +282,25 @@ def layout(items, name):
         if nf == far: break
         far = nf
     # the text
+    # (docs/37, for the store's room and the cache: a pool holds a value once - the uses of an equal literal share its
+    # long; and a near bra takes the instruction before it into its delay slot, where that is a plain one: not a
+    # branch, not in a delay slot itself, not PC-relative, no label between. SHGEN_PLAIN=1: neither, as up to V17)
+    plain = bool(os.environ.get('SHGEN_PLAIN'))
+    alias = {}
+    if not plain and not os.environ.get('SHGEN_NODEDUP'):
+        for p in plan:
+            if p[0] != 'pool': continue
+            seen = {}
+            for i, v in p[1]:
+                if v in seen: alias[i] = seen[v]
+                else: seen[v] = i
+    NOFILL = ('jsr', 'jmp', 'bra', 'rts', 'bsr', 'braf', 'bsrf', 'bt/s', 'bf/s', 'bt', 'bf', 'rte', 'mova', 'trapa', 'sleep')
+    def fillable(o):
+        if plain or os.environ.get('SHGEN_NOFILL') or not o or not o[-1].startswith('\t') or o[-1].startswith('\t.'): return False
+        t = o[-1].split()                 # (some emitters write "jsr @r1" with a space)
+        if t[0] in NOFILL or '.lp' in o[-1] or 'pc' in o[-1].lower(): return False
+        if len(o) >= 2 and o[-2].startswith('\t') and o[-2].split()[0] in NOFILL[:9]: return False   # (itself a delay slot)
+        return True
     out = []; lit_lab = {}; npool = [0]; rel = LAYOUT_REL.setdefault(name, [])
     for p in plan:
         if p[0] == 'pool':
@@ -287,22 +309,24 @@ def layout(items, name):
             if skip: out += ['\tbra\t%s' % sk, '\tnop']
             out.append('\t.align\t2')
             for i, v in vals:
+                if i in alias: continue
                 out.append('.lp%s_%d:\t.long\t%s' % (name, i, v if isinstance(v, str) else '0x%08x' % (v & 0xffffffff)))
                 if isinstance(v, str) and v.startswith('.'): rel.append('.lp%s_%d' % (name, i))
             if skip: out.append('%s:' % sk)
             continue
-        i = p[1]; it = items[i]; k = it[0]
+        i = p[1]; it = items[i]; k = it[0]; li = alias.get(i, i)
         if k == 'lab': out.append('%s:' % it[1])
         elif k == 'i': out.append('\t' + it[1])
-        elif k == 'lit': out.append('\tmov.l\t.lp%s_%d,%s' % (name, i, it[1]))
+        elif k == 'lit': out.append('\tmov.l\t.lp%s_%d,%s' % (name, li, it[1]))
         elif k == 'br':
             if i in far:      # bt l -> bf over; mov.l .lp,r0... (r0 is free at every far branch: see the emitter)
                 inv = 'bf' if it[1] == 'bt' else 'bt'
                 sk = '.bs%s_%d' % (name, i)
-                out += ['\t%s\t%s' % (inv, sk), '\tmov.l\t.lp%s_%d,r0' % (name, i), '\tjmp\t@r0', '\tnop', '%s:' % sk]
+                out += ['\t%s\t%s' % (inv, sk), '\tmov.l\t.lp%s_%d,r0' % (name, li), '\tjmp\t@r0', '\tnop', '%s:' % sk]
             else: out.append('\t%s\t%s' % (it[1], it[2]))
         elif k == 'bra':
-            if i in far: out += ['\tmov.l\t.lp%s_%d,r0' % (name, i), '\tjmp\t@r0', '\tnop']
+            if i in far: out += ['\tmov.l\t.lp%s_%d,r0' % (name, li), '\tjmp\t@r0', '\tnop']
+            elif fillable(out): last = out.pop(); out += ['\tbra\t%s' % it[1], last]
             else: out += ['\tbra\t%s' % it[1], '\tnop']
     return out
 
@@ -527,6 +551,13 @@ class Gen:
         """T = 1 when condition c (Jcc's low nibble) does NOT hold, from the struct: returns 'bf' (branch when it holds)"""
         a = self.a
         base = c >> 1; inv = c & 1
+        # (docs/37: a condition of one flag - T straight from the flag's word, no 0 / 1 made of it and tested again:
+        # two instructions less at every jump that is not joined to its compare. T = 1 here when the condition holds)
+        if not os.environ.get('SHGEN_PLAIN'):
+            if base == 0: self.ld_g('O', 'r0'); a.I('tst\tr0,r0'); return 'bt' if inv else 'bf'     # (T = O clear)
+            if base == 1: self.ld_g('C', 'r0'); a.I('cmp/pl\tr0'); return 'bf' if inv else 'bt'
+            if base == 2: self.ld_g('Z', 'r0'); a.I('tst\tr0,r0'); return 'bf' if inv else 'bt'
+            if base == 4: self.ld_g('S', 'r0'); a.I('shll\tr0'); return 'bf' if inv else 'bt'
         if base == 0: self.flag_bit('O', 'r2')
         elif base == 1: self.flag_bit('C', 'r2')
         elif base == 2: self.flag_bit('Z', 'r2')
@@ -1218,10 +1249,10 @@ class Gen:
         """--paged: the three tails every function had its own copy of (.ex, .iq, .ns: nothing in them is the
         function's - they return through the PR the function's entry pushed), once, in RAM: gen_ex, gen_iq, gen_ns"""
         self.cur = 'SH'; Asm.sfx = '_SH'; self.a = Asm(); self.cold = []; self.dirty = set(); self.cold_at = None
-        self.exit_tail(); self.a.pool(); self.irq_tail(); self.a.pool(); self.nest_tail(); self.a.pool()
+        self.exit_tail(); self.a.pool(); self.irq_tail(); self.a.pool(); self.bad_head(); self.nest_tail(); self.a.pool()
         out = []
         for l in layout(self.a.items, 'SH'):
-            for k, g in (('.exSH:', '_gen_ex'), ('.iqSH:', '_gen_iq'), ('.nsSH:', '_gen_ns')):
+            for k, g in (('.exSH:', '_gen_ex'), ('.iqSH:', '_gen_iq'), ('.nsSH:', '_gen_ns'), ('.bdSH:', '_gen_bad')):
                 if l == k: out += ['\t.global\t%s' % g, '%s:' % g]
             out.append(l)
         return out
@@ -1376,6 +1407,7 @@ class Gen:
         a = self.a
         a.cat('aftercall')
         bad = a.new('w'); ok = a.new('g'); unw = a.new('u')
+        if self.shared: return self.after_call_shared(fall, nb, inreg, lab, bad, ok)
         a.br('bt', unw)
         self.imm('r1', fall[1]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
         if self.ps_check:
@@ -1398,6 +1430,43 @@ class Gen:
                 self.imm('r1', x[1]); t.I('cmp/eq\tr1,r2'); t.br('bf', nx); t.bra(lab(x)); t.lab(nx)
         self.exit_all()
         self.coldend()
+
+    def after_call_shared(self, fall, nb, inreg, lab, bad, ok):
+        """--paged (docs/37): the call's two cold ways - unwinding, back at another place - through one routine in RAM,
+        gen_bad: a call site keeps only the jump to it, its place as two words after it, and what follows the nested
+        dispatcher. (Each site had 40 bytes of this: 6,900 sites.) T goes to gen_bad as the callee left it."""
+        a = self.a
+        a.br('bt', bad)
+        self.imm('r1', fall[1]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
+        if self.ps_check:
+            a.I('mov.l\t@(%d,gbr),r0' % (O['s'] + 4)); self.imm('r1', fall[0]); a.I('cmp/eq\tr1,r0'); a.br('bf', bad)
+        a.I('add\t#4,r15')
+        a.lab(ok)
+        t = self.coldasm()
+        t.lab(bad)
+        t.lit('r1', '_gen_bad'); t.I('jsr\t@r1', 'mov\t#%d,r4' % nb, '.word\t0x%04x' % fall[1], '.word\t0x%04x' % fall[0])
+        t.I('tst\tr0,r0'); t.br('bf', ok)          # (gen_nest: 1 when back at the place)
+        self.uses_nest = True
+        alts = [x for x in self.fi_alt(fall) if x in inreg]
+        if alts:
+            t.I('mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r2', 'mov.l\t@(%d,gbr),r0' % (O['s'] + 4), 'mov\tr0,r3')
+            for x in alts:
+                nx = t.new('q')
+                self.imm('r1', x[0]); t.I('cmp/eq\tr1,r3'); t.br('bf', nx)
+                self.imm('r1', x[1]); t.I('cmp/eq\tr1,r2'); t.br('bf', nx); t.bra(lab(x)); t.lab(nx)
+        self.exit_all()
+        self.coldend()
+    def bad_head(self):
+        """gen_bad (the shared tails, before .ns - it falls into it). From a call site's cold path: jsr, with nb in r4
+        from the delay slot, then two words: the place's IP and PS. T set: unwinding - the function returns (the level
+        the site kept and the function's PR off the C stack). Else the level into r4, the place into r5 / r6, PR past
+        the words: the nested dispatcher (.ns), which returns to the site with r0."""
+        a = self.a
+        a.lab('.bu%s' % self.cur); a.I('add\t#4,r15', 'lds.l\t@r15+,pr', 'rts', 'sett')
+        a.lab('.bd%s' % self.cur)
+        a.br('bt', '.bu%s' % self.cur)
+        a.I('sts\tpr,r3', 'mov.w\t@r3+,r6', 'mov.w\t@r3+,r5', 'extu.w\tr6,r6', 'extu.w\tr5,r5', 'lds\tr3,pr',
+            'mov.l\t@r15+,r3', 'add\tr4,r3', 'extu.w\tr3,r4')
 
 # --------------------------------------------------------------------------------------------------------- main
 def main():
@@ -1422,6 +1491,7 @@ def main():
     for o in ('--idle', '--ss', '--open'):
         if o in a: xargs += [o, a[a.index(o) + 1]]
     if '--exit-dead' in a: xargs.append('--exit-dead')
+    if '--no-iret-entries' in a: xargs.append('--no-iret-entries')
     if '--exit-dead-old' in a: xargs.append('--exit-dead-old')      # (the rule before docs/31: a test)
     sys.argv = ['xlat.py'] + xargs
     xlat.main()
@@ -1501,7 +1571,7 @@ def main():
     for f in sorted(fi['fentry']) + fi['pseudo']:
         for b in fi['regions'][f]: res_of.setdefault(b, f)
     # the functions by PS:IP for indirect calls (shgen_rt.s gen_find): open addressing, no wrap (spare slots after)
-    HB = 11; tab = [None] * ((1 << HB) + 64)
+    HB = 12; tab = [None] * ((1 << HB) + 64)      # (4,096 places: 2,048 until docs/37's coverage passed 2,048 subroutines; shgen_rt.s .hmask)
     for f in sorted(fi['fentry']):
         if nm_f(f) not in asmset and f not in left: pass
         h = ((f[1] >> 1) ^ (f[0] >> 8)) & ((1 << HB) - 1)

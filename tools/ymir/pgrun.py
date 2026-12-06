@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -29,3 +29,4 @@ if hist:
     print('the cache gone through:', ' '.join('%d' % B('_gm_gc_hist', i) for i in range(len(hist))))
 names = 'loads bytes soft gc dropped moved pins ticks reread repair rblocks high size pinned far'.split()
 print('pg: ' + '  '.join('%s %d' % (a, W('_pg_stat', i)) for i, a in enumerate(names)) + '  repairs %d  far reads %d' % (W('_gm_repairs'), W('_gm_far_reads')))
+if '_gm_cell_stat' in sym: print('cells: pictures with no tile cell %d, no sprite cell %d; rows of unseen names let go %d; most new tile cells in a picture %d; fallback %d, longest %d; frames with cheats poked %d' % (W('_gm_cell_stat', 0), W('_gm_cell_stat', 1), W('_gm_cell_stat', 2), W('_gm_cell_stat', 3), W('_gm_fallbacks'), W('_gm_fb_long'), W('_gm_cheat_n')))

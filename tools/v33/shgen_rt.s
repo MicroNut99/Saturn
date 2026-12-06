@@ -326,7 +326,7 @@ _gen_setpsw:
 .res:	.long	_v33_resume
 .par:	.long	_v33_parity
 .ftab:	.long	_gen_ftab
-.hmask:	.word	0x07ff
+.hmask:	.word	0x0fff
 	.align	2
 .k7000:	.word	0x7000
 .k800:	.word	0x0800

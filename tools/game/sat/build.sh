@@ -23,7 +23,7 @@ SB=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
 F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_NO_BLK -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_PAGED -DV33_UNWIND_SYM -I$V ${VSITES:+-DV33_VGEN}"
 # the translated program: the core, the veneers and the tables in RAM-H, the pieces and the resume entries in the store
 # (section .pg.code); MAME's core in C (the fallback: it runs about once a frame - in RAM-H, for size)
-python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead --hot $5 --paged ${FAR:+--far $FAR} ${VSITES:+--vsites $VSITES} ${PSITES:+--psites $PSITES} ${OPEN:+--open $OPEN} > $O/shgen.log
+python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead ${NOIRET---no-iret-entries} --hot $5 --paged ${FAR:+--far $FAR} ${VSITES:+--vsites $VSITES} ${PSITES:+--psites $PSITES} ${OPEN:+--open $OPEN} > $O/shgen.log
 python3 $V/nec_c.py $O/v33c.c
 $CC $F -c $O/gen_c.c -o $O/g_c.o
 $CC $F -c $V/shgen_rt.c -o $O/g_rc.o

@@ -10,7 +10,10 @@ local WIN = {}
 for f in string.gmatch(os.getenv("CAP_LIST") or "3700", "%d+") do WIN[#WIN + 1] = { tonumber(f), ROOT .. "/" .. f } end
 local wi = 1
 local N0, DIR = WIN[1][1], WIN[1][2]
-_G.cap_nopoke = function(fr) for _, w in ipairs(WIN) do if fr >= w[1] - 1 and fr <= w[1] + NF then return true end end return false end
+-- (CAP_POKE=1: the play's pokes go on inside a window; CAP_NOPIC=1: no frame_<n>.rgb - a long window for satconv's
+-- caches, m92ref M92_NOPIC=1: docs/37)
+local POKE, NOPIC = os.getenv("CAP_POKE") ~= nil, os.getenv("CAP_NOPIC") ~= nil
+_G.cap_nopoke = function(fr) if POKE then return false end for _, w in ipairs(WIN) do if fr >= w[1] - 1 and fr <= w[1] + NF then return true end end return false end
 local cpu = manager.machine.devices[":maincpu"]
 local mem = cpu.spaces["program"]
 local iosp = cpu.spaces["io"]
@@ -60,8 +63,10 @@ _G.f_cap = emu.add_machine_frame_notifier(function()
     wlog = io.open(DIR .. "/writes.bin", "wb")
   elseif fr > N0 and fr <= N0 + NF then
     wlog:write(string.pack("<I4I2I4I2I2", 0xffffffff, 0, fr - N0, 0, 0)); wlog:flush()     -- (a frame's end)
+    if not NOPIC then
     local px, w, h = scr:pixels()
     local f = io.open(string.format("%s/frame_%d.rgb", DIR, fr - N0), "wb"); f:write(string.pack("<I2I2", w, h)); f:write(px); f:close()
+    end
     if fr == N0 + NF then
       wlog:close(); wlog = nil
       wi = wi + 1

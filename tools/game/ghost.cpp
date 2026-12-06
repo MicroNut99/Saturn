@@ -134,10 +134,16 @@ extern "C" int v33_is_open(uint16_t, uint16_t);
 extern "C" int v33_has_fn(uint16_t, uint16_t);
 static std::set<u32> callees;
 static struct CalleesOut { ~CalleesOut() { if (const char *f = getenv("CALLEES")) if (FILE *o = fopen(f, "w")) { for (u32 k : callees) fprintf(o, "%04x:%04x\n", k >> 16, k & 0xffff); fclose(o); } } } callees_out;
+static u32 *fb_next;
 void v33_fallback(uint32_t linear) {
 	(void)linear; n_fallback++;
 	u16 cps = (u16)v33.s[PS], cip = v33.ip, fcps = cps, fcip = cip;
 
+	// (FBFROM=<file>, docs/37: where each run on the core began - an instruction not reached from the one before it here)
+	{ static std::map<u32, long> from; static u32 next = 0xffffffffu; static bool reg;
+	  if (getenv("FBFROM")) { u32 k = (u32)cps << 16 | cip; if (k != next) from[k]++;
+	    if (!reg) { reg = true; static struct O { std::map<u32, long> *m; ~O() { if (FILE *o = fopen(getenv("FBFROM"), "w")) { for (auto &e : *m) fprintf(o, "%04x:%04x %ld\n", e.first >> 16, e.first & 0xffff, e.second); fclose(o); } } } out{&from}; }
+	    fb_next = &next; } }
 	static std::set<u32> fb_seen;
 	if (fb_seen.insert(linear).second && fb_seen.size() <= 40) fprintf(stderr, "ghost: on MAME's core: %05x (vblank %zu)\n", linear, n8);
 	if (getenv("STOPFB") && (long)n8 > atol(getenv("STOPFB"))) { fprintf(stderr, "ghost: stopped at %05x\n", linear); done = 1; v33_unwind = 1; return; }
@@ -165,6 +171,7 @@ void v33_fallback(uint32_t linear) {
 		                      whole = getenv("NOOPEN") || (v33_has_fn(cps, cip) && !v33_is_open(cps, cip)); }
 	} while (whole && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
 	if (n >= 100000) fprintf(stderr, "ghost: a call from %04x:%04x ran %ld instructions on MAME's core (vblank %zu)\n", fcps, fcip, n, n8);
+	if (fb_next) *fb_next = (u32)(u16)v33.s[PS] << 16 | v33.ip;
 	fb_ins += n; fb_hist[std::min<size_t>(n8 / 4096, 31)] += n;   // (the code the translation lacks, as the Saturn runs it)
 }
 // (V33C=1: the C core of nec_c.py - the Saturn's fallback - in place of MAME's C++ one, to check it)
@@ -223,6 +230,7 @@ static void snapshot(void)
 static void pokes(u32 fr)
 {
 	if (fr <= 1200 || getenv("NOPOKE")) return;   // (NOPOKE=1: a log of another play, without play_inputs' cheats)
+	{ static long from = getenv("NOPOKE_FROM") ? atol(getenv("NOPOKE_FROM")) : 0; if (from && (long)fr >= from) return; }   // (NOPOKE_FROM=<frame>: the play's pokes end there - docs/37's logs)
 	bus.mem[0xe229a] = 6; bus.mem[0xe286a] = 0x60; bus.mem[0xe27fd] = 0x80; if (!getenv("NOPOWER")) bus.mem[0xe2855] = 0x38;
 	if (getenv("TWOPLAYER")) { bus.mem[0xe229b] = 6; bus.mem[0xe28ea] = 0x60; bus.mem[0xe287d] = 0x80; }   // (TWOPLAYER=1 with NOPOWER=1: g2p/play_2p.lua's pokes, docs/25)   // (NOPOWER=1: the run without MAXIMUM POWER, docs/25)
 }

@@ -11,7 +11,11 @@
 struct hse { uint32_t a; int n; uint8_t first, last; };
 static const struct hse hs_tab[] = { { 0xE221E, 0x38, 0x40, 0x20 }, { 0xE2256, 3, 0x40, 0x01 } };
 #define HS_N 59
-#define REC_N 72                                /* 'RTL1', version, flags (bit 0: the table), 59 bytes, the options (65-70), sum */
+/* (docs/37: the record was 72 bytes with six options at 65-70 and its sum at 70-71 - the sixth, AUTOFIRE, was the sum's
+   high byte when read back: on by itself after a save, and not to be switched off. Now 76 bytes, eight options at
+   65-72, the sum at 74-75; a 72-byte record is still read: its table and first five options) */
+#define REC_OLD 72
+#define REC_N 76                                /* 'RTL1', version, flags (bit 0: the table), 59 bytes, the options (65-72), sum */
 #define REC_OPT 65
 extern uint8_t gm_opt[8];
 static uint8_t rec[REC_N];
@@ -36,7 +40,8 @@ static void hs_read(uint8_t *d)
 	int k = 0;
 	for (unsigned e = 0; e < sizeof hs_tab / sizeof hs_tab[0]; e++) for (int i = 0; i < hs_tab[e].n; i++) d[k++] = rd(hs_tab[e].a + (uint32_t)i);
 }
-static uint16_t sum(const uint8_t *r) { uint16_t s = 0; for (int i = 0; i < REC_N - 2; i++) s = (uint16_t)(s + r[i] * (i + 1)); return s; }
+static uint16_t sum_n(const uint8_t *r, int n) { uint16_t s = 0; for (int i = 0; i < n - 2; i++) s = (uint16_t)(s + r[i] * (i + 1)); return s; }
+static uint16_t sum(const uint8_t *r) { return sum_n(r, REC_N); }
 
 static char fname[] = "RTYPELEO_HI", comment[] = "HI SCORES";
 void gm_save_init(void)
@@ -46,19 +51,19 @@ void gm_save_init(void)
 	unsigned int len = 0;
 	uint8_t *c = (uint8_t *)jo_backup_load_file_contents(JoInternalMemoryBackup, fname, &len);
 	if (!c) return;
-	if (len == REC_N && c[0] == 'R' && c[1] == 'T' && c[2] == 'L' && c[3] == '1' && sum(c) == (uint16_t)(c[REC_N - 2] << 8 | c[REC_N - 1])) {
-		for (int i = 0; i < REC_N; i++) rec[i] = c[i];
+	if ((len == REC_N || len == REC_OLD) && c[0] == 'R' && c[1] == 'T' && c[2] == 'L' && c[3] == '1' && sum_n(c, (int)len) == (uint16_t)(c[len - 2] << 8 | c[len - 1])) {
+		for (int i = 0; i < REC_N; i++) rec[i] = (unsigned)i < len - 2 && (len == REC_N || i < REC_OPT + 5) ? c[i] : 0;
 		rec_ok = 1; gm_save_stat |= 0x20;
-		for (int i = 0; i < 5; i++) gm_opt[i] = rec[REC_OPT + i];
-		gm_opt[5] = rec[REC_OPT + 5];
+		for (int i = 0; i < 8; i++) gm_opt[i] = rec[REC_OPT + i];
+		gm_opt[5] = gm_opt[5] != 0; gm_opt[6] = gm_opt[6] != 0;
 	}
 	jo_free(c);
 }
 static void save_write(void)
 {
-	rec[0] = 'R'; rec[1] = 'T'; rec[2] = 'L'; rec[3] = '1'; rec[4] = 1; rec[5] = (uint8_t)(hs_state ? 1 : (rec[5] & 1));
+	rec[0] = 'R'; rec[1] = 'T'; rec[2] = 'L'; rec[3] = '1'; rec[4] = 2; rec[5] = (uint8_t)(hs_state ? 1 : (rec[5] & 1));
 	if (hs_state) for (int i = 0; i < HS_N; i++) rec[6 + i] = hs_last[i];
-	for (int i = 0; i < 6; i++) rec[REC_OPT + i] = gm_opt[i];
+	for (int i = 0; i < 8; i++) rec[REC_OPT + i] = gm_opt[i];
 	uint16_t s = sum(rec); rec[REC_N - 2] = (uint8_t)(s >> 8); rec[REC_N - 1] = (uint8_t)s;
 	jo_backup f; jo_backup_init_file(&f);
 	f.backup_device = JoInternalMemoryBackup; f.fname = fname; f.comment = comment; f.contents = rec; f.content_size = REC_N;

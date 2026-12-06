@@ -67,7 +67,10 @@ def bitmap(codes, n):
     return bm, rk
 tcodes = sorted(c for c in tc if any(tile(c)))
 tbm, trk = bitmap(tcodes, 65536)
-CART = 0x027F8000 - 0x025BE000                           # (G.BIN's room in the cart, game.h GM_HT_KEY - GM_G_AT)
+# (G.BIN's room in the cart: sat/game.h's GM_G_END - GM_G_AT, read from it - docs/37)
+import re
+_gh = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sat', 'game.h')).read()
+CART = int(re.search(r'#define GM_G_END (0x[0-9A-Fa-f]+)', _gh).group(1), 16) - int(re.search(r'#define GM_G_AT (0x[0-9A-Fa-f]+)', _gh).group(1), 16)
 G3_MAX = 0x10000                                         # (the overflow's room: VDP2 VRAM 0x30000-0x3FFFF, game.h)
 SPR_AT = 16 + 8192 + 4096 + 32 * len(tcodes)
 tiles = [tile(c) for c in tcodes]                        # (in code order: the rank is the tile; no sharing)

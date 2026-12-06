@@ -107,21 +107,36 @@ static uint32_t quar[2][SC_TCELLS / 32]; static int quar_i;
 #else
 void gm_abus_lock(void); void gm_abus_unlock(void);
 #endif
+/* (docs/37) No cell free for a new tile: -1. The caller shows the blank cell and asks again with the next picture - up
+   to V17 the name kept the blank cell for good (holes in the picture), and each such tile went through all 4,096 cells
+   again (5 ms on the console: a picture of an area's first screen took over 3 s - the stop report). A picture that has
+   found no cell once finds none later (the cells let go in it are not free before two pictures have passed): one
+   search a picture. */
+static uint16_t tfull_at, sfull_at;
+static int purge_all;            /* (the picture before found no cell: every unseen entry let go - below) */
 static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
 	uint32_t k = (uint32_t)code << 2 | (uint32_t)var;
 	int c = ht_find(k);
 	if (c >= 0) { if (refmode) o->tuse[c]++; else o->tuse[c] = o->frame; return c; }
+	if (tfull_at == o->frame) { o->tmiss_full++; return -1; }
 	/* a cell not used this frame - or, counting references, used by no name (cell 0: blank, kept) */
 	int tries = 0;
-	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; return 0; } }
+	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; tfull_at = o->frame; return -1; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
 	static const uint8_t blank[128];
 	const uint8_t *src;
 	SC_BUS_LOCK();                 /* (the Saturn: the pack is in the cart - its reads with the A-bus lock held, docs/35) */
-	if (in->tbm) { int r = code_rank(in->tbm, in->trk, code); src = r < 0 ? blank : in->tiles + (unsigned long)r * 32; }
+	if (in->tbm) {
+		int r = code_rank(in->tbm, in->trk, code);
+#ifdef SC_VERIFY                    /* (docs/37: the pack's index too - a wrong rank is another tile's graphics, read right twice) */
+		{ int r2 = code_rank((const uint8_t *)SC_NC(in->tbm), (const uint8_t *)SC_NC(in->trk), code);
+		  for (int t = 0; r2 != r && t < 8; t++) { o->rderr++; r = r2; r2 = code_rank((const uint8_t *)SC_NC(in->tbm), (const uint8_t *)SC_NC(in->trk), code); } }
+#endif
+		src = r < 0 ? blank : in->tiles + (unsigned long)r * 32;
+	}
 	else src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
 #ifdef SC_VERIFY
 	uint32_t raw[8];
@@ -180,16 +195,22 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 {
 	int c = ht_find(SKEY(code));
 	if (c >= 0) { o->suse[c] = o->frame; return c; }
+	if (sfull_at == o->frame) { o->smiss_full++; return -1; }
 	int tries = 0;
 	/* (docs/33: not a cell of this picture's nor of the one before - VDP1 is still drawing that one from its list while
 	   this one is converted: a cell taken from it showed the new sprite's graphics in the old sprite's place for a frame) */
-	while (o->suse[svict] == o->frame || (o->suse[svict] && o->suse[svict] == (uint16_t)(o->frame - 1))) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; return -1; } }
+	while (o->suse[svict] == o->frame || (o->suse[svict] && o->suse[svict] == (uint16_t)(o->frame - 1))) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; sfull_at = o->frame; return -1; } }
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
 	static const uint32_t blank[32];
 	long zoff = -1;
 	SC_BUS_LOCK();
-	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code); if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
+	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code);
+#ifdef SC_VERIFY
+		{ int r2 = code_rank((const uint8_t *)SC_NC(in->sbm), (const uint8_t *)SC_NC(in->srk), code);
+		  for (int t = 0; r2 != r && t < 8; t++) { o->rderr++; r = r2; r2 = code_rank((const uint8_t *)SC_NC(in->sbm), (const uint8_t *)SC_NC(in->srk), code); } }
+#endif
+		if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
 	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
 	uint32_t buf[32];
 	if (zoff >= 0) {
@@ -238,7 +259,7 @@ void sc_init(struct sc_out *o)
 	for (int i = 0; i < HT; i++) ht_key[i] = 0xffffffffu;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
-	tvict = 1; svict = 0;
+	tvict = 1; svict = 0; tfull_at = sfull_at = 0; purge_all = 0;
 	for (int i = 0; i < SC_MEMO; i++) memo_code[i] = 0xffff;
 	o->frame = 1;
 }
@@ -265,6 +286,19 @@ static int vgen_off;               /* (the master's write counts found wrong onc
    NBG1's special priority by the character (sc_layer.special 1, the register's - SFPRMD - with the picture), any other
    by the dot as before. A row's count of each group is kept as its names are made. */
 static uint8_t pf2_grp[2][SC_MAPS][64];
+static int variant(int nbg, int grp);
+/* a name's entry let go: its cell one reference less (none left: free once two pictures have passed) */
+static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
+{
+	uint16_t oa = (uint16_t)old;
+	if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
+	int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
+	if (ov != V_NONE) { int oc = ht_find((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
+}
+/* (docs/37) The entries a picture does not show - a row no line shows, the columns outside the 41 its lines start at,
+   a map no part uses - kept their cells for as long as the game left them alone: over a few minutes every one of the
+   4,095 cells was held by names nobody saw, and a new tile found none. They are let go: a row a layer a picture, in
+   turn (every row, in the picture after one that found no cell); a row let go is made again when it is next shown. */
 static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 {
 	struct sc_layer *ly = &o->nbg[nbg];
@@ -364,22 +398,23 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					                        /* (changed with no write counted - the count read again: a write while the row was
 					                           read is counted and caught next time - counting is off from here, sc_frame) */
 					srow[c] = key;
-					if (old != 0xffffffffu) {
-						uint16_t oa = (uint16_t)old;
-						if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
-						int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
-						if (ov != V_NONE) { int oc = ht_find((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
-					}
+					if (old != 0xffffffffu) name_drop(o, nbg, m, r, old);
 				}
 				uint16_t attr = (uint16_t)key;
 				int code = (int)(((key >> 16) + ((attr & 0x8000) << 1)) & 0xffff);
 				int grp = (attr & 0x100) ? 2 : (attr & 0x80) ? 1 : 0;
 				int cell = tile_cell(o, in, code, variant(nbg, grp));
-				uint32_t nm = (uint32_t)cell | (uint32_t)(attr & 0x3f) << 16;
+				uint32_t nm;
+				if (cell < 0) {         /* (no cell free: the blank one, and the entry asked again with the next picture - docs/37) */
+					nm = 0;
+					if (srow) { srow[c] = 0xffffffffu; ly->sig[m][r][0] = 0; }
+				} else {
+				nm = (uint32_t)cell | (uint32_t)(attr & 0x3f) << 16;
 				if (attr & 0x200) nm |= 1u << 30;
 				if (attr & 0x400) nm |= 1u << 31;
 				if (nbg == 1 && grp) { nm |= 1u << 29; pf2_grp[grp - 1][m][r]++; }
 				if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
+				}
 #ifdef SC_NAME_PUT
 				SC_NAME_PUT(&ly->name[m][r * 64 + c], nm);
 #else
@@ -388,6 +423,27 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			}
 		}
 	}
+#ifndef SC_NO_PURGE                 /* (a test: the unseen entries keep their cells, as up to V17) */
+	if (refmode) {
+		static uint8_t prr_a[4]; int pr = prr_a[nbg] = (uint8_t)((prr_a[nbg] + 1) & 63);
+		for (int m = 0; m < SC_MAPS; m++) {
+			if (!ly->src[m]) continue;
+			int live = m < ly->nmap;
+			int c0 = !live || xm[m] < 0 || xm[m] >= 64 ? 0 : xm[m], nc = !live || xm[m] < 0 || xm[m] >= 64 ? 64 : 41;
+			for (int r = purge_all ? 0 : pr, re = purge_all ? 64 : pr + 1; r < re; r++) {
+				uint32_t *srow = ly->src[m] + r * 64; int any = 0, keep = live && need[m][r];
+				if (keep && nc == 64) continue;
+				for (int c = 0; c < 64; c++) {
+					uint32_t old = srow[c];
+					if (old == 0xffffffffu) continue;
+					if (keep && ((c - c0) & 63) < nc) continue;
+					name_drop(o, nbg, m, r, old); srow[c] = 0xffffffffu; any = 1;
+				}
+				if (any) { ly->sig[m][r][0] = 0; o->tpurged++; }
+			}
+		}
+	}
+#endif
 	if (nbg == 1) {
 		int g1 = 0, g2 = 0;
 		for (int m = 0; m < ly->nmap; m++) for (int r = 0; r < 64; r++) if (need[m][r]) { g1 |= pf2_grp[0][m][r]; g2 |= pf2_grp[1][m][r]; }
@@ -412,6 +468,9 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 #else
 	for (int n = 0; n < 4; n++) layer(o, in, n);
 #endif
+	purge_all = o->tmiss_full != 0;          /* (no cell for a tile: every unseen entry let go with the next picture - docs/37) */
+	if (o->tmiss_full) o->tmiss_pics++;
+	if (o->smiss_full) o->smiss_pics++;
 	if (o->vbad && !vgen_off) { vgen_off = 1; for (int l = 0; l < 4; l++) for (int m = 0; m < SC_MAPS; m++) for (int r = 0; r < 64; r++) o->nbg[l].sig[m][r][0] = 0; }
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
 	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;

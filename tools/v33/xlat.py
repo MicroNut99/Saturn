@@ -445,6 +445,7 @@ def main():
     EXIT_DEAD_OLD[0] = '--exit-dead-old' in a
     EXIT_DEAD[0] = '--exit-dead' in a or EXIT_DEAD_OLD[0]     # a subroutine entered only by returns: every flag live after its return     # every flag live after a return (docs/03-04's rule)
     NO_INLINE[0] = '--inline' not in a  # (--inline: small subroutines copied into their callers; docs/08: 1.5 % for +230 KB, off)
+    NO_IRET_ENTRY[0] = '--no-iret-entries' in a
     IRQ_ALL[0] = '--irq-all' in a     # interrupts at every block with no live flag (docs/03-04's rule)
     if '--ss' in a: SSCONST[0] = int(a[a.index('--ss') + 1], 16)   # the stack segment never written by the program: a constant
     if '--idle' in a: IDLE = set(tuple(int(v, 16) for v in x.split(':')) for x in a[a.index('--idle') + 1].split(','))   # the game's wait loops: V33_IDLE() there (IP set: which)
@@ -494,6 +495,7 @@ LIVE_OUT = [None]
 UNK_ONLY = set()
 SSCONST = [None]
 IRQ_ALL = [False]
+NO_IRET_ENTRY = [False]   # (--no-iret-entries, docs/37: where MAME's interrupts returned to starts no block)
 RET_ALL = [False]
 KILL = [None]
 NO_INLINE = [True]; INLINE_BLOCKS = 12; INLINE_INS = 48
@@ -557,6 +559,12 @@ def write_blocks(o, rom, pcs, pre):
         if a in ('irq', 'start'): entry.add((ps, ip)); continue
         aps, aip = (int(x, 16) for x in a.split(':'))
         d = dec.get((aps, aip))
+        # (--no-iret-entries, the Saturn's build - docs/37: an interrupt's return. MAME took its interrupts at any
+        # instruction, and the traces' 1,285 such places - the more the hotter the code - each started a block: a
+        # compare cut off from its jump, a label, an entry of the resume table. The Saturn takes an interrupt only at
+        # an interrupt point or in the wait loop, which are block starts without this; the PC host, which gives each
+        # interrupt at MAME's very instruction, keeps them)
+        if NO_IRET_ENTRY[0] and d is not None and d[0].kind == 'ret' and getattr(d[0], 'op', None) == 0xcf: continue
         if d is None or d[0].kind != 'seq' or d[0].ip != ip or aps != ps: entry.add((ps, ip))
     for (ps, ip), (d, body) in dec.items():
         for t in d.targets:

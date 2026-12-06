@@ -40,7 +40,7 @@ void gm_pad_frame(void);
 uint16_t gm_dsw(void);
 
 #define GM_V33 0x00200000u
-#define GM_G_AT 0x025C6000u                        /* (V16: 32 KB up, to the cart's end - the store before it is bigger, docs/35) */
+#define GM_G_AT 0x025A8000u                        /* (V18: 120 KB down - the store is 200 KB smaller, the ending's sprites are in the pack: docs/37) */
 /* What each map name was made from (4 layers x 2 maps x 16 KB) in the V33's memory where R-Type Leo has nothing:
    C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in RAM-H). satconv's hash table's keys were in the
    cart after the graphics (docs/22); docs/33: V14 on the console stopped with the cart's contents changed, and those

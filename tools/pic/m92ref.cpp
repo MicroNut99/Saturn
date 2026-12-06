@@ -267,8 +267,9 @@ int main(int argc, char **argv)
 				int a = sat_idx[y][x] == 0x8000 ? 0 : sat_idx[y][x];
 				if (a != bmp[y + 8][x + 80]) off++;
 			}
-			printf("sat %d: %d of 76800 pixels differ from MAME's way; %d new tile cells, %d new sprite cells, %d commands%s%s\n", n, off, sc->tnew, sc->snew, sc->ncmd,
-				sc->warn ? " WARN" : "", sc->tmiss_full || sc->smiss_full ? " CACHE FULL" : "");
+			{ int used = 0; for (int i = 1; i < SC_TCELLS; i++) used += sc->tuse[i] != 0;      // (the tile cells names hold)
+			printf("sat %d: %d of 76800 pixels differ from MAME's way; %d new tile cells, %d new sprite cells, %d commands, %d cells held%s%s\n", n, off, sc->tnew, sc->snew, sc->ncmd, used,
+				sc->warn ? " WARN" : "", sc->tmiss_full || sc->smiss_full ? " CACHE FULL" : ""); }
 			sat_off += off;
 			if (const char *pp = getenv("M92_SATPPM")) {      // (the model's picture in the colour RAM's colours: <prefix>_<n>.ppm)
 				FILE *f = fopen((std::string(pp) + "_" + std::to_string(n) + ".ppm").c_str(), "wb"); fprintf(f, "P6\n320 240\n255\n");
@@ -287,7 +288,7 @@ int main(int argc, char **argv)
 			}
 		}
 		wr.apply_frame_end(st, n);
-		if (have) {
+		if (have && !getenv("M92_NOPIC")) {      // (M92_NOPIC=1: a long capture without MAME's pictures - satconv against m92ref's own, docs/37)
 			auto px = load(cd + "/frame_" + std::to_string(n) + ".rgb");
 			int w = px[0] | px[1] << 8, h = px[2] | px[3] << 8, bad = 0;
 			for (int y = 0; y < h; y++)

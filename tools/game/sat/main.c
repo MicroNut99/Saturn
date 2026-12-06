@@ -26,9 +26,10 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "17"
+#define GM_VER "18"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
+#define TIDX_AT 0x60000                            /* (VDP1 VRAM: the tiles' index, 12 KB - docs/37) */
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
 #define VT_LINK(t) ((uint16_t)((t) ? 0x2000 : 0x000C))   /* (its address / 8) */
 #define SPLIT_ADJ 1
@@ -637,6 +638,8 @@ static void report(int who, int why)
 uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff); }   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static int gm_g3_len;
+volatile uint32_t gm_cell_stat[4];              /* (docs/37: pictures with no cell for a tile, for a sprite; rows of unseen names let go; the most new tile cells in a picture) */
+void gm_abus_lock(void); void gm_abus_unlock(void);
 static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
 static void slave_main(void)
 {
@@ -653,6 +656,19 @@ static void slave_main(void)
 	   sprite codes' bitmap, ranks, map and offsets in VDP2 VRAM (G2.BIN) */
 	(void)ns;
 	IN.tbm = g + 16; IN.trk = g + 16 + 8192; IN.tiles = g + 16 + 8192 + 4096; IN.sprs = IN.tiles + nt * 32;
+	/* (docs/37) The tiles' index - the codes' bitmap and ranks, 12 KB - out of the cart, to VDP1 VRAM 0x60000 (free: the
+	   sprite cells end there, the font is at 0x70000). A tile's place in the pack is its rank; a read of the index that
+	   is not right gives another tile's graphics, and the console's reads of the cart are now and then not right (CELL
+	   BAD: 5-7 a half hour). Each long read until two reads agree, written, read back. */
+	{ const volatile uint32_t *sn = (const volatile uint32_t *)NC(g + 16); volatile uint32_t *d = (volatile uint32_t *)(VDP1_VRAM + TIDX_AT);
+	  for (int i = 0; i < (8192 + 4096) / 4; i++) {
+		gm_abus_lock();
+		uint32_t a = sn[i], b = sn[i];
+		for (int t = 0; a != b && t < 8; t++) { a = b; b = sn[i]; }
+		gm_abus_unlock();
+		for (int t = 0; t < 4; t++) { d[i] = a; if (d[i] == a) break; }
+	  }
+	  IN.tbm = (const uint8_t *)(VDP1_VRAM + TIDX_AT); IN.trk = IN.tbm + 8192; }
 	{ const uint8_t *g2 = (const uint8_t *)GM_G2_VRAM; uint32_t nsc = 0;
 	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
 	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
@@ -692,6 +708,13 @@ static void slave_main(void)
 		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
 		IN.nseg = fr->nseg > 8 ? 8 : fr->nseg;
 		for (int i = 0; i < IN.nseg; i++) { IN.seg[i].y0 = fr->seg[i].y0; IN.seg[i].y1 = fr->seg[i].y1; for (int j = 0; j < 16; j++) IN.seg[i].ports[j] = fr->seg[i].ports[j]; }
+#ifdef GM_PORT_LAG                               /* (a test, docs/37: the picture's ports those of the frame before) */
+		{ static struct sc_seg ps[8]; static int pn; struct sc_seg cs[8]; int cn = IN.nseg;
+		  for (int i = 0; i < cn; i++) cs[i] = IN.seg[i];
+		  if (pn) { IN.nseg = pn; for (int i = 0; i < pn; i++) IN.seg[i] = ps[i]; }
+		  for (int i = 0; i < cn; i++) ps[i] = cs[i];
+		  pn = cn; }
+#endif
 		gm_purge();                                           /* (the slave's cache purged: the V33's memory read through it, fresh) */
 		IN.vram = (const uint16_t *)(V33MEMC + 0xd0000); IN.pal = (const uint16_t *)(V33MEMC + 0xf8800);
 		{ uint32_t rs = fr->rs;                               /* (the frame's rowscroll tables, the master's copies - through the cache just purged: docs/33) */
@@ -717,10 +740,15 @@ static void slave_main(void)
 		    for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
 		    if (!(*busy & 0x80)) { sbi ^= 1; sb_list = n; } else gm_spr_kept++;
 		  } else gm_spr_kept++;
-		  IN.sbuf = sb[sbi]; IN.sprite_list = sb_list; }
+		  IN.sbuf = sb[sbi]; IN.sprite_list = sb_list;
+#ifdef GM_SPR_LAG                                /* (a test, docs/37: the picture's sprites those of the frame before) */
+		  { static int pl = 0x400, cl = 0x400; static uint8_t pi; if (pi != sbi) { pl = cl; cl = sb_list; pi = sbi; } IN.sbuf = sb[sbi ^ 1]; IN.sprite_list = pl; }
+#endif
+		}
 		uint16_t t0 = frt();
 		SWHERE(2);
 		sc_frame(&SC, &IN);
+		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = SC.smiss_pics; cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; }
 		vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
 		uint16_t t1 = frt();
 		SWHERE(3);

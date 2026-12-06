@@ -8,7 +8,8 @@ no single one fits, and it says so.
 COLD.BIN is loaded at 0x02400000, G.BIN at game.h's GM_G_AT (0x025BE000)."""
 import struct, sys
 cold, g = open(sys.argv[1], 'rb').read(), open(sys.argv[2], 'rb').read()
-COLD_AT, G_AT = 0x02400000, 0x025BE000
+import os, re
+COLD_AT = 0x02400000; G_AT = int(re.search(r"#define GM_G_AT (0x[0-9A-Fa-f]+)", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sat", "game.h")).read()).group(1), 16)   # (game.h's, read from it)
 def block(a):
     for base, d in ((COLD_AT, cold), (G_AT, g)):
         if base <= a < base + len(d):
