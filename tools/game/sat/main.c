@@ -25,7 +25,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "15"
+#define GM_VER "16"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -806,6 +806,9 @@ void jo_main(void)
 	jo_printf(2, 3, "CHECKING MEMORY ");
 	gm_mem_check(1);
 	gm_fine_set();
+#ifdef PG_TEST_FLIP                             /* (a test of pg.c's check and repair, docs/35: bit 4 of a word changed every 64 KB of the store) */
+	for (uint32_t a = 0x100; a < (uint32_t)cold_len; a += 0x10000) { volatile uint16_t *w = (volatile uint16_t *)NC(0x02400000u + a); *w = (uint16_t)(*w ^ 0x10); }
+#endif
 	{ static uint32_t fs[100]; int fl = 0, n0 = (int)((mrg_n[0] + 0xffff) >> 16), nb = 0, bad = 0; uint32_t first = 0;
 	  for (int r = 1; r < 4; r++) nb += (int)((mrg_n[r] + 0xffff) >> 16);
 	  if (jo_fs_read_file_ptr("SUMS.BIN", fs, &fl) && fl == 4 * nb && n0 + nb <= 100) {

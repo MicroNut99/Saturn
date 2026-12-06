@@ -40,14 +40,14 @@ void gm_pad_frame(void);
 uint16_t gm_dsw(void);
 
 #define GM_V33 0x00200000u
-#define GM_G_AT 0x025BE000u
+#define GM_G_AT 0x025C6000u                        /* (V16: 32 KB up, to the cart's end - the store before it is bigger, docs/35) */
 /* What each map name was made from (4 layers x 2 maps x 16 KB) in the V33's memory where R-Type Leo has nothing:
    C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in RAM-H). satconv's hash table's keys were in the
    cart after the graphics (docs/22); docs/33: V14 on the console stopped with the cart's contents changed, and those
    keys were the only thing written to the cart after the load - they are now in the V33's memory too, F0000-F7FFF
    (nothing of the M92 there), and **nothing writes to the cart once the files are in it**. FB000-FEFFF: the cart's
    sums by 4 KB (main.c gm_fine_set). */
-#define GM_G_END 0x027F8000u                       /* (G.BIN's room in the cart ends: pack_game.py CART) */
+#define GM_G_END 0x02800000u                       /* (G.BIN's room in the cart ends; its size is pack_game.py's CART, as before) */
 #define GM_HT_KEY (GM_V33 + 0xF0000u)              /* 8,192 x 4 (its cells: main.c, RAM-H - docs/22) */
 #define GM_FSUM (GM_V33 + 0xFB000u)                /* up to 1,024 x 8 */
 #define GM_SSNAP (GM_V33 + 0xFD000u)               /* the sprite RAM as two frames ended, 2 x 2 KB (docs/33) */

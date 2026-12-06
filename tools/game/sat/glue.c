@@ -16,6 +16,7 @@ const uint8_t v33_parity[256] = {
 struct m92m board;
 extern uint16_t v33_idle_ps, v33_idle_ip, v33_idle_ip2;
 void v33_tables(void);
+#include "pg.h"
 void v33_run(int (*stop)(void));
 
 /* ---- the V33's bus for MAME's core (rt.h's layout: the byte at a is at a ^ 1; page E in v33_e) */
@@ -270,6 +271,7 @@ int v33_irq_vector(void)
 		   the M92's slowdown. So a vblank given with a frame ready is a frame of the game shown: gm_logic counts them) */
 		if ((int16_t)*(const uint16_t *)(v33_e + 0x32) > 0) gm_logic++;
 		vbl_taken = gm_vbl;
+		{ static uint8_t tk; if (++tk == 0) pg_tick(); }           /* (docs/35: every 256 frames the pieces' ages) */
 		gm_frame_hook();
 		in_vbl = 1; vbl_sp = (uint16_t)v33.w[SP];
 	}
@@ -298,6 +300,9 @@ void gm_run(void)
 	m92m_reset(&board);
 	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);   /* (the master's FRT at clock / 128: gm_spare) */
 	gm_stat[7] = 3;
+	/* (docs/35: the translated code outside the core is in the cart as a store; its cache is RAM-H from the program's
+	   end to Jo's work area - build.sh's link script; the stack searched for return addresses ends at 0x060FFC00) */
+	{ extern char pg_cache_lo[], pg_cache_hi[]; pg_stack_top = 0x060FFC00u; pg_init((uint32_t)pg_cache_lo, (uint32_t)pg_cache_hi); }
 	v33_tables();
 	gm_stat[7] = 4;
 	v33_idle_ps = 0x3000; v33_idle_ip = 0x078c; v33_idle_ip2 = 0x070c;

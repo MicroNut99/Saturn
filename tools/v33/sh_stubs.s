@@ -37,3 +37,16 @@ _v33_irq_vector:	trapa #7
 _v33_idle:	trapa #8
 	rts
 	nop
+! pg.c's PG_FATAL in the checker (pg_build.sh): TRAPA #33 a piece's sums, #34 no room in the cache, #35 the resume
+! table's sums - the host stops on a TRAPA it does not know
+	.global _pg_die
+	.align 2
+_pg_die:
+	mov	r4,r0
+	cmp/eq	#1,r0
+	bt	.pd1
+	cmp/eq	#2,r0
+	bt	.pd2
+	trapa	#35
+.pd1:	trapa	#33
+.pd2:	trapa	#34

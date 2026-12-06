@@ -42,12 +42,16 @@ static int16_t pg_hres[1 << PG_HRES_BITS];
 #ifndef PG_MAX
 #define PG_MAX 2048                            /* (pieces: R-Type Leo has 1,959 functions) */
 #endif
+#ifndef PG_MAP_WORDS
+#define PG_MAP_WORDS 320                       /* (the cache by 64 bytes, a bit each: up to 640 KB) */
+#endif
 
 struct pg_ven { uint16_t ins[4]; uint32_t target; uint16_t id, age; };
 extern struct pg_ven pg_ven[];
-extern const uint32_t pg_at[], pg_n, pg_nres, pg_res_at;
+extern const uint32_t pg_at[], pg_n, pg_ncart, pg_nres, pg_res_at, pg_far_at;   /* (addresses as linked: the store's own) */
 extern const char pg_store[];
 void pg_fault(void);
+void pg_die(int why, uint32_t a);              /* (the checker's PG_FATAL, sh_stubs.s) */
 #define FAULT ((uint32_t)pg_fault)
 
 static uint32_t pg_base[PG_MAX];               /* where a piece's code is now, 0 not in RAM */
@@ -79,11 +83,26 @@ static void rd(uint32_t off, uint32_t n, uint32_t *d, uint32_t *sums)
 	PG_UNLOCK();
 	sums[0] = s1; sums[1] = s2;
 }
-/* a piece's body into d: its header as the tables have it, its sums right - read again twice, then repaired */
+/* a piece's body into d: its header as the tables have it, its sums right - read again twice, then repaired. A far
+   piece (not in the store's first part: PG_FAR reads it from where it is kept - the Saturn: a file on the CD) is
+   read three times at most */
+#ifndef PG_FAR
+#define PG_FAR(off, h, n, d) (rd(off, 16, h, far_s), rd((off) + 16, n, d, far_s), 1)
+#endif
 static void rd_piece(uint32_t id, uint32_t off, uint32_t n, uint32_t *d, uint32_t *nrel)
 {
 	for (int t = 0; ; t++) {
 		uint32_t h[4], hs[2], bs[2];
+		if (id >= pg_ncart) {
+			uint32_t far_s[2]; (void)far_s;
+			if (PG_FAR(off, h, n, d) && h[0] >> 16 == id && h[1] == n) {
+				uint32_t s1 = 0, s2 = 0;
+				for (uint32_t i = 0; i < n >> 2; i++) { s1 += d[i]; s2 += s1; }
+				if (s1 == h[2] && s2 == h[3]) { *nrel = h[0] & 0xffffu; pg_stat.far_id[pg_stat.far++ & 31] = (uint16_t)id; return; }
+			}
+			if (t < 2) { pg_stat.reread++; continue; }
+			PG_FATAL(4, off);
+		}
 		rd(off, 16, h, hs);
 		if (h[0] >> 16 == id && h[1] == n) {
 			rd(off + 16, n, d, bs);
@@ -112,6 +131,10 @@ static void move_block(uint32_t from, uint32_t to)
 	}
 }
 #define PIN 0x8000u
+#ifndef PG_GAPS
+#define PG_GAPS 32
+#endif
+static struct { uint32_t at, end; } gap[PG_GAPS]; static int ngap;   /* the free room below the end (before blocks that could not move) */
 /* the ages: a piece whose veneer went straight to it was used since the last pass - age 0, and its veneer goes to
    pg_fault again (which only marks it); one not used grows older (to 3). pg_tick() is that pass: the embedding
    program calls it now and then (the Saturn: every few seconds), and the collector makes one if none came. */
@@ -121,53 +144,73 @@ void pg_tick(void)
 	for (uint32_t a = lo; a < bump; a += B_LEN(a)) {
 		uint32_t id = B_ID(a); if (id == HOLE) continue;
 		struct pg_ven *v = &pg_ven[id];
-		if (v->target != FAULT) { v->age = 0; v->target = FAULT; } else if (v->age < 3) v->age++;
+		if (v->target != FAULT) { v->age = 0; v->target = FAULT; } else if (v->age < 3) v->age++;      /* (never while the pin bits are set) */
 	}
 	ticked = 1; pg_stat.ticks++;
 }
 static void gc(uint32_t need, const uint32_t *sp)
 {
 	pg_stat.gc++;
-	/* the stack's words that point into the cache: their blocks are not moved and not dropped */
-	uint32_t cand[96]; int nc = 0;
-	for (const uint32_t *p = sp; p < (const uint32_t *)pg_stack_top; p++) { uint32_t v = *p; if (v - lo < bump - lo && nc < 96) cand[nc++] = v; }
+	/* the stack's words that point into the cache (a map of it by 64 bytes): the blocks there are not moved and not
+	   dropped - a word that only looks like an address keeps a block where it is, no more */
+	static uint32_t map[PG_MAP_WORDS];
+	uint32_t cells = (bump - lo + 63) >> 6;
+	for (uint32_t i = 0; i < (cells + 31) >> 5; i++) map[i] = 0;
+	for (const uint32_t *p = sp; p < (const uint32_t *)pg_stack_top; p++) { uint32_t v = *p - lo; if (v < bump - lo) map[v >> 11] |= 1u << (v >> 6 & 31); }
 	uint32_t by_age[4] = { 0, 0, 0, 0 };
 	for (uint32_t a = lo; a < bump; a += B_LEN(a)) {
 		uint32_t id = B_ID(a); if (id == HOLE) continue;
 		struct pg_ven *v = &pg_ven[id];
-		int pin = nc >= 96;                                              /* (more than the list holds: nothing moves) */
-		for (int i = 0; i < nc && !pin; i++) if (cand[i] - a < B_LEN(a)) pin = 1;
-		if (pin) v->age |= PIN; else by_age[v->target != FAULT ? 0 : v->age] += B_LEN(a);
+		int pin = 0;
+		for (uint32_t c = (a - lo) >> 6, e = (a + B_LEN(a) - 1 - lo) >> 6; c <= e && !pin; c++) pin = map[c >> 5] >> (c & 31) & 1;
+		if (pin) { v->age |= PIN; pg_stat.pinned += B_LEN(a); } else by_age[v->target != FAULT ? 0 : v->age] += B_LEN(a);
 	}
 	/* the youngest age that goes: a quarter of the cache free after, or what is needed; if the old ones are not
 	   enough, pieces of age 0 too, in the order they came in */
 	uint32_t free_now = hi - bump, want = (hi - lo) >> 2; if (want < need) want = need;
+	for (int i = 0; i < ngap; i++) free_now += gap[i].end - gap[i].at;
 	uint32_t t, got = free_now, extra = 0;
 	for (t = 3; t > 0; t--) { got += by_age[t]; if (got >= want) break; }
 	if (t == 0) { t = 1; extra = want - got; }
+	/* the blocks that stay are moved down, into the room before a block that cannot move if they fit there (the
+	   blocks the stack returns into are the last that came in: the room is below them) */
 	uint32_t dst = lo, a = lo, end = bump;
+	ngap = 0;
 	while (a < end) {
 		uint32_t n = B_LEN(a), id = B_ID(a);
 		if (id != HOLE) {
 			struct pg_ven *v = &pg_ven[id];
-			uint32_t age = v->target != FAULT ? 0 : v->age;
+			uint32_t age = v->target != FAULT ? 0 : v->age & ~PIN;
 			if (v->age & PIN) {
-				put_hole(dst, a); dst = a + n; v->age &= ~PIN; pg_stat.pins++;
+				if (dst < a && ngap < PG_GAPS) { gap[ngap].at = dst; gap[ngap].end = a; ngap++; }
+				else if (dst < a) put_hole(dst, a);
+				dst = a + n; v->age &= ~PIN; pg_stat.pins++;
 			} else if (age >= t || (extra && age == 0)) {
 				if (age < t) extra = extra > n ? extra - n : 0;
 				pg_base[id] = 0; v->target = FAULT; v->age = 0; pg_stat.dropped++;
 			} else {
-				int direct = v->target != FAULT;
-				move_block(a, dst); if (direct) v->target = pg_base[id];
-				dst += n;
+				int direct = v->target != FAULT, g;
+				for (g = 0; g < ngap; g++) if (gap[g].end - gap[g].at >= n) break;
+				if (g < ngap) { move_block(a, gap[g].at); gap[g].at += n; }
+				else { move_block(a, dst); dst += n; }
+				if (direct) v->target = pg_base[id];
 			}
 		}
 		a += n;
 	}
 	bump = dst;
-	if (hi - bump < need) PG_FATAL(2, need);
+	for (int g = 0; g < ngap; g++) put_hole(gap[g].at, gap[g].end);
 	if (!ticked) pg_tick();
 	ticked = 0;
+}
+/* room for a block of n bytes: before a block that could not move, else at the end; 0 none */
+static uint32_t room(uint32_t n)
+{
+	for (int g = 0; g < ngap; g++) if (gap[g].end - gap[g].at >= n) {
+		uint32_t a = gap[g].at; gap[g].at += n; put_hole(gap[g].at, gap[g].end); return a;
+	}
+	if (hi - bump >= n) { uint32_t a = bump; bump += n; return a; }
+	return 0;
 }
 
 /* ---- a piece called and not in RAM, or in RAM and not called since the cache was last gone through (pg_fault, pg_s.s:
@@ -176,15 +219,14 @@ uint32_t pg_load(uint32_t id, const uint32_t *sp)
 {
 	uint32_t b = pg_base[id];
 	if (b) { pg_ven[id].target = b; pg_stat.soft++; return b; }
-	uint32_t off = pg_at[id], n = pg_at[id + 1] - off - 16;
-	if (hi - bump < n + 8) gc(n + 8, sp);
-	uint32_t blk = bump, nrel;
+	uint32_t at = pg_at[id], n = (id + 1 == pg_ncart ? pg_res_at : pg_at[id + 1]) - at - 16, off = at - (uint32_t)pg_store;
+	uint32_t blk = room(n + 8), nrel;
+	if (!blk) { gc(n + 8, sp); blk = room(n + 8); if (!blk) PG_FATAL(2, n); }
 	rd_piece(id, off, n, (uint32_t *)(blk + 8), &nrel);
-	uint32_t code = blk + 8, delta = code - ((uint32_t)pg_store + off + 16);
+	uint32_t code = blk + 8, delta = code - (at + 16);
 	const uint16_t *r = (const uint16_t *)(code + n - ((2 * nrel + 3) & ~3u));
 	for (uint32_t i = 0; i < nrel; i++) *(uint32_t *)(code + r[i]) += delta;
 	((uint32_t *)blk)[0] = id << 16 | (n + 8) >> 2; ((uint32_t *)blk)[1] = nrel;
-	bump += n + 8;
 	pg_base[id] = code; pg_ven[id].target = code; pg_ven[id].age = 0;
 	pg_stat.loads++; pg_stat.bytes += n + 16;
 	if (bump - lo > pg_stat.high) pg_stat.high = bump - lo;
@@ -201,11 +243,12 @@ static const uint32_t *res_block(uint32_t b)
 	rblk_no = -1;
 	for (int t = 0; ; t++) {
 		uint32_t s[2];
-		rd(pg_res_at + b * 256, 248, rblk, s);
-		uint32_t e[2], es[2]; rd(pg_res_at + b * 256 + 248, 8, e, es);
+		uint32_t ro = pg_res_at - (uint32_t)pg_store + b * 256;
+		rd(ro, 248, rblk, s);
+		uint32_t e[2], es[2]; rd(ro + 248, 8, e, es);
 		if (s[0] == e[0] && s[1] == e[1]) break;
 		if (t < 2) { pg_stat.reread++; continue; }
-		if (t == 2) { pg_stat.repair++; if (PG_REPAIR(pg_res_at + b * 256, 256)) continue; }
+		if (t == 2) { pg_stat.repair++; if (PG_REPAIR(ro, 256)) continue; }
 		PG_FATAL(3, b);
 	}
 	rblk_no = (int32_t)b; pg_stat.rblocks++;

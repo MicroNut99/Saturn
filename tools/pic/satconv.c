@@ -101,6 +101,12 @@ static uint32_t quar[2][SC_TCELLS / 32]; static int quar_i;
 #define SC_QUAR(c) 0
 #define SC_QUAR_SET(c) ((void)0)
 #endif
+#ifndef SC_BUS_LOCK                 /* (around the reads of the graphics pack; with SC_VERIFY: the cell is taken whole inside) */
+#define SC_BUS_LOCK() ((void)0)
+#define SC_BUS_UNLOCK() ((void)0)
+#else
+void gm_abus_lock(void); void gm_abus_unlock(void);
+#endif
 static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
@@ -114,6 +120,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
 	static const uint8_t blank[128];
 	const uint8_t *src;
+	SC_BUS_LOCK();                 /* (the Saturn: the pack is in the cart - its reads with the A-bus lock held, docs/35) */
 	if (in->tbm) { int r = code_rank(in->tbm, in->trk, code); src = r < 0 ? blank : in->tiles + (unsigned long)r * 32; }
 	else src = !in->tidx ? in->tiles + (unsigned long)code * 32 : in->tidx[code] ? in->tiles + (unsigned long)(in->tidx[code] - 1) * 32 : blank;
 #ifdef SC_VERIFY
@@ -127,6 +134,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 		if (bad) o->rderr++;
 	  } while (bad && ++tries < 8);
 	  src = (const uint8_t *)raw; }
+	SC_BUS_UNLOCK();
 #endif
 	union { uint8_t b[32]; uint32_t w[8]; } t;
 	for (int i = 0; i < 32; i++) {
@@ -180,6 +188,7 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
 	static const uint32_t blank[32];
 	long zoff = -1;
+	SC_BUS_LOCK();
 	if (in->sbm) { int r = code_rank(in->sbm, in->srk, code); if (r >= 0) { int k = in->smap[2 * r] << 8 | in->smap[2 * r + 1]; zoff = (long)be32p(in->soff2 + 4 * k); } }
 	else if (in->soff && in->sidx && in->sidx[code]) zoff = (long)in->soff[in->sidx[code] - 1];
 	uint32_t buf[32];
@@ -199,6 +208,7 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 		const uint8_t *src = in->sbm || (in->soff && in->sidx) ? (const uint8_t *)blank : !in->sidx ? in->sprs + (unsigned long)code * 128 : in->sidx[code] ? in->sprs + (unsigned long)(in->sidx[code] - 1) * 128 : (const uint8_t *)blank;
 		for (int i = 0; i < 32; i++) buf[i] = ((const uint32_t *)src)[i];   /* (the packs are 4-byte aligned) */
 	}
+	SC_BUS_UNLOCK();
 	{ volatile uint32_t *d = (volatile uint32_t *)(o->scell + (unsigned long)c * 128);
 	  for (int i = 0; i < 32; i++) d[i] = buf[i];
 #ifdef SC_VERIFY

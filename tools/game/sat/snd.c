@@ -27,7 +27,7 @@ void gm_snd_push(uint8_t c)
 #define CD_HIRQ (*(volatile uint16_t *)0x25890008)
 #define CD_CR(n) (*(volatile uint16_t *)(0x25890018 + 4 * (n)))
 #define CD_INFO (*(volatile uint16_t *)0x25898000)
-static int cd_cmd(uint16_t c1, uint16_t c2, uint16_t c3, uint16_t c4, uint16_t wait)
+static int cd_cmd_do(uint16_t c1, uint16_t c2, uint16_t c3, uint16_t c4, uint16_t wait)
 {
 	uint32_t t;
 	for (t = 0; !(CD_HIRQ & 1); t++) if (t > 0x100000) return -1;
@@ -37,12 +37,24 @@ static int cd_cmd(uint16_t c1, uint16_t c2, uint16_t c3, uint16_t c4, uint16_t w
 	if (wait) for (t = 0; (CD_HIRQ & wait) != wait; t++) if (t > 0x100000) return -1;
 	return 0;
 }
+/* (docs/35: the CD block is on the A-bus, as the cart - every command with the A-bus lock held, pgs.c) */
+void gm_abus_lock(void); void gm_abus_unlock(void);
+static int cd_cmd(uint16_t c1, uint16_t c2, uint16_t c3, uint16_t c4, uint16_t wait)
+{
+	gm_abus_lock(); int r = cd_cmd_do(c1, c2, c3, c4, wait); gm_abus_unlock(); return r;
+}
+static void cd_pause(void) { gm_abus_lock(); __jo_cd_pause(); gm_abus_unlock(); }
+static void cd_tracks(int a, int b, unsigned char m) { gm_abus_lock(); __jo_cd_play_tracks(a, b, m); gm_abus_unlock(); }
+static int cd_status(void) { gm_abus_lock(); int s = __jo_cd_get_status(0); gm_abus_unlock(); return s; }
 static uint32_t toc[100];                   /* (each track's first frame address, from the table of contents) */
 static void cd_toc(void)
 {
-	if (cd_cmd(0x0200, 0, 0, 0, 2) < 0) return;          /* (Get TOC, then 102 longwords on the info port) */
-	for (int i = 0; i < 102; i++) { uint32_t e = (uint32_t)CD_INFO << 16; e |= CD_INFO; if (i < 99) toc[i + 1] = e & 0xffffff; }
-	cd_cmd(0x0600, 0, 0, 0, 0);                         /* (end the transfer) */
+	gm_abus_lock();
+	if (cd_cmd_do(0x0200, 0, 0, 0, 2) >= 0) {            /* (Get TOC, then 102 longwords on the info port) */
+		for (int i = 0; i < 102; i++) { uint32_t e = (uint32_t)CD_INFO << 16; e |= CD_INFO; if (i < 99) toc[i + 1] = e & 0xffffff; }
+		cd_cmd_do(0x0600, 0, 0, 0, 0);                    /* (end the transfer) */
+	}
+	gm_abus_unlock();
 }
 /* a play from frame address fad, n sectors (75 a second), repeated without end or not */
 static void cd_play_fad(uint32_t fad, uint32_t n, int rep)
@@ -72,11 +84,11 @@ static void song_start(const struct song *s)
 	cur = s; cd_played = 0; cd_poll = 0; fade_at = 0;
 	if (cd_volume != 7) { cd_volume = 7; cd_level(7); }
 	if (s->mode == 2 && toc[s->track]) {
-		__jo_cd_pause();                                    /* (Jo's: any read stopped, the buffer emptied) */
+		cd_pause();                                         /* (Jo's: any read stopped, the buffer emptied) */
 		cd_play_fad(toc[s->track], LOOP_FROM + loop_n(s), 0);
-	} else __jo_cd_play_tracks(s->track, s->track, s->mode ? 0x0f : 0);
+	} else cd_tracks(s->track, s->track, s->mode ? 0x0f : 0);
 }
-static void song_stop(void) { if (cur) __jo_cd_pause(); cur = 0; fade_at = 0; }
+static void song_stop(void) { if (cur) cd_pause(); cur = 0; fade_at = 0; }
 
 /* ---- the effects: SND.BIN's table, the samples in the SCSP's RAM from FX_BASE (the 68000's loop below it) */
 #define FX_BASE 0x1000
@@ -120,13 +132,17 @@ int gm_snd_init(const uint8_t *buf, int len)
 {
 	/* the 68000 in a loop of its own (Jo Engine's way, known to play on the console: stopped only while its program is
 	   loaded - V4 left it stopped, and the console played nothing, docs/22): reset vectors, then bra.s * */
+	/* (docs/35, the SCSP manual: the main CPU reads and writes the SCSP by 16 bits only; MEM4MB = 1 and DAC18B = 0
+	   are set before the sound RAM is written; no access in the 30 us after the reset is let go. Up to V15: two byte
+	   writes, after the RAM. The word: MEM4MB, the master volume 15) */
 	__jo_smpc_command(DisableSoundCPU);
+	*(volatile uint16_t *)0x25B00400 = 0x020F;
 	for (int i = 0; i < FX_BASE; i += 4) *(volatile uint32_t *)(JO_SOUND_RAM + i) = 0;
 	{ static const uint8_t idle[10] = { 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x08, 0x60, 0xFE };
 	  for (int i = 0; i < 10; i += 2) *(volatile uint16_t *)(JO_SOUND_RAM + i) = (uint16_t)(idle[i] << 8 | idle[i + 1]); }
 	__jo_smpc_command(EnableSoundCPU);
-	*(volatile uint8_t *)0x25B00400 = 0x02;                /* (the 4 Mbit sound RAM; then the master volume, 15) */
-	*(volatile uint8_t *)0x25B00401 = 0x0F;
+	for (volatile int w = 0; w < 2000; w++) { }            /* (well over 30 us) */
+	*(volatile uint16_t *)0x25B00400 = 0x020F;
 	for (int i = 0; i < JO_SCSP_DSP_AREA_SIZE; i += 2) *(volatile uint16_t *)(JO_SCSP_DSP_AREA + i) = 0;   /* (the BIOS's echo off) */
 	JO_SCSP_COMMON(JO_SCSP_COMMON_RING_BUFFER) = 0;
 	for (int i = 0; i < 32; i++) {
@@ -157,6 +173,11 @@ int gm_snd_init(const uint8_t *buf, int len)
 volatile uint32_t gm_snd_stat[4];           /* (main.c's figures: commands, effects played, songs started, the last) */
 void gm_snd_service(void)
 {
+	/* (docs/35: the master reads the disc - a piece of the cart put right, pgs.c: nothing to the CD block until it
+	   has done; then the song from its start again) */
+	{ extern volatile uint32_t gm_cd_hold, gm_cd_ack; uint32_t h = *NCV(&gm_cd_hold);
+	  if (h == 1) { *NCV(&gm_cd_ack) = 1; return; }
+	  if (h == 2) { *NCV(&gm_cd_hold) = 0; *NCV(&gm_cd_ack) = 0; if (cur) song_start(cur); } }
 	uint32_t w = *NCV(&q_w), r = *NCV(&q_r);
 	while (r != w) {
 		uint8_t c = *(volatile uint8_t *)((uint32_t)&q_cmd[r & 63] | 0x20000000u);
@@ -185,7 +206,7 @@ void gm_snd_service(void)
 	/* a song with a loop: its first pass ends - the loop, repeated (the status asked every quarter second) */
 	if (cur && cur->mode == 2 && (int)(now - (uint32_t)cd_poll) >= 15) {
 		cd_poll = (int)now;
-		int st = __jo_cd_get_status(0);
+		int st = cd_status();
 		if (st == JO_CD_DRIVE_PLAY) cd_played = 1;
 		else if (cd_played && (st == JO_CD_DRIVE_PAUSE || st == 0x02)) {
 			cd_played = 0;

@@ -13,8 +13,8 @@ JO_DEBUG = 0
 JO_VDP1_MAX_COMMANDS = 64
 JO_GAME_TITLE = RTYPE LEO SATURN
 JO_GAME_VERSION = V0.001
-SRCS = main.c glue.c m92m.c satconv.c snd.c save.c menu.c
-CCFLAGS += -ffreestanding $(EXTRA) -I$(V33_DIR) -I$(PIC_DIR) -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DSC_NO_OWN_TABLES -DSC_PROF -DSC_NO_CRAM -DSC_VERIFY -DSC_NAME_PUT=gm_name_put '-DSC_NC(p)=((uint32_t)(p)|0x20000000u)' -Wno-error '-DSC_ROW_FRESH(p,n)=do{for(uint32_t a_=(uint32_t)(p)&0x1ffffff0u,e_=(uint32_t)(p)+(n);a_<e_;a_+=16)*(volatile uint32_t*)(0x40000000u|a_)=0;}while(0)'
+SRCS = main.c glue.c m92m.c satconv.c snd.c save.c menu.c pgs.c
+CCFLAGS += -ffreestanding $(EXTRA) -I$(V33_DIR) -I$(PIC_DIR) -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DSC_NO_OWN_TABLES -DSC_PROF -DSC_NO_CRAM -DSC_VERIFY '-DSC_BUS_LOCK()=gm_abus_lock()' '-DSC_BUS_UNLOCK()=gm_abus_unlock()' -DSC_NAME_PUT=gm_name_put '-DSC_NC(p)=((uint32_t)(p)|0x20000000u)' -Wno-error '-DSC_ROW_FRESH(p,n)=do{for(uint32_t a_=(uint32_t)(p)&0x1ffffff0u,e_=(uint32_t)(p)+(n);a_<e_;a_+=16)*(volatile uint32_t*)(0x40000000u|a_)=0;}while(0)'
 include $(COMPILER_DIR)/COMMON/jo_engine_makefile
 LIBS := gen_sat.o $(LIBS)
 comma := ,

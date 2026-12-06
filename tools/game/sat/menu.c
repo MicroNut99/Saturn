@@ -11,14 +11,15 @@
    in three colours of the colour RAM's last banks (put back by the next picture). */
 #include <jo/jo.h>
 #include "game.h"
+#include "pg.h"
 
 #define VDP1_VRAM ((volatile uint8_t *)0x25C00000)
 #define VDP2_CRAM ((volatile uint16_t *)0x25F00000)
 extern volatile uint32_t gm_stat[16];
 #define NCV(p) ((volatile uint32_t *)((uint32_t)(p) | 0x20000000u))
 /* (the menu runs seldom: its code and font in the cart, .cold - RAM-H is full) */
-#define COLD __attribute__((section(".cold.menu"), noinline))
-#define COLDD __attribute__((section(".cold.menud")))
+#define COLD __attribute__((noinline))          /* (up to V15: in the cart. Nothing runs there now - docs/35) */
+#define COLDD
 #define FONT_AT 0x70000                     /* (VDP1 VRAM: the sprite cells end at 0x60000) */
 #define BANK_W 63                           /* colour banks: white, yellow, grey (entry 1); 63's entry 2 the box */
 #define BANK_Y 62
@@ -124,8 +125,12 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
 		put_text(48, 86, "THE SATURN SH-2", BANK_W);
 		put_text(48, 106, "PORTED BY MICRONUT99", BANK_Y);
-		put_text(48, 126, "MUSIC - THE SOUNDTRACK", BANK_W);
-		put_text(48, 138, "EFFECTS - MAME", BANK_W);
+		put_text(48, 126, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
+		/* (docs/35, the paged code: pieces brought into RAM, their KB, the times the cache was gone through, reads of
+		   the cart made again, pieces read again from the CD - bad ones after the slash) */
+		{ extern struct pg_stat pg_stat; extern volatile uint32_t gm_repairs, gm_repair_bad; const volatile struct pg_stat *ps = (const volatile struct pg_stat *)NCV(&pg_stat);
+		  char *q = cat(b, "PG "); q = hx(q, ps->loads, 5); *q++ = ' '; q = hx(q, ps->bytes >> 10, 4); q = cat(q, " G "); q = hx(q, ps->gc, 3);
+		  q = cat(q, " R "); q = hx(q, ps->reread, 2); q = cat(q, " CD "); q = hx(q, *NCV(&gm_repairs), 2); *q++ = '/'; q = hx(q, *NCV(&gm_repair_bad), 1); put_text(48, 140, b, BANK_G); }
 		/* (the run's counts, for a photograph - docs/29: the program's frames, the pictures, the blanks; the
 		   instructions the fallback ran and its longest run. docs/32: SPEED - the program's frames a second over the
 		   last 64 blanks of play, LOW the least since the start, H the interrupts held back from a running handler, R the
