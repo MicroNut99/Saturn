@@ -90,6 +90,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   **Open:** the layers a frame's scroll from the sprites in demo 1 (docs/37 section 7; `-DGM_PORT_LAG`, `-DGM_SPR_LAG`
   tried: both worse); the boot 3 s longer; the cart's graphics not checked while the game runs.
   Waiting for the console: V18 - the CREDITS page (`T nnnn S nn` should be 0), the ending, the speed.
+  **The repository is past the kit** (`GM_VER` 19, docs/37 section 9): satconv's `pclean` (the letting go cheaper),
+  `gm_conv_hist` (the slave's time a picture: `pgrun.py`). The next kit is V19; V18's build is `rtwork/kit18`.
 - (5 Dec 2026, 23:50:)
 
 

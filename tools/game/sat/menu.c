@@ -358,7 +358,7 @@ COLD void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr
 		put_text(16, 36 + 8 * i, b, i >= 15 && v[15] ? BANK_Y : BANK_W);
 		if (i < nr) { p = cat(b, rn[i]); while (p - b < 4) *p++ = ' '; hx(p, r[i], 8); put_text(196, 36 + 8 * i, b, i < 15 ? BANK_G : BANK_W); }
 	}
-	put_text(16, 216, "R-TYPE LEO V18 - PHOTOGRAPH THIS", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V19 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }
 /* the report's other page (docs/33): the cart's 4 KB blocks that are not as loaded - address, the sum's difference, the
@@ -378,6 +378,6 @@ COLD void gm_report2(int bad, const uint32_t *ev, int n)
 		p = hx(b, ev[3 * i], 8); *p++ = ' '; p = hx(p, ev[3 * i + 1], 8); *p++ = ' '; hx(p, ev[3 * i + 2], 8);
 		put_text(16, 52 + 11 * i, b, BANK_W);
 	}
-	put_text(16, 216, "R-TYPE LEO V18 - PHOTOGRAPH THIS TOO", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V19 - PHOTOGRAPH THIS TOO", BANK_G);
 	cmd[0] = 0x8000;
 }

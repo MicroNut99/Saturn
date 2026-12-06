@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "18"
+#define GM_VER "19"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define TIDX_AT 0x60000                            /* (VDP1 VRAM: the tiles' index, 12 KB - docs/37) */
@@ -638,6 +638,7 @@ static void report(int who, int why)
 uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff); }   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static int gm_g3_len;
+volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
 volatile uint32_t gm_cell_stat[4];              /* (docs/37: pictures with no cell for a tile, for a sprite; rows of unseen names let go; the most new tile cells in a picture) */
 void gm_abus_lock(void); void gm_abus_unlock(void);
 static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
@@ -703,6 +704,7 @@ static void slave_main(void)
 		/* (and the colours, each blank the slave is not at a picture: the frame after the one shown may have ended since) */
 		{ static uint32_t pal_vbl; uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); if (vb != pal_vbl && (VDP2_TVSTAT & 8)) { pal_vbl = vb; pal_apply(); } }
 		if (f == done) continue;
+		if (done && f - done > 1) { volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); ch[16] += f - done - 1; }
 		done = f; up_frame = f;
 		if ((*(volatile uint32_t *)NC(&gm_test) & 2) && (f & 1)) { *(volatile uint32_t *)NC(&gm_stat[0]) = f; continue; }   /* (the test: every second frame) */
 		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
@@ -771,6 +773,7 @@ static void slave_main(void)
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
+		{ volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); uint32_t ct = (uint16_t)(t1 - t0); ch[ct >> 8 < 15 ? ct >> 8 : 15]++; if (ct * 128 > ch[17]) ch[17] = ct * 128; }
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */
 		gm_stat[1]++; { extern volatile uint32_t gm_spare; gm_stat[6] = *(volatile uint32_t *)NC(&gm_spare); }   /* (the master's spare ticks: glue.c) */ gm_stat[13] = *(volatile uint32_t *)NC(&gm_save_stat);   /* (the save: save.c) */
 #ifdef SPRPROF

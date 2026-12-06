@@ -231,3 +231,18 @@ During it an interrupt waits with the V33's interrupts off, and every interrupt 
 - The boot's 3 s (section 6).
 - The cart's graphics are not checked while the game runs (section 5).
 - `gm_speed_hist` holds 1,024 spans: 18 minutes.
+
+## 9. After V18 (in the repository, `GM_VER` 19; no kit yet)
+
+- **The slave's time.** A picture's conversion is 186-226 thousand cycles on average in the console model (a frame is
+  447 thousand), its upload 21-25. `main.c gm_conv_hist` (printed by `pgrun.py`): the pictures by their conversion's
+  time, the frames the slave took no picture of, the longest. The attract mode, 8,000 frames: 4,446 of 5,259 pictures
+  between 98 and 197 thousand cycles; 239 over 295 thousand; **54 longer than a frame, the longest 6.1 million - a
+  new screen's 1,400 cells, 4,400 cycles a cell**; 155 frames of 5,416 with no picture (2.9 %). So the pictures lost
+  are at the changes of screen, not in the steady play.
+- **Letting the unseen names go cost a tenth of the conversion** (18,000 cycles a picture: each row gone through is
+  256 bytes of the low work RAM). A row is now gone through only when it is not as it was at its last turn
+  (`satconv.c pclean`): 8,000 cycles. The PC's long captures give the same figures to the cell (0 pixels off; 1,926
+  and 1,941 cells held).
+- `-DGM_PORT_LAG`, `-DGM_SPR_LAG` (`main.c`): the two simple cures for section 7's layers and sprites a frame apart
+  (the ports, or the sprites, of the frame before). Both make demo 1 worse (3,000-15,000 pixels off). Tests only.

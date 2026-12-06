@@ -114,6 +114,10 @@ void gm_abus_lock(void); void gm_abus_unlock(void);
    search a picture. */
 static uint16_t tfull_at, sfull_at;
 static int purge_all;            /* (the picture before found no cell: every unseen entry let go - below) */
+/* (what a row was last let go for - not shown: 0; shown whole: 0x40; shown from column c: 0x80 | c - and 0xFF once an
+   entry of it is written: a row whose turn comes and that is as it was then is not gone through again. Going through
+   a row is 256 bytes of the low work RAM: 18,000 cycles a picture for the eight rows, a tenth of the conversion.) */
+static uint8_t pclean[4][SC_MAPS][64];
 static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
@@ -260,6 +264,7 @@ void sc_init(struct sc_out *o)
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
 	tvict = 1; svict = 0; tfull_at = sfull_at = 0; purge_all = 0;
+	sc_set(pclean, 0xff, sizeof pclean);
 	for (int i = 0; i < SC_MEMO; i++) memo_code[i] = 0xffff;
 	o->frame = 1;
 }
@@ -397,7 +402,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					}
 					                        /* (changed with no write counted - the count read again: a write while the row was
 					                           read is counted and caught next time - counting is off from here, sc_frame) */
-					srow[c] = key;
+					srow[c] = key; pclean[nbg][m][r] = 0xff;
 					if (old != 0xffffffffu) name_drop(o, nbg, m, r, old);
 				}
 				uint16_t attr = (uint16_t)key;
@@ -431,8 +436,12 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			int live = m < ly->nmap;
 			int c0 = !live || xm[m] < 0 || xm[m] >= 64 ? 0 : xm[m], nc = !live || xm[m] < 0 || xm[m] >= 64 ? 64 : 41;
 			for (int r = purge_all ? 0 : pr, re = purge_all ? 64 : pr + 1; r < re; r++) {
-				uint32_t *srow = ly->src[m] + r * 64; int any = 0, keep = live && need[m][r];
+				int keep = live && need[m][r];
+				uint8_t cur = (uint8_t)(!keep ? 0 : nc == 64 ? 0x40 : 0x80 | c0);
+				if (pclean[nbg][m][r] == cur) continue;
+				pclean[nbg][m][r] = cur;
 				if (keep && nc == 64) continue;
+				uint32_t *srow = ly->src[m] + r * 64; int any = 0;
 				for (int c = 0; c < 64; c++) {
 					uint32_t old = srow[c];
 					if (old == 0xffffffffu) continue;
