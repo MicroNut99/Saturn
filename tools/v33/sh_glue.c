@@ -22,7 +22,16 @@ v33_count_t v33_icount2, v33_stop_at2 = 0xffffffffu;
 void v33_tables(void);
 void v33_run(int (*stop)(void));
 static int sh_stop(void) { return v33_icount >= v33_stop_at; }
+#ifdef V33_PAGED                      /* (shgen.py --paged, pg.c: the checker's cache, PG_CACHE_KB - small, to try it hard) */
+#include "pg.h"
+#ifndef PG_CACHE_KB
+#define PG_CACHE_KB 96
+#endif
+static uint32_t pg_cache[PG_CACHE_KB * 256];
+void sh_run(void) { pg_stack_top = (uint32_t)__builtin_frame_address(0); pg_init((uint32_t)pg_cache, (uint32_t)(pg_cache + PG_CACHE_KB * 256)); v33_run(sh_stop); }
+#else
 void sh_run(void) { v33_run(sh_stop); }
+#endif
 #endif
 
 /* (no C library here: what gcc calls on its own) */

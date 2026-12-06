@@ -18,10 +18,22 @@ int v33_no_funcs;                              /* (the PC checker's reference: b
 uint16_t v33_idle_ps = 0xffff, v33_idle_ip, v33_idle_ip2 = 0xffff;   /* the wait loop (as xlat.py --idle) */
 struct v33_fn { uint16_t ps, ip; void (*f)(void); };
 struct v33_blk { uint16_t ps, ip, n, irq_ok, live; void (*f)(void); };
+/* V33_PAGED (shgen.py --paged, pg.c - docs/35): a function is its entry's address (its veneer when it is a piece of
+   the store), found in shgen.py's gen_ftab; a resume entry is an address pg.c gives, its piece brought into RAM */
+#ifdef V33_PAGED
+#include "pg.h"
+typedef uint32_t fn_t;
+#define FN_CALL(f) gen_call(f)
+#define RES_CALL(f) gen_call_res(f)
+#else
+typedef void (*fn_t)(void);
+#define FN_CALL(f) (f)()
+#define RES_CALL(f) (f)()
 extern const struct v33_fn v33_fn[];
 extern const int v33_n_fn;
 extern const struct v33_fn v33_res[];
 extern const int v33_n_res;
+#endif
 extern const struct v33_blk v33_blk[];
 extern const int v33_n_blk;
 int v33_irq_vector(void);                      /* the interrupt controller's vector (the bus) */
@@ -39,7 +51,8 @@ void v33_dispatch_note(uint16_t ps, uint16_t ip, int line);   /* (the PC checker
 #define HBITS V33_HBITS
 /* (V33_NO_BLK: a build with no blocks of their own - shgen.py's game build, every block in a function: no table of
    them, 16 KB of RAM-H - docs/33) */
-#ifdef V33_NO_BLK
+#ifdef V33_PAGED
+#elif defined(V33_NO_BLK)
 static int16_t h_fn[1 << HBITS];
 #else
 static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS];
@@ -49,13 +62,19 @@ static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS];
 #ifndef V33_HRES_BITS
 #define V33_HRES_BITS HBITS
 #endif
-#ifdef V33_HRES_AT
+#ifdef V33_PAGED
+#elif defined(V33_HRES_AT)
 #define h_res ((int16_t *)(V33_HRES_AT))
 #else
 static int16_t h_res[1 << V33_HRES_BITS];
 #endif
 static unsigned hash(uint32_t k) { return (k * 2654435761u) >> (32 - HBITS); }
 static unsigned hash_res(uint32_t k) { return (k * 2654435761u) >> (32 - V33_HRES_BITS); }
+#ifdef V33_PAGED
+void v33_tables(void) { pg_tables(); }
+static fn_t find_fn(uint16_t ps, uint16_t ip) { return pg_find_fn(ps, ip); }
+static fn_t find_res(uint16_t ps, uint16_t ip) { return pg_find_res(ps, ip); }
+#else
 void v33_tables(void)
 {
 	for (int i = 0; i < (1 << HBITS); i++) h_fn[i] = -1;
@@ -78,19 +97,20 @@ int v33_is_open(uint16_t ps, uint16_t ip)
 	while (lo <= hi) { int m = (lo + hi) >> 1; if (v33_open[m] == k) return 1; if (v33_open[m] < k) lo = m + 1; else hi = m - 1; }
 	return 0;
 }
-static void (*find_fn(uint16_t ps, uint16_t ip))(void)
+static fn_t find_fn(uint16_t ps, uint16_t ip)
 {
 	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash(k);
 	while (h_fn[h] >= 0) { const struct v33_fn *f = &v33_fn[h_fn[h]]; if (f->ps == ps && f->ip == ip) return f->f; h = (h + 1) & ((1 << HBITS) - 1); }
 	return 0;
 }
-int v33_has_fn(uint16_t ps, uint16_t ip) { return find_fn(ps, ip) != 0; }   /* (a subroutine of the translation starts there) */
-static void (*find_res(uint16_t ps, uint16_t ip))(void)
+static fn_t find_res(uint16_t ps, uint16_t ip)
 {
 	uint32_t k = (uint32_t)ps << 16 | ip; unsigned h = hash_res(k);
 	while (h_res[h] >= 0) { const struct v33_fn *f = &v33_res[h_res[h]]; if (f->ps == ps && f->ip == ip) return f->f; h = (h + 1) & ((1 << V33_HRES_BITS) - 1); }
 	return 0;
 }
+#endif
+int v33_has_fn(uint16_t ps, uint16_t ip) { return find_fn(ps, ip) != 0; }   /* (a subroutine of the translation starts there) */
 static const struct v33_blk *find_blk(uint16_t ps, uint16_t ip)
 {
 #ifdef V33_NO_BLK
@@ -121,7 +141,7 @@ void v33_irq(void)
 	if (vec < 0) return;                          /* (the board has none to give now: the program goes on - docs/32) */
 #endif
 	irq_entry(vec);
-	void (*h)(void) = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
+	fn_t h = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
 	if (!h) {
 		v33_unwind = 1;
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
@@ -129,7 +149,7 @@ void v33_irq(void)
 #endif
 		return;
 	}
-	h();
+	FN_CALL(h);
 	if (v33_unwind) return;
 	if ((m_s[PS] != rps || m_ip != rip) && (int16_t)(m_w[SP] - rsp) < 0) { v33_nest(rsp); if (v33_unwind) return; }
 	if (m_s[PS] != rps || m_ip != rip || m_w[SP] != rsp) v33_unwind = 1;
@@ -139,8 +159,8 @@ void v33_irq(void)
 }
 void v33_call_any(void)
 {
-	void (*f)(void) = find_fn(m_s[PS], m_ip);
-	if (f) f();          /* (else nothing: the caller sees PS:IP not back and runs the dispatcher nested) */
+	fn_t f = find_fn(m_s[PS], m_ip);
+	if (f) FN_CALL(f);   /* (else nothing: the caller sees PS:IP not back and runs the dispatcher nested) */
 }
 
 /* the dispatcher: a subroutine where one starts, a block inside one (resumed), else a block. Top level (nest < 0):
@@ -159,9 +179,9 @@ static void run(int nested, uint16_t level)
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
 		v33_dispatch_note(m_s[PS], m_ip, v33_exit_line); v33_exit_line = 0;
 #endif
-		void (*f)(void) = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
-		if (f) { f(); continue; }
-		if (!v33_no_funcs && (f = find_res(m_s[PS], m_ip))) { v33_resume = 1; f(); continue; }
+		fn_t f = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
+		if (f) { FN_CALL(f); continue; }
+		if (!v33_no_funcs && (f = find_res(m_s[PS], m_ip))) { v33_resume = 1; RES_CALL(f); continue; }
 		const struct v33_blk *b = find_blk(m_s[PS], m_ip);
 		if (b && m_s[PS] == v33_idle_ps && (m_ip == v33_idle_ip || m_ip == v33_idle_ip2)) v33_idle();
 		if (b) {
