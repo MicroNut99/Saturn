@@ -74,9 +74,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   Measured (`tools/game/fprof`, `rtwork/fprof`): at most 571 KB of translated functions run in a 17 s window, 493-947 KB
   in an area; a core of ~600 KB + ~390 KB an area. **The plan (docs/34 section 4, the owner said go): a resident core,
   a block an area loaded from the CD into RAM-L at the area's start (the music is CD audio: no reads in mid-area), a
-  missing function loads its block with a pause, the cart holds G.BIN / G2.BIN / G3.BIN only.** Next: the ROM bytes
-  read as data (RAM-L's room), the areas' true boundaries, the other logs; then the split in shgen / the linker.
-  Nothing of it is built. V15's work (docs/33) stays.
+  missing function loads its block with a pause, the cart holds G.BIN / G2.BIN / G3.BIN only.**
+  **Measured since (docs/34 section 5): that plan does not fit.** An area runs 780-1,250 KB of functions (six logs;
+  the areas by the byte at E21D7), the ROM's 371 KB of data lie all through its 747 KB (the image cannot shrink in
+  place): ~3.0 MB for the last area against 2 MB of work RAM. What fits: the code in small relocatable pieces, the
+  core and the pieces in use in RAM (571 KB of functions in any 17 s), the pieces kept in the cart as a store -
+  copied in when needed, checked by a sum, read again from the CD if wrong; nothing run from the cart. **Put to the
+  owner; his answer decides. Nothing is built.** V15's work (docs/33) stays.
 - (20:00, before that:)
 
 

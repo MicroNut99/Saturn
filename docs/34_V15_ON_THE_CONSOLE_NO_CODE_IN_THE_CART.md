@@ -73,3 +73,44 @@ RAM-H now. With them go their resume entries (181 KB for all), the tables (106 K
    the graphics (`gfx_all*.txt` by area).
 
 V15's other work stays (docs/33).
+
+## 5. The measurements done: a block an area does not fit
+
+(Later the same evening. `rtwork/fprof`: the six logs' `fprof_glog*.txt`, `areas.json`, `romdata.bin`, the host's
+changed copy `ghost_p.cpp`.)
+
+**The areas' boundaries**: the byte at E21D7 (0 = area 1 ... 5 = the last; the MD+FX project's finding), read each
+frame of the play in MAME: area 2 from frame 12,712, area 3 21,070, area 4 30,118, area 5 39,890, area 6 50,404 to the
+end at 66,642 - windows 12, 20, 29, 38, 48.
+
+**The functions, all six logs** (`glog2`, `glog5` without MAXIMUM POWER, `glog6` two players - the same play's areas;
+`glog3`, `glog4`, `glog7` - the attract mode and other plays): 1,816 of 1,959 functions run, 1,885 KB; 144 KB never.
+
+| | Area 1 | 2 | 3 | 4 | 5 | 6 | attract etc. |
+|---|---|---|---|---|---|---|---|
+| Code run, KB | 885 | 778 | 892 | 1,138 | 1,111 | 1,249 | 1,149 |
+| beyond a core of 728 KB (in 4+ areas) | 282 | 154 | 277 | 416 | 393 | 564 | 441 |
+| beyond a core of 625 KB (in 5+ areas) | 345 | 194 | 334 | 513 | 486 | 627 | 536 |
+
+So about 1,250 KB of functions in memory for the last area, whichever core. (Section 2's 947 KB was one log and a
+guessed cut.) Half of all the code is called seldom - 458 KB of functions 100 times or fewer in the six logs' 66
+minutes, 920 KB 1,000 times or fewer - but seldom is not never, and the fallback is 50-100 times slower.
+
+**The ROM as data** (the host's `rb()` marks each ROM byte the translation reads; the fallback's reads apart): 371 KB
+of the 747 KB are read as data - spread through the whole ROM, 27 to 47 KB in each 64 KB but the first: 510 KB in
+256-byte pages, 644 KB in 4 KB pages. The translated code reads at `v33_mem` + the address: the image stays where it
+is, and what code alone occupies is in pieces too small to hold a block.
+
+**The sum**, for the last area: the program, its data and the slave's code ~364 KB; functions ~1,250; their resume
+entries, the tables, MAME's core ~250; the ROM image 747; the V33's RAM and the slave's tables ~390: **~3.0 MB against
+the 2 MB of work RAM**. A block an area from the CD does not fit, by about 1 MB.
+
+**What fits**: the code in small relocatable pieces; in RAM the core and the pieces in use (at most 571 KB of
+functions run in any 17 s, 772 KB in any minute); the pieces kept in the cart **as a store** - copied into RAM when
+first needed, each with its checksum, a piece whose sum is wrong read again from the CD. Nothing runs from the cart
+and nothing in it is trusted unchecked; no CD read in mid-area, so the CD audio plays on. It needs: shgen's functions
+position-independent (calls through a resident table, long jumps PC-relative), a loader with a cache, and a hitch of
+a few frames when a piece first comes in (a 100 KB piece from the cart: ~1.2 M cycles at 25 clocks a word).
+With no cart at all the pieces would come from the CD in mid-area and the CD audio would stop each time.
+
+The owner decides between these. Nothing is built.
