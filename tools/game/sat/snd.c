@@ -15,8 +15,13 @@ void __jo_cd_play_tracks(const int from_track, const int to_track, const unsigne
 /* ---- the queue: the master writes, the slave reads (both through cache-through addresses) */
 static volatile uint8_t q_cmd[64];
 static volatile uint32_t q_w, q_r;
+/* (docs/38: the commands as the game sent them, the first 2,048 - tools/ymir/pgrun.py against MAME's,
+   tools/snd/cmdlog.lua. The master's alone.) */
+volatile uint8_t gm_snd_log[2048] __attribute__((used)); volatile uint32_t gm_snd_logn __attribute__((used));
 void gm_snd_push(uint8_t c)
 {
+	if (gm_snd_logn < sizeof gm_snd_log) gm_snd_log[gm_snd_logn] = c;
+	gm_snd_logn++;
 	uint32_t w = *NCV(&q_w);
 	if (w - *NCV(&q_r) >= 64) return;
 	*(volatile uint8_t *)((uint32_t)&q_cmd[w & 63] | 0x20000000u) = c;
@@ -169,10 +174,49 @@ int gm_snd_init(const uint8_t *buf, int len)
 	return nfx;
 }
 
+/* ---- the SCSP's sample clock, measured (docs/38). V18 on the console: every sound at 1/7.83 of its speed and
+   drifting (0.3 % in 50 s) - the SCSP's clock, which the program does not set. The SCSP's timer A counts samples; its
+   overflow is a bit of MCIPD whatever MCIEB allows (the manual, 4.3: no interrupt is asked for here).
+   gm_snd_clock: the master, at the load - two periods of 4,096 samples against its FRT (clock / 128: 209,954 ticks a
+   second in the 320-pixel modes), 0.3 s; 0 if no overflow comes in 7 s. Then the timer is left at 32,768 samples a
+   period for the slave: gm_snd_service times 8 periods in blanks (355.6 at 44,100 Hz, +-0.3 %). */
+#define SCSP_TIMA (*(volatile uint16_t *)0x25B00418)
+#define SCSP_MCIPD (*(volatile uint16_t *)0x25B0042C)
+#define SCSP_MCIRE (*(volatile uint16_t *)0x25B0042E)
+volatile uint32_t gm_snd_hz[4];             /* (at the load; the slave's last; its counts off by over 10 %; its least) */
+uint32_t gm_snd_clock(void)
+{
+	uint32_t hz = 0, t = 0, t0 = 0; int n = 0;
+	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);   /* (the master's FRT at clock / 128, as gm_run sets it) */
+	SCSP_TIMA = 0x0400; SCSP_MCIRE = 0x40;
+	uint16_t tl = (uint16_t)(*(volatile uint8_t *)0xfffffe12 << 8); tl |= *(volatile uint8_t *)0xfffffe13;
+	while (t < 1470000) {
+		uint16_t now = (uint16_t)(*(volatile uint8_t *)0xfffffe12 << 8); now |= *(volatile uint8_t *)0xfffffe13;
+		t += (uint16_t)(now - tl); tl = now;
+		if (SCSP_MCIPD & 0x40) {
+			SCSP_MCIRE = 0x40;
+			if (n == 0) t0 = t; else if (n == 2) { hz = 8192u * 209954u / (t - t0); break; }
+			n++;
+		}
+	}
+	SCSP_TIMA = 0x0700; SCSP_MCIRE = 0x40;
+	gm_snd_hz[0] = hz; gm_snd_hz[3] = 0xffffffffu;
+	return hz;
+}
+
 /* ---- once a loop of the slave's: the commands queued, the song's loop and fade */
 volatile uint32_t gm_snd_stat[4];           /* (main.c's figures: commands, effects played, songs started, the last) */
 void gm_snd_service(void)
 {
+	{ static uint32_t ck_v0; static int ck_n;         /* (the sample clock, 8 periods of 32,768 samples in blanks) */
+	  if (SCSP_MCIPD & 0x40) {
+		SCSP_MCIRE = 0x40;
+		uint32_t vb = *NCV(&gm_vbl);
+		if (vb < 300) ck_n = 0;                         /* (the game's first blanks are not all counted) */
+		else if (ck_n == 8) { uint32_t dv = vb - ck_v0, hz = dv ? 15683373u / dv : 0;
+			gm_snd_hz[1] = hz; if (hz < 39690 || hz > 48510) gm_snd_hz[2]++; if (hz < gm_snd_hz[3]) gm_snd_hz[3] = hz; ck_n = 0; }
+		if (vb >= 300) { if (ck_n == 0) ck_v0 = vb; ck_n++; }
+	  } }
 	/* (docs/35: the master reads the disc - a piece of the cart put right, pgs.c: nothing to the CD block until it
 	   has done; then the song from its start again) */
 	{ extern volatile uint32_t gm_cd_hold, gm_cd_ack; uint32_t h = *NCV(&gm_cd_hold);

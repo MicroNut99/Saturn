@@ -829,6 +829,11 @@ void jo_main(void)
 	jo_printf(2, 3, "READING SND.BIN ");
 	if (!jo_fs_read_file_ptr("SND.BIN", v, &len)) len = 0;
 	jo_printf(2, 4, "EFFECTS %d ", gm_snd_init(len ? v : 0, len));
+	/* (docs/38: the SCSP's sample clock - V18 on the console had it at an eighth. Not 44,100 Hz within 2 %: said, 10 s
+	   for a photograph - every sound will be slow and low, and the program cannot set it) */
+	{ uint32_t gm_snd_clock(void); uint32_t hz = gm_snd_clock();
+	  jo_printf(2, 5, "SOUND CLOCK %d ", (int)hz);
+	  if (hz < 43218 || hz > 44982) { jo_printf(2, 6, "SOUND CLOCK WRONG: 44100 EXPECTED"); for (int w = 0; w < 600; w++) { while (!(VDP2_TVSTAT & 8)) { } while (VDP2_TVSTAT & 8) { } } jo_printf(2, 6, "                                 "); } }
 	/* the sprites' index to VDP2 VRAM, through the V33's memory too (G2.BIN, pack_game.py) */
 	jo_printf(2, 3, "READING PRG.BIN ");
 	for (uint32_t i = 0; i < 0x100000; i += 4) *(uint32_t *)(v + i) = 0;

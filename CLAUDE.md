@@ -65,7 +65,24 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 03:30)
+## Pick up here (6 Dec 2026, 13:00)
+
+- docs/38: **V18 on the console: "You fucked up the audio ... sound effects and cdda are totally messed up".** The
+  capture: every effect the right samples at 1/7.83 of their speed, both sample rates alike, nothing above 2.8 kHz,
+  the factor moving 0.33 % in 50 s - **the SCSP's sample clock at ~5,630 Hz and sinking; no register does that, and
+  V18's sound code and SND.BIN are V17's** (its commands MAME's, Ymir's sound of both kits alike). **Not found: why
+  the clock was slow in that run, and whether V18 has any part in it** - the owner is asked to start V17 again on the
+  same console and card. The manuals: the SCSP runs at 22.5792 MHz, the PLL makes the sound clock; where from on the
+  board is not in them (a forum post: from the CD unit's 33 MHz - with a Fenrir, the Fenrir's; an inference).
+  **Game V19** (kit `work_claude\game_v19`, `GM_VER` 19): the SCSP's sample clock measured by its timer A - the
+  loading screen's `SOUND CLOCK nnnnn` (wrong by 2 %: said, held 10 s), the CREDITS page's `SND <load> NOW <last> BAD
+  <counts off by a tenth>`; and what the repository had past V18 (`pclean`, `gm_conv_hist`). **A capture's sound is
+  compared with Ymir's (`YMIR_WAV`) by `tools/vid/sndrate.py` before the code is searched.** `tools/snd/cmdlog.lua` +
+  `pgrun.py`'s `snd_<name>.txt`: the sound commands against MAME's.
+  Waiting for the console: V17 again (right or wrong?), V19's SOUND CLOCK line and CREDITS page, then V18's open
+  points below.
+- (03:30, V18:)
+
 
 - docs/37: **V17 played through on the console** ("still glitches, and red screens, and slow downs. No crashes";
   "the credits run at a very slow speed"; "invincibility doesnt work"; then "continue optimizing the code for better
