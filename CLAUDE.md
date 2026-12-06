@@ -65,7 +65,33 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 13:00)
+## Pick up here (6 Dec 2026, 15:30)
+
+- docs/39: **V18 on the console, nine captures** (the owner: "slow downs and glitches ... always the same spot", "the
+  glitching in room ... is new", "Remove the toggle and make the arcade setting the default", "continue your fps work").
+  - **The glitch always there: the picture stands still 8-12 frames 423 frames into area 3's demo** (all four attract
+    captures; the game goes on). The slave on one picture - the model has it: 2.3 M cycles, 91 rows whole, 3,567 names
+    made again, 417 new tiles, the picture the same before and after. **Not shortened in V20.** Costs in the model: 88
+    cycles an entry gone through, 330 an entry changed, ~1,200 a new tile; the console about twice that. Next: the
+    entry loop, or the sprites every picture and a layer's names + scroll together when its rows are done.
+  - **The room (area 5's demo)**: MAME's frames 14,900-17,519 (`rtwork/frz/room5`, `list_room5.txt`) against the
+    capture - the pictures are MAME's, the gates' flicker is the board's; **the game at 88 % there on the console, full
+    speed in the model** (V17 in the model: 43-58 of 60). Not explained.
+  - Play 55-60 pictures a second; area 2: 33 for 14 s (the slave). CREDITS: `T 0 S 0`, `R 00 CD 00`; **`CART 0015`:
+    21 of the cart's 4 KB blocks of graphics not as loaded in 35 minutes** (do not call the cart faulty).
+  - **Game V20** (kit `work_claude\game_v20`, `GM_VER` 20, pack `rtwork/gamecd10` = gamecd9 + G4.BIN): SHIP FLASH gone;
+    the menu's white frame and wait gone (`key_hold`); `satconv.c`: only the new columns of a row when the scroll
+    passes 8 pixels (and a shown row keeps its mark at the purge), a new cell's source read once against G4.BIN's sum
+    (`rderr` / `rdbad`, no read back), `tm_key` (no gain in the model). Model, 14,000 frames: pictures over 400,000
+    cycles 152 -> 17, frames with no picture 294 -> 66. **Check a change to the partial rows with
+    `EXTRA="-DSLOWLOG -DSC_DBGCNT -DSC_PART_CHECK"` (vbad 0) and `shots.sh` + `shotcmp.py`; build with
+    `GAMECD=/home/claude/rtwork/gamecd10`.**
+  - **Read a capture with `tools/vid/odd.py` and `fps.py` first; hold a scene against MAME's (`scan.py`, `offmame.py`)
+    before calling it a fault.** `tools/game/frz.lua`: where MAME's own picture stands still.
+  Waiting for the console: V20 - the scroll's smoothness, the room, the volcano's stall (expected still there), the
+  CREDITS page (`S nnnn ms`, `M`'s second word).
+- (13:00, V19:)
+
 
 - docs/38: **V18 on the console: "You fucked up the audio ... sound effects and cdda are totally messed up".** The
   capture: every effect the right samples at 1/7.83 of their speed, both sample rates alike, nothing above 2.8 kHz,

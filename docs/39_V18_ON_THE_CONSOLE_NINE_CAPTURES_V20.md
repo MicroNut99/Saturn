@@ -66,7 +66,7 @@ The CREDITS page, 13 readings over 35 minutes:
 Leaving the menu: one picture with the box white (its colours given back while VDP1 still showed it), then about
 11 frames still - the menu waited for the button to be let go.
 
-The cyan and red discs, the white ship, the bosses white every other frame under fire: the board's own (the demo's
+The white and red discs, the white ship, the bosses white every other frame under fire: the board's own (the demo's
 are MAME's pixel for pixel, docs/37).
 
 ## 4. V20
@@ -102,13 +102,14 @@ pictures the slave took over 491,000 cycles for> <its longest, ms>`.
 |---|---|---|
 | pictures | 11,097 | 11,307 |
 | game frames with no picture | 294 | 66 |
-| pictures over 400,000 cycles | 152 | 17 |
+| pictures over 400,000 cycles | 152 (with the sums only) | 17 |
 | a picture's conversion, mean | 188 k cycles | 172 k |
 | the longest picture | 6.7 M cycles | 4.4 M |
 | game frames a second | 56.8 | 56.8 |
 
 Pictures against MAME's (300 of demos 1 and 2, `shots.sh` + `shotcmp.py`): 131 equal (V19: 127), 21 far off (22).
-`late.sh` (the attract mode, then a game with the cheats on, 24,000 frames): LATE_RESULT
+`late.sh` (the attract mode, then a game with the cheats on, 24,000 frames): 21,851 blanks, 20,930 pictures, 76 game frames with no picture, no picture short of a cell, 0 rows changed with no
+write counted, 0 reads made again.
 
 Kit `work_claude\game_v20` (`build\game.iso` md5 `5fca05f0...`).
 
