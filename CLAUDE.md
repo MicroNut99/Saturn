@@ -65,7 +65,18 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 23:00)
+## Pick up here (5 Dec 2026, 23:50)
+
+- docs/36: **V16 on the console: "A lot better. Playable." - no stop** (the attract mode twice round, a game of area 1
+  to its boss); 55-60 pictures a second in demo 1, 48-58 in play (`tools/vid/fps.py <capture> <from> <seconds>`). Two
+  faults, set right in **V17** (kit `work_claude\game_v17`, `GM_VER` 17): the stop report at leaving a menu that was
+  open over 3 s (the watches' clocks are set while `gm_where_m` >= 7: the menu, a disc read), and dots on the first two
+  lines (the colour RAM written outside the blank: only changed colours now, `VCNT` watched). **Test the menu by
+  leaving it after 5 s and after a change** (`YMIR_PAD="5000-5060:S,5200-5204:D,5260-5264:R,5330-5334:U,5700-5704:A"`).
+  **Ymir shows no dots for colour RAM writes in the picture: keep every such write inside the blank.**
+  Waiting for the console: V17 - the menu, the first lines, the CREDITS page (`PG ... R nn CD nn/n`). Then the speed
+  (docs/35 section 6).
+- (23:00, V16:)
 
 - docs/35: **the owner's choice: "cart as checked storage with code running only from RAM. CDDA from CD unless data is
   being loaded" - and "Its got to be as close to 60fps as possible or the project fails."** hyousi_tutorial (Sega's

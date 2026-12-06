@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "16"
+#define GM_VER "17"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -133,14 +133,17 @@ void __attribute__((interrupt_handler, used, externally_visible)) vblank_in(void
 	  static uint32_t pic, pic_v, fr, fr_v, rep_v; uint32_t p = *(volatile uint32_t *)NC(&gm_stat[1]), f = gm_frame_no, w = gm_where_m;   /* (the slave's count: past the cache - docs/33) */
 	  if (p != pic) { pic = p; pic_v = gm_vbl; }
 	  if (f != fr) { fr = f; fr_v = gm_vbl; }
-	  if (f > 600 && p && w != 7 && gm_vbl - rep_v > 60) {
+	  /* (docs/36: the menu open - 7 - or the disc read for a piece - 8: the game stands on purpose, and the time it stood
+	     is not counted after. V16 on the console: the report at every leaving of the menu that had been open 3 s) */
+	  if (w >= 7) { pic_v = fr_v = gm_vbl; }
+	  if (f > 600 && p && w < 7 && gm_vbl - rep_v > 60) {
 	    if (gm_vbl - pic_v > 180 && gm_vbl - fr_v < 60) { rep_v = gm_vbl; report(1, 4); }
 	    else if (gm_vbl - fr_v > 300) { rep_v = gm_vbl; report(0, 5); } } }   /* (5 s: the slave's own report comes at 3) */
 	gm_vblank();                              /* (glue.c: the M92's vblank, taken at the program's next interrupt point) */
 	/* (docs/32: the game's frames shown a second (glue.c gm_logic) - over each 64 blanks of play, and the least of them;
 	   the menu's CREDITS page) */
 	{ static uint32_t f0, n; extern volatile uint32_t gm_logic;
-	  if (gm_where_m == 7 || gm_frame_no < 600) { n = 0; f0 = gm_logic; }
+	  if (gm_where_m >= 7 || gm_frame_no < 600) { n = 0; f0 = gm_logic; }
 	  else if (++n == 64) { uint32_t sp = (gm_logic - f0) * 60 / 64; gm_speed = sp; if (!gm_speed_min || sp < gm_speed_min) gm_speed_min = sp; n = 0; f0 = gm_logic;
 	                        { static uint32_t b0, g0; uint32_t kb = (pg_stat.bytes - b0) >> 10; b0 = pg_stat.bytes; gm_load_hist[gm_speed_n & 1023] = (uint8_t)(kb > 255 ? 255 : kb);
 	                          gm_gc_hist[gm_speed_n & 1023] = (uint8_t)(pg_stat.gc - g0); g0 = pg_stat.gc; }
@@ -166,6 +169,7 @@ void __attribute__((interrupt_handler, used, externally_visible)) vblank_in(void
    it, with no interrupt to enter first. (Not written earlier, in the line itself: where in a line VDP2 takes the
    registers is not known, and Ymir draws a line at its end.) */
 #define VDP2_TVSTAT (*(volatile uint16_t *)0x25F80004)
+#define VDP2_VCNT (*(volatile uint16_t *)0x25F8000A)
 static void __attribute__((interrupt_handler)) timer0(void)
 {
 #ifdef LAG_TEST
@@ -336,9 +340,21 @@ static void pal_apply(void)
 	uint32_t at = GM_PSNAP + 0x800u * idx;
 	for (uint32_t a = at; a < at + 0x800u; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
 	const uint32_t *pal = (const uint32_t *)at;
-	for (int i = 0; i < 512; i++) { uint32_t w = pal[i] & 0x7fff7fffu; VDP2_CRAM[2 * i] = (uint16_t)(w >> 16); VDP2_CRAM[2 * i + 1] = (uint16_t)w; }
+	/* (docs/36: V16 on the console - dots on the picture's first two lines every 32 frames and in every fade. A write
+	   to the colour RAM while the picture is drawn shows as a dot, and all 1,024 colours were written at each copy, the
+	   last of them after the blank's end. Now only the colours that changed are written (cram_sh: what the colour RAM
+	   holds), and none outside the blank - its last two lines kept clear; what is left is written in the next one) */
+	static uint32_t cram_sh[512];
+	if (pal_dirty == 1) { for (int i = 0; i < 512; i++) cram_sh[i] = 0xffffffffu; pal_dirty = 2; }
+	int whole = 1, nw = 0;
+	for (int i = 0; i < 512; i++) {
+		uint32_t w = pal[i] & 0x7fff7fffu;
+		if (w == cram_sh[i]) continue;
+		if (!(nw++ & 3)) { uint16_t st = VDP2_TVSTAT; unsigned ln = (VDP2_VCNT >> 1) & 0x1ffu; if (!(st & 8) || ln >= 261) { whole = 0; break; } }   /* (TVSTAT read: the counters latched; VCNT bits 9-1: the line) */
+		VDP2_CRAM[2 * i] = (uint16_t)(w >> 16); VDP2_CRAM[2 * i + 1] = (uint16_t)w; cram_sh[i] = w;
+	}
 	*(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] >> 16) & 0x7fff;
-	if (*mark == seq) { ps_seq_done = seq; pal_dirty = 0; }   /* (written over meanwhile - the master two frames on: again at the next blank) */
+	if (whole && *mark == seq) { ps_seq_done = seq; pal_dirty = 0; }   /* (written over meanwhile - the master two frames on: again at the next blank) */
 }
 int gm_pv_on(void) { return *(volatile uint8_t *)NC(&pv_on); }   /* (menu.c: its colours go in after the kept part is written) */
 #define MP4(i) ((uint16_t)((i) | (i) << 8))
@@ -493,6 +509,7 @@ static void upload(void)
 #endif
 	pv_sfpr = SC.nbg[1].special == 1 ? 0x0005 : 0x0009;
 	if (dirty) pal_dirty = 1;                   /* (the menu or the stop report wrote its colours: ours again) */
+	if (*(volatile uint8_t *)NC(&ps_stop)) { *(volatile uint8_t *)NC(&ps_stop) = 0; pal_dirty = 1; }   /* (docs/36: a picture after a report - the game goes on: the colours are the game's again) */
 	pv_on = 1; pv_frame = up_frame; pv_vbl = *(volatile uint32_t *)NC(&gm_vbl);
 	if (nl_big) { vdp2_regs(); vdp2_rest(); }   /* (its names are in already: its registers and colours now) */
 	nl_cur ^= 1; nl_big = 0;                    /* (this picture's names wait in their list; the other list is the next picture's) */
@@ -661,7 +678,8 @@ static void slave_main(void)
 		{ uint16_t t = frt(); uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); v_t += (uint16_t)(t - t_last); t_last = t;
 		  if (vb != last_v) { last_v = vb; v_t = 0; }
 		  if (f != seen_f) { seen_f = f; f_vbl = vb; }
-		  int menu = *(volatile uint32_t *)NC(&gm_where_m) == 7;
+		  int menu = *(volatile uint32_t *)NC(&gm_where_m) >= 7;
+		  if (menu) { f_vbl = vb; v_t = 0; }                    /* (docs/36: the game stands on purpose - not counted after) */
 		  if (f > 600 && !menu && v_t > 55000u && v_t < 3u * 223000u) revive();
 		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; int nb = v_t > 3u * 223000u; if (nb) v_t = 0; report(0, nb ? 2 : 1); } }
 		/* (the last picture's VDP2 part, when no new picture comes with the next blank: written here, in that blank - docs/31) */

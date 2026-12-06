@@ -29,6 +29,8 @@ volatile uint32_t gm_repairs, gm_repair_bad, gm_far_reads;
 static int disc_read(const char *name, uint32_t off, uint32_t n1, void *d1, uint32_t n2, void *d2)
 {
 	jo_file f; int ok = 0;
+	extern volatile uint32_t gm_where_m; uint32_t was = gm_where_m;
+	gm_where_m = 8;                              /* (the game stands on purpose: main.c's reports of a stop wait - docs/36) */
 	*(volatile uint32_t *)NC(&gm_cd_hold) = 1;
 	for (uint32_t v0 = *(volatile uint32_t *)NC(&gm_vbl); !*(volatile uint32_t *)NC(&gm_cd_ack) && *(volatile uint32_t *)NC(&gm_vbl) - v0 < 30; ) { }
 	gm_abus_lock();
@@ -39,6 +41,7 @@ static int disc_read(const char *name, uint32_t off, uint32_t n1, void *d1, uint
 	}
 	gm_abus_unlock();
 	*(volatile uint32_t *)NC(&gm_cd_hold) = 2;   /* (the slave starts the song again and clears both) */
+	gm_where_m = was;
 	return ok;
 }
 int gm_cart_repair(uint32_t off, uint32_t n)
