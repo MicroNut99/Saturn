@@ -65,7 +65,20 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 20:00)
+## Pick up here (5 Dec 2026, 20:40)
+
+- docs/34: **V15 on the console stopped in demo 1: single bits of the cart's contents had changed** (bit 4 of 16-bit
+  words, eight 4 KB blocks, the same places as V14; the cart is an Action Replay 4 MB that runs 4 MB games - do not
+  call it faulty). **The owner's direction: no program code in the cart** ("don't put it on the cart"; the cart for
+  graphics read now and then, or no cart and the CD). `tools/carttest` (a cart test disc) is shelved, not sent.
+  Measured (`tools/game/fprof`, `rtwork/fprof`): at most 571 KB of translated functions run in a 17 s window, 493-947 KB
+  in an area; a core of ~600 KB + ~390 KB an area. **The plan (docs/34 section 4, the owner said go): a resident core,
+  a block an area loaded from the CD into RAM-L at the area's start (the music is CD audio: no reads in mid-area), a
+  missing function loads its block with a pause, the cart holds G.BIN / G2.BIN / G3.BIN only.** Next: the ROM bytes
+  read as data (RAM-L's room), the areas' true boundaries, the other logs; then the split in shgen / the linker.
+  Nothing of it is built. V15's work (docs/33) stays.
+- (20:00, before that:)
+
 
 - docs/33: **V14 on the console**: an address error on the master (PC = a V33 IP), the cart's contents changed - what
   changed them not known; 44-46 game frames a second; the title's faults. **The manuals read against the program**
