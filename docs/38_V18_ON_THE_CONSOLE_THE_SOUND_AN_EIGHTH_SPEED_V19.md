@@ -61,6 +61,12 @@ owner hears in play (this capture has no song in it).
   Both wrong, or V18 right the next time: the console's side (the Fenrir, its cable, the power).
 - V19's figure (section 5) on the loading screen, and on the CREDITS page after the sound has gone wrong.
 
+**The owner, 6 Dec 11:58: "I restarted the Saturn and tested V18 again. This time the audio is ok."** The same disc
+image, the same card, the same program: right after a restart. So it was that run, not the build - the console's side
+(the sound clock's source, section 3), one occurrence. What set it off is not known; V17 was not tried in the bad
+state. If it comes back: V19's loading line and CREDITS page say whether the clock was wrong from the load or went
+wrong later, and a restart puts it right.
+
 ## 5. V19: the SCSP's sample clock, measured and shown
 
 `snd.c`. The SCSP's timer A counts samples; its overflow is bit 6 of MCIPD whatever MCIEB allows (the manual, 4.3) -
