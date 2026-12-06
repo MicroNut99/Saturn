@@ -25,6 +25,9 @@ extern const int v33_n_res;
 extern const struct v33_blk v33_blk[];
 extern const int v33_n_blk;
 int v33_irq_vector(void);                      /* the interrupt controller's vector (the bus) */
+#ifdef V33_IRQ_DONE
+void V33_IRQ_DONE(void);
+#endif
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
 void v33_dispatch_note(uint16_t ps, uint16_t ip, int line);   /* (the PC checker: where the dispatcher went on from) */
 #endif
@@ -99,6 +102,8 @@ void v33_irq(void)
 	int vec = v33_irq_vector();
 #ifdef V33_HOST_AT
 	if (vec < 0) { v33_unwind = 1; return; }      /* (the PC host: no interrupt - back to the dispatcher, docs/17) */
+#else
+	if (vec < 0) return;                          /* (the board has none to give now: the program goes on - docs/32) */
 #endif
 	irq_entry(vec);
 	void (*h)(void) = v33_no_funcs ? 0 : find_fn(m_s[PS], m_ip);
@@ -113,6 +118,9 @@ void v33_irq(void)
 	if (v33_unwind) return;
 	if ((m_s[PS] != rps || m_ip != rip) && (int16_t)(m_w[SP] - rsp) < 0) { v33_nest(rsp); if (v33_unwind) return; }
 	if (m_s[PS] != rps || m_ip != rip || m_w[SP] != rsp) v33_unwind = 1;
+#ifdef V33_IRQ_DONE
+	else V33_IRQ_DONE();                          /* (the handler has returned: the Saturn's glue.c, docs/32) */
+#endif
 }
 void v33_call_any(void)
 {

@@ -65,7 +65,24 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 16:00)
+## Pick up here (5 Dec 2026, 17:30)
+
+- docs/32: **V13 on the console** (the owner's capture): the demos at 46 game frames a second (title 60; the console
+  model in Ymir 51 - the master is too slow in the busy scenes, and `M92 FRAMES` on the report is vblanks given, not the
+  game's speed); sprites gone for single frames (VDP1's list rewritten while drawn); four single-frame layer faults in
+  the title, not found; the stop in demo 2 - **the blank's interrupt stopped coming, cause not found**. Game V14 (kit
+  `work_claude\game_v14`): two VDP1 lists (`vdp1_list` / `vdp1_flip`), no interrupt inside a vblank's handler and no
+  vblank without a Saturn blank (`glue.c` `v33_irq_vector` may return -1), CPU exceptions and an NMI of the master
+  (the slave's NMIREQ) on the stop report with a second column, the SCU's mask never closing the game's four
+  interrupts and written again after a quarter second without a blank, `SPEED nn LOW nn` (`gm_logic`) and two tests
+  (X: `gm_test`) on the menu's CREDITS page, the loading line "R-Type Leo Loading v.14" in blue (`GM_VER`).
+  **A capture is read frame by frame with `tools/vid`** (`VID_REF` = the lists and folders in `rtwork/mref`: `list_a/b/c.txt`
+  with `snapa/b/c` - MAME's every frame 500-10,516; `scan.py`, `offmame.py`, then `sheet.py` for the eye; the csv files
+  of the two captures are there too). The stress builds: `-DLAG_TEST=110` (a second blank a frame), `-DSTALL_TEST=3` /
+  `4` (the master masked / an illegal instruction), `-DGATE_DEBUG`. The audit's open points: docs/32 section 4.
+  Waiting for the console: V14 - BEST PILOTS and the lasers whole or not, the CREDITS page's SPEED with TEST 0-3, the
+  report's two columns if it stops, a capture. **Next after that: the master's speed in the demos.**
+- (16:00, before V14:)
 
 - docs/31: **V12 on the console** (the owner's capture): the attract mode at speed; the status bar a line down at times;
   in the third demo a row of white dots in the sky (one tile's cell with bit 15 of its words clear) and the stop report

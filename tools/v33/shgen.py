@@ -540,7 +540,10 @@ class Gen:
             w, dst, src = ir[1], ir[2], ir[3]
             if isinstance(dst, Reg) and dst.w and isinstance(src, Imm): self.imm(VR[dst.i], src.v); self.dirty.discard(VR[dst.i]); return None
             if isinstance(dst, Reg) and dst.w and isinstance(src, Mem):
-                b = self.ea(src); self.rd_mem(b, 1, VR[dst.i], lazy=True); return None
+                # (docs/32, the audit: SP loaded from memory is cleaned at once - push() takes SP as clean but for an
+                # add's carry, and a word loaded lazily is sign-extended. The game's six such loads are each followed
+                # by the block's end, which cleaned it: the same code either way.)
+                b = self.ea(src); self.rd_mem(b, 1, VR[dst.i], lazy=dst.i != SP); return None
             if isinstance(src, Reg) and src.w:
                 if isinstance(dst, Reg) and dst.w:
                     a.I('mov\t%s,%s' % (VR[src.i], VR[dst.i]))
@@ -613,6 +616,9 @@ class Gen:
             self.set_seg(seg, 'r4'); return None
         if kind == 'xchg':
             w, x, y = ir[1], ir[2], ir[3]
+            # (docs/32, the audit: a byte exchanged between memory and a high byte register - put() of that register
+            # uses r0, which holds the memory operand's address: left to C. The game has none.)
+            if isinstance(x, Mem) and not w and (y.i & 1): raise Unsupported('xchg mem,high byte')
             vx, bx = self.get(x, 'r2')
             if vx != 'r2': a.I('mov\t%s,r2' % vx)
             vy, _ = self.get(y, 'r3')

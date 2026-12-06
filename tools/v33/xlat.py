@@ -62,6 +62,10 @@ class Dec:
             off, seg = base[rm]
             if mod == 1: d = s8(self.fetch()); off = '%s + (%d)' % (off, d)
             elif mod == 2: d = s16(self.fetchw()); off = '%s + (%d)' % (off, d)
+        # (XLAT_EACHK=1, docs/32: a check of shgen.py's rule that one register plus a displacement of a byte never
+        # passes 64 KB - v33_eachk(PS:IP) where it does; ghost.cpp counts them over a whole run)
+        if os.environ.get('XLAT_EACHK') and mod == 1 and rm >= 4:
+            self.emit('{ extern void v33_eachk(uint32_t); if ((uint32_t)(%s) > 0xffffu) v33_eachk(0x%04x%04xu); }' % (off, self.ps, self.ip0))
         segexp = ('((uint32_t)m_s[%s] << 4)' % SEGN[self.prefix]) if self.prefix is not None else ('((uint32_t)m_s[%s] << 4)' % seg)
         self.emit('uint16_t eo = (uint16_t)(%s); uint32_t ea = %s + eo; (void)eo;' % (off, segexp))
     def def_base(self, seg):        # MAME's DefaultBase(): the prefix replaces DS0 and SS

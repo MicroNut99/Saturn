@@ -118,21 +118,26 @@ COLD static void draw(int sel, int credits)
 	put_box(24, 24, 296, 216);
 	char b[48];
 	if (credits) {
-		put_text(48, 48, "R-TYPE LEO SATURN", BANK_Y);
-		put_text(48, 72, "IREM 1992 - THE ARCADE GAME", BANK_W);
-		put_text(48, 88, "ITS PROGRAM TRANSLATED TO", BANK_W);
-		put_text(48, 100, "THE SATURN SH-2", BANK_W);
-		put_text(48, 124, "PORTED BY MICRONUT99", BANK_Y);
-		put_text(48, 148, "MUSIC - THE SOUNDTRACK", BANK_W);
-		put_text(48, 160, "EFFECTS - MAME", BANK_W);
+		put_text(48, 40, "R-TYPE LEO SATURN", BANK_Y);
+		put_text(48, 60, "IREM 1992 - THE ARCADE GAME", BANK_W);
+		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
+		put_text(48, 86, "THE SATURN SH-2", BANK_W);
+		put_text(48, 106, "PORTED BY MICRONUT99", BANK_Y);
+		put_text(48, 126, "MUSIC - THE SOUNDTRACK", BANK_W);
+		put_text(48, 138, "EFFECTS - MAME", BANK_W);
 		/* (the run's counts, for a photograph - docs/29: the program's frames, the pictures, the blanks; the
-		   instructions the fallback ran and its longest run) */
-		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long;
+		   instructions the fallback ran and its longest run. docs/32: SPEED - the program's frames a second over the
+		   last 64 blanks of play, LOW the least since the start, H the interrupts held back from a running handler, R the
+		   times the blanks stopped and came back) */
+		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long, gm_speed, gm_speed_min, gm_irq_held, gm_revive;
 		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
-		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 172, b, BANK_G);
-		  q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6); put_text(48, 182, b, BANK_G); }
-		{ char *q = cat(b, "MEMORY "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); } put_text(48, 192, b, BANK_G); }
-		put_text(48, 204, "B - BACK", BANK_G);
+		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 152, b, BANK_G);
+		  q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6); put_text(48, 162, b, BANK_G);
+		  uint32_t sp = *NCV(&gm_speed), lo = *NCV(&gm_speed_min); if (sp > 99) sp = 99; if (lo > 99) lo = 99;
+		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
+		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2); put_text(48, 172, b, BANK_Y); }
+		{ char *q = cat(b, "MEMORY "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); } put_text(48, 182, b, BANK_G); }
+		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 198, b, BANK_G); }
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
 		for (int i = 0; i < M_N; i++) {
@@ -182,8 +187,9 @@ COLD static void menu_run(void)
 	/* the slave done with the picture it has (its last upload stands; ours go after it) */
 	for (uint32_t t = 0; *NCV(&gm_stat[0]) != *NCV(&gm_frame_no) && t < 2000000; t++) { }
 	{ extern int gm_pv_on(void); for (uint32_t t = 0; gm_pv_on() && t < 2000000; t++) { } }   /* (and with that picture's colours: docs/31) */
-	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
-	for (int i = 0; i < 2100 && !(c[0] & 0x8000); i++) c += 16;
+	extern volatile uint16_t *gm_vdp1_cur(void);
+	volatile uint16_t *c = gm_vdp1_cur();                   /* (the list VDP1 is on: main.c, docs/32) */
+	for (int i = 0; i < 1700 && !(c[0] & 0x8000); i++) c += 16;
 	cmd0 = c;
 	uint16_t keep[3 * 16];
 	for (int b = 0; b < 3; b++) for (int i = 0; i < 16; i++) keep[b * 16 + i] = VDP2_CRAM[(BANK_G + b) * 16 + i];
@@ -199,7 +205,11 @@ COLD static void menu_run(void)
 		while (*NCV(&gm_vbl) == v) { }
 		__jo_input_frame_start();
 		keys = read_keys();
-		if (credits) { if (PRESSED(K_B | K_A | K_C | K_START)) { credits = 0; redraw = 1; } keys_was = keys; continue; }
+		if (credits) {
+			if (PRESSED(K_B | K_A | K_C | K_START)) { credits = 0; redraw = 1; }
+			/* (X: the next of the tests - main.c gm_test, docs/32; the lowest speed counted again from here) */
+			if (PRESSED(K_X)) { extern volatile uint32_t gm_test, gm_speed_min; *NCV(&gm_test) = (*NCV(&gm_test) + 1) & 3; gm_speed_min = 0; redraw = 1; }
+			keys_was = keys; continue; }
 		if (PRESSED(K_UP)) { sel = (sel + M_N - 1) % M_N; redraw = 1; }
 		if (PRESSED(K_DOWN)) { sel = (sel + 1) % M_N; redraw = 1; }
 		int d = PRESSED(K_RIGHT) || PRESSED(K_A) || PRESSED(K_C) ? 1 : PRESSED(K_LEFT) ? -1 : 0;
@@ -294,27 +304,39 @@ void gm_pad_frame(void)
 /* ---- the stop report (docs/22): drawn when the master or the slave has stood 3 s - by the other one, or by the
    master's blank interrupt (crash.c in main.c / glue.c). A photograph of it says where the console stopped. */
 COLD static char *hx(char *p, uint32_t v, int n) { for (int i = n - 1; i >= 0; i--) *p++ = "0123456789ABCDEF"[(v >> (4 * i)) & 15]; *p = 0; return p; }
-COLD void gm_report(int who, const uint32_t *v, int n)
+COLD void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr)
 {
 	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
-	/* (docs/31: the master's SH-2 PC and PR at the last blanks; MEMORY CHANGED - the 64 KB blocks whose sum is not the
-	   load's, and the first one's address >> 16, bit 31 once they are summed; a cell's source read twice and not the
-	   same, a cell read back not as written; LOAD BAD - the blocks not as the build's sums had them) */
-	static const char *const nm[] = { "V33 PS:IP", "AT MASTER SLAVE", "M92 FRAMES", "PICTURES", "VBLANKS",
-	                                  "FALLBACK", "FALLBACK FROM", "SOUND LAST", "SAVE", "V33 SP", "FALLBACK LONG", "VRAM MISSED", "MASTER PC", "MASTER PC -1", "MASTER PR",
-	                                  "MEMORY CHANGED", "CELL READ BAD", "CELL WRITE BAD", "LOAD BAD", "STACK LOW" };
+	/* (docs/31-32: the master's SH-2 PC and PR at the last two blanks; MEMORY CHANGED - the 64 KB blocks whose sum is
+	   not the load's << 16, the first one's address >> 16, bit 31 once they are summed; CELL BAD - a cell's source read
+	   twice and not the same, a cell read back not as written; LOAD BAD - blocks not as the build's sums, VRAM rows the
+	   write counts missed; STACK LOW - each CPU's lowest stack word used, its low 16 bits; EXCEPTION - a CPU exception's
+	   vector on the master and the slave (11: the master found by the slave's NMI), its PC, PR, SR, SP, the code at
+	   PC - 4 and PC, and on the right R0-R14) */
+	static const char *const nm[] = { "V33 PS:IP", "AT M S", "M92 FRAMES", "PICTURES", "VBLANKS",
+	                                  "FALLBACK", "FB FROM", "V33 SP", "MASTER PC", "MASTER PC-1", "MASTER PR",
+	                                  "MEM CHANGED", "CELL BAD", "LOAD BAD", "STACK LOW",
+	                                  "EXC M S", "EXC PC", "EXC PR", "EXC SR", "EXC SP", "CODE PC-4", "CODE PC" };
+	/* (the right column: the exception's or the NMI's R0-R14; IF - the V33's IF, interrupt hold, interrupt asked for;
+	   W32 - the word at E0032, the controller's mask, the board's line; IST - the SCU's interrupts waiting; IMS - the
+	   Boot ROM's copy of the SCU's mask; WHY - main.c report()'s reason << 16, 1 drawn by the slave; HLD - interrupts
+	   held back (glue.c); REV - blanks revived << 24, the mask's copy and IST then) */
+	static const char *const rn[] = { "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "R13", "R14",
+	                                  "IF", "W32", "IST", "IMS", "WHY", "HLD", "REV" };
 	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;
 	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
+	{ extern void gm_vdp1_first(void); gm_vdp1_first(); }
 	cmd = (volatile uint16_t *)VDP1_VRAM + 48;
-	put_box(16, 16, 304, 234);
-	put_text(32, 28, who ? "STOPPED - THE SLAVE CPU" : "STOPPED - THE MASTER CPU", BANK_Y);
+	put_box(8, 16, 312, 230);
+	put_text(16, 24, who ? "STOPPED - THE SLAVE CPU" : "STOPPED - THE MASTER CPU", BANK_Y);
 	char b[48];
-	for (int i = 0; i < n && i < 20; i++) {
+	for (int i = 0; i < n && i < 22; i++) {
 		char *p = cat(b, nm[i]);
-		while (p - b < 16) *p++ = ' ';
+		while (p - b < 12) *p++ = ' ';
 		hx(p, v[i], 8);
-		put_text(32, 40 + 9 * i, b, BANK_W);
+		put_text(16, 36 + 8 * i, b, i >= 15 && v[15] ? BANK_Y : BANK_W);
+		if (i < nr) { p = cat(b, rn[i]); while (p - b < 4) *p++ = ' '; hx(p, r[i], 8); put_text(196, 36 + 8 * i, b, i < 15 ? BANK_G : BANK_W); }
 	}
-	put_text(32, 222, "R-TYPE LEO V13 - PHOTOGRAPH THIS", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V14 - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }

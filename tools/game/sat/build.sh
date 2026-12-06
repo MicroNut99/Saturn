@@ -26,7 +26,7 @@ python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit
 python3 $V/nec_c.py $O/v33c.c
 $CC $F -c $O/gen_c.c -o $O/g_c.o
 $CC $F -c $V/shgen_rt.c -o $O/g_rc.o
-$CC $F -c $V/rt_run.c -o $O/g_run.o
+$CC $F -DV33_IRQ_DONE=gm_irq_done -c $V/rt_run.c -o $O/g_run.o
 $CC -O2 -m2 -ffreestanding -std=gnu99 -Wno-unused-function -I$V -c $O/v33c.c -o $O/g_nec.o
 $SB/sh-elf-as -big $O/gen.s -o $O/g_s.o
 $SB/sh-elf-objcopy --rename-section .text.cold=.cold.code --rename-section .text.res=.cold.res $O/g_s.o

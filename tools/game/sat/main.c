@@ -25,7 +25,10 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
+#define GM_VER "14"                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
+#define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
+#define VT_LINK(t) ((uint16_t)((t) ? 0x2000 : 0x000C))   /* (its address / 8) */
 #define SPLIT_ADJ 1
 #ifndef GM_SPLIT_EARLY
 #define GM_SPLIT_EARLY 1                         /* (0, a test: NBG2's split written in the blank before its line, as it was - docs/31) */
@@ -37,8 +40,16 @@ volatile uint32_t gm_sprprof[16] __attribute__((used));   /* (a test build: the 
 #endif    /* (figures for Ymir's runner and the screen) */
 
 /* ---- interrupts (the master's) */
-#define SCU_IMS_RESTORE() (*(volatile uint32_t *)0x25FE00A0 = *(volatile uint32_t *)0x06000348)
+/* (the SCU's mask written back as each handler ends, from the Boot ROM's copy - Jo Engine's way, so that what the
+   Boot ROM's own functions enable stays. docs/32: the blank, the blank's end, timer 0 and the SMPC never masked by it,
+   whatever the copy says: V13 on the console ended with the blank's interrupt gone and the program waiting for it) */
+#define GM_INTS ((1u << 0) | (1u << 1) | (1u << 3) | (1u << 7))
+#define SCU_IMS_RESTORE() (*(volatile uint32_t *)0x25FE00A0 = *(volatile uint32_t *)0x06000348 & ~GM_INTS)
 static volatile uint16_t nbg2_x[2], nbg2_y[2], nbg2_mp[2]; static volatile int nbg2_split, nbg2_early;
+#ifdef LAG_TEST                                   /* (a test, docs/32: a second blank a frame, at line LAG_TEST - the program always late, its
+                                                     vblank taken at any time of the Saturn's frame, as on the console) */
+static volatile uint8_t lag_only;
+#endif
 #ifdef T0_DEBUG
 volatile uint32_t gm_t0dbg[8] __attribute__((used));
 #endif
@@ -46,10 +57,54 @@ void __jo_smpc_vblank_in(void);
 void jo_get_inputs_vblank(void);
 void __jo_input_frame_start(void);
 static void __attribute__((interrupt_handler)) vblank_out(void) { SCU_IMS_RESTORE(); }
-static void report(int who);
+static void report(int who, int why);
+/* ---- the CPU's exceptions and where a CPU stands (docs/32). V13 on the console: the master stopped with its
+   interrupts dead (the blank count stood) - an exception (the Boot ROM's handler stands with the interrupts masked) or
+   a loop with them masked. An illegal instruction (4), one in a delay slot (6), an address error (9, 10): each CPU's
+   vector, PC, SR, PR, SP and R0-R14 kept (gm_exc), the CPU then stands with its interrupts masked and the other one
+   draws the report. And the master with no exception and no blank: the slave asks the SMPC for an NMI (NMIREQ), the
+   one interrupt no mask holds - its entry (vector 11) keeps the same, and the report says where the master was. The
+   NMI otherwise (the reset button) goes to the Boot ROM's handler as before. */
+volatile uint32_t gm_exc[2][20] __attribute__((used, externally_visible));
+volatile uint32_t gm_nmi_probe __attribute__((used, externally_visible)), gm_nmi_old __attribute__((used, externally_visible));
+void gm_exc_m4(void); void gm_exc_m6(void); void gm_exc_m9(void); void gm_exc_m10(void); void gm_exc_nmi(void);
+void gm_exc_s4(void); void gm_exc_s6(void); void gm_exc_s9(void); void gm_exc_s10(void);
+__asm__(".text\n.align 2\n"
+        ".global _gm_exc_m4, _gm_exc_m6, _gm_exc_m9, _gm_exc_m10, _gm_exc_nmi, _gm_exc_s4, _gm_exc_s6, _gm_exc_s9, _gm_exc_s10\n"
+        "_gm_exc_m4:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 1f,r1\n\tbra 9f\n\tmov #4,r0\n"
+        "_gm_exc_m6:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 1f,r1\n\tbra 9f\n\tmov #6,r0\n"
+        "_gm_exc_m9:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 1f,r1\n\tbra 9f\n\tmov #9,r0\n"
+        "_gm_exc_m10:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 1f,r1\n\tbra 9f\n\tmov #10,r0\n"
+        "_gm_exc_nmi:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 3f,r1\n\tmov.l @r1,r0\n\ttst r0,r0\n\tbf 8f\n"
+        "\tmov.l 4f,r1\n\tmov.l @r1,r0\n\tmov.l @r15+,r1\n\tjmp @r0\n\tmov.l @r15+,r0\n"      /* (not asked for: the Boot ROM's) */
+        "8:\tmov.l 1f,r1\n\tbra 9f\n\tmov #11,r0\n"
+        "_gm_exc_s4:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 2f,r1\n\tbra 9f\n\tmov #4,r0\n"
+        "_gm_exc_s6:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 2f,r1\n\tbra 9f\n\tmov #6,r0\n"
+        "_gm_exc_s9:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 2f,r1\n\tbra 9f\n\tmov #9,r0\n"
+        "_gm_exc_s10:\n\tmov.l r0,@-r15\n\tmov.l r1,@-r15\n\tmov.l 2f,r1\n\tbra 9f\n\tmov #10,r0\n"
+        "\t.align 2\n1:\t.long _gm_exc + 0x20000000\n2:\t.long _gm_exc + 0x20000050\n3:\t.long _gm_nmi_probe + 0x20000000\n4:\t.long _gm_nmi_old\n"
+        /* r0 the vector, r1 the record (written past the cache); on the stack r1, r0, PC, SR */
+        "9:\tmov.l r0,@r1\n"
+        "\tmov.l @(8,r15),r0\n\tmov.l r0,@(4,r1)\n"
+        "\tmov.l @(12,r15),r0\n\tmov.l r0,@(8,r1)\n"
+        "\tsts pr,r0\n\tmov.l r0,@(12,r1)\n"
+        "\tmov r15,r0\n\tadd #16,r0\n\tmov.l r0,@(16,r1)\n"
+        "\tmov.l @(4,r15),r0\n\tmov.l r0,@(20,r1)\n"
+        "\tmov.l @r15,r0\n\tmov.l r0,@(24,r1)\n"
+        "\tmov.l r2,@(28,r1)\n\tmov.l r3,@(32,r1)\n\tmov.l r4,@(36,r1)\n\tmov.l r5,@(40,r1)\n\tmov.l r6,@(44,r1)\n"
+        "\tmov.l r7,@(48,r1)\n\tmov.l r8,@(52,r1)\n\tmov.l r9,@(56,r1)\n\tmov.l r10,@(60,r1)\n"
+        "\tadd #64,r1\n\tmov.l r11,@r1\n\tmov.l r12,@(4,r1)\n\tmov.l r13,@(8,r1)\n\tmov.l r14,@(12,r1)\n"
+        "\tmov #-16,r0\n\textu.b r0,r0\n\tldc r0,sr\n"
+        "7:\tbra 7b\n\tnop\n");
 /* The master's place when the blank's interrupt came (docs/31): the vector's entry stores the interrupted PC and PR,
    then goes on to vblank_in. The stop report shows the last two blanks' - where the master's SH-2 is when it stands. */
 volatile uint32_t gm_mpc[2];
+volatile uint32_t gm_speed, gm_speed_min;
+/* (docs/32, two tests of where the console's time goes, set on the menu's CREDITS page with X: bit 0 - the slave waits
+   with pauses between its looks at the master's words (each look is a bus access past the cache, and the two CPUs
+   share the bus); bit 1 - the slave makes a picture of every second frame only) */
+volatile uint32_t gm_test;
+#define QUIET() do { if (*(volatile uint32_t *)NC(&gm_test) & 1) for (int q_ = 0; q_ < 64; q_++) __asm__ volatile ("nop"); } while (0)
 volatile uint32_t gm_mpr __attribute__((used, externally_visible)), gm_mpc_now __attribute__((used, externally_visible));   /* (named in the assembly only: kept through LTO) */
 void gm_vbl_entry(void);
 __asm__(".text\n.align 2\n.global _gm_vbl_entry\n_gm_vbl_entry:\n"
@@ -66,12 +121,21 @@ void __attribute__((interrupt_handler, used, externally_visible)) vblank_in(void
 	  if (p != pic) { pic = p; pic_v = gm_vbl; }
 	  if (f != fr) { fr = f; fr_v = gm_vbl; }
 	  if (f > 600 && p && w != 7 && gm_vbl - rep_v > 60) {
-	    if (gm_vbl - pic_v > 180 && gm_vbl - fr_v < 60) { rep_v = gm_vbl; report(1); }
-	    else if (gm_vbl - fr_v > 180) { rep_v = gm_vbl; report(0); } } }
+	    if (gm_vbl - pic_v > 180 && gm_vbl - fr_v < 60) { rep_v = gm_vbl; report(1, 4); }
+	    else if (gm_vbl - fr_v > 300) { rep_v = gm_vbl; report(0, 5); } } }   /* (5 s: the slave's own report comes at 3) */
 	gm_vblank();                              /* (glue.c: the M92's vblank, taken at the program's next interrupt point) */
+	/* (docs/32: the game's frames shown a second (glue.c gm_logic) - over each 64 blanks of play, and the least of them;
+	   the menu's CREDITS page) */
+	{ static uint32_t f0, n; extern volatile uint32_t gm_logic;
+	  if (gm_where_m == 7 || gm_frame_no < 600) { n = 0; f0 = gm_logic; }
+	  else if (++n == 64) { uint32_t sp = (gm_logic - f0) * 60 / 64; gm_speed = sp; if (!gm_speed_min || sp < gm_speed_min) gm_speed_min = sp; n = 0; f0 = gm_logic; } }
 	gm_stat[8] = gm_vbl; gm_stat[9] = gm_diag(0); gm_stat[10] = gm_fallbacks; gm_stat[11] = gm_diag(1); gm_stat[12] = gm_frame_no;
 	VDP2_REG(0x090) = nbg2_x[0]; VDP2_REG(0x092) = nbg2_y[0]; VDP2_REG(0x048) = nbg2_mp[0]; VDP2_REG(0x04A) = nbg2_mp[0];
 	if (nbg2_split) { nbg2_early = GM_SPLIT_EARLY && nbg2_split + SPLIT_ADJ > 2; SCU_T0C = (uint32_t)(nbg2_split + SPLIT_ADJ - nbg2_early); SCU_T1MD = 1; }
+	else SCU_T1MD = 0;                         /* (no split: no timer - it went on firing at the last split's line, docs/32) */
+#ifdef LAG_TEST
+	lag_only = !nbg2_split; if (lag_only) { SCU_T0C = LAG_TEST; SCU_T1MD = 1; }
+#endif
 	jo_get_inputs_vblank();
 	__jo_smpc_vblank_in();
 	SCU_IMS_RESTORE();
@@ -85,6 +149,10 @@ void __attribute__((interrupt_handler, used, externally_visible)) vblank_in(void
 #define VDP2_TVSTAT (*(volatile uint16_t *)0x25F80004)
 static void __attribute__((interrupt_handler)) timer0(void)
 {
+#ifdef LAG_TEST
+	if (gm_frame_no > 700) gm_vblank();
+	if (lag_only) { SCU_IMS_RESTORE(); return; }
+#endif
 	uint16_t x = nbg2_x[1], y = nbg2_y[1], mp = nbg2_mp[1];
 	if (nbg2_early) {
 		int t = 600; while ((VDP2_TVSTAT & 4) && --t) { }       /* (out of the blank the timer fired in) */
@@ -137,10 +205,14 @@ static void vdp_init(void)
 	for (int i = 0; i < 16 * 4; i++) c[i] = 0;
 	c[0] = 0x0009; c[10] = 319; c[11] = 239;
 	c[16] = 0x0008; c[16 + 6] = 0; c[16 + 7] = 0; c[16 + 10] = 319; c[16 + 11] = 239;
-	c[32] = 0x000A; c[32 + 6] = 0; c[32 + 7] = 0;
-	c[48] = 0x8000;
+	c[32] = 0x100A; c[33] = VT_LINK(0); c[32 + 6] = 0; c[32 + 7] = 0;   /* (local coordinates, then on to a list: docs/32) */
+	c[48] = 0x8000; c[VT_AT(1)] = 0x8000;
 	for (int i = 0; i < 0x30000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;   /* (cell 0 blank; not 0x30000-0x3FFFF: G3.BIN, read before - docs/25) */
 	for (int i = 0x40000 / 4; i < 0x60000 / 4; i++) ((volatile uint32_t *)VDP2_VRAM)[i] = 0;
+	__jo_core_set_interrupt_handler(4, gm_exc_m4); __jo_core_set_interrupt_handler(6, gm_exc_m6);      /* (docs/32) */
+	__jo_core_set_interrupt_handler(9, gm_exc_m9); __jo_core_set_interrupt_handler(10, gm_exc_m10);
+	{ uint32_t vbr; __asm__ volatile ("stc vbr,%0" : "=r"(vbr)); gm_nmi_old = ((volatile uint32_t *)vbr)[11]; }
+	__jo_core_set_interrupt_handler(11, gm_exc_nmi);
 	__jo_core_set_interrupt_handler(0x40, gm_vbl_entry);
 	__jo_core_set_interrupt_handler(0x41, vblank_out);
 	__jo_core_set_interrupt_handler(0x43, timer0);
@@ -234,6 +306,44 @@ static void vdp2_rest(void)
 	}
 	pv_on = 0;
 }
+/* VDP1's list (docs/32). VDP1 takes its list when the frame buffers change, at the blank's end; the slave wrote the
+   list in the blank, after the VDP2 registers, and on the console that write is not always over by then: a command
+   read half old and half new (a letter of BEST PILOTS gone for a frame, V13; gaps in the laser, V12). So there are two
+   lists: a picture's goes to the one VDP1 is not on, as soon as it is converted, and one word - the link of the local
+   coordinates' command before them - names it, the upload's first write in the blank (vdp1_flip). On the screen a
+   frame later, with the picture's VDP2 part (kept a blank: above). */
+#define VT_MAX 1600                                    /* (commands a list: 2,045 fit, the menu's go after them) */
+static volatile uint8_t vt_cur, vt_new;         /* (the list VDP1 is given; the other one holds a new picture) */
+volatile uint16_t *gm_vdp1_cur(void) { return (volatile uint16_t *)VDP1_VRAM + VT_AT(*(volatile uint8_t *)NC(&vt_cur)); }   /* (menu.c: its commands after that list's) */
+void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; *(volatile uint8_t *)NC(&vt_new) = 0; ((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(0); }   /* (the stop report: the first list) */
+static void vdp1_list(void)
+{
+	struct sc_out *o = &SC;
+	/* (a slot that held a sprite command keeps its constant words - link, mode, size: not written again unless the menu
+	   or the stop report drew over the list, gm_vdp1_dirty; docs/24) */
+	static int cmax[2];
+	if (gm_vdp1_dirty) cmax[0] = cmax[1] = 0;
+	int t = vt_cur ^ 1, n = o->ncmd > VT_MAX ? VT_MAX : o->ncmd;
+	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + VT_AT(t);
+	const struct sc_cmd *k0 = o->cmds + (o->ncmd - n);   /* (more than a list holds: the M92's first sprites - drawn last, in front - kept) */
+	for (int i = 0; i < n; i++, c += 16) {
+		const struct sc_cmd *k = &k0[i];
+		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0));
+		if (i >= cmax[t]) { c[1] = 0; c[2] = 0x0080; c[5] = 0x0210; }
+		c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3);
+		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
+	}
+	if (n > cmax[t]) cmax[t] = n;
+	c[0] = 0x8000;
+	vt_new = 1;
+}
+static inline void vdp1_flip(void)
+{
+	if (!vt_new) return;
+	int t = vt_cur ^ 1;
+	((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(t);
+	vt_cur = (uint8_t)t; vt_new = 0;
+}
 static void upload(void)
 {
 #ifdef SPRPROF
@@ -241,6 +351,7 @@ static void upload(void)
 #endif
 	struct sc_out *o = &SC;
 	int dirty = gm_vdp1_dirty;                  /* (the menu or the stop report was over the picture: the colours sent too) */
+	vdp1_flip();                                /* (first: before the blank's end, whatever else is late) */
 	if (pv_on) vdp2_regs();                     /* (the picture before's, if the slave did not write it while it waited) */
 	/* NBG2's scroll, and its second part's from the first line where it differs (the master's interrupts: above) */
 	{
@@ -258,20 +369,7 @@ static void upload(void)
 		*(volatile int *)NC(&nbg2_split) = split;
 		}
 	}
-	/* (a slot that held a sprite command keeps its constant words - link, mode, size: not written again unless the menu
-	   or the stop report drew over the list, gm_vdp1_dirty; docs/24) */
-	static int cmax;
-	if (gm_vdp1_dirty) { cmax = 0; gm_vdp1_dirty = 0; }
-	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + 48;
-	for (int i = 0; i < o->ncmd; i++, c += 16) {
-		const struct sc_cmd *k = &o->cmds[i];
-		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0));
-		if (i >= cmax) { c[1] = 0; c[2] = 0x0080; c[5] = 0x0210; }
-		c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3);
-		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
-	}
-	if (o->ncmd > cmax) cmax = o->ncmd;
-	c[0] = 0x8000;
+	gm_vdp1_dirty = 0;
 #ifdef SPRPROF
 	up_t[1] = frt();
 #endif
@@ -348,22 +446,71 @@ uint32_t gm_mem_check(int set)
 }
 /* ---- the stop report (docs/22): the values of menu.c's gm_report */
 volatile uint32_t gm_where_s;                 /* the slave: 1 waiting for a frame, 2 converting, 3 waiting for the blank, 4 the upload, 5 the sound */
-void gm_report(int who, const uint32_t *v, int n);
-static void report(int who)
+void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr);
+static uint16_t frt(void);
+static uint32_t code_at(uint32_t pc)            /* (two words of code, read past the cache; 0: not memory a program is in) */
 {
-	extern uint32_t gm_v33_psip(void), gm_v33_sp(void); extern uint32_t gm_load_bad;
+	pc &= 0x0ffffffeu;
+	if (!((pc >= 0x06000000u && pc < 0x06100000u) || (pc >= 0x02400000u && pc < 0x02800000u) || (pc >= 0x00200000u && pc < 0x00300000u))) return 0;
+	return (uint32_t)*(volatile uint16_t *)NC(pc) << 16 | *(volatile uint16_t *)NC(pc + 2);
+}
+/* (docs/32) No blank for a quarter of a second: the SCU's mask written again with the game's four interrupts open, by the
+   slave - once a stand; the mask's copy and the SCU's pending interrupts as found are kept for the report. If the
+   blanks come back, the game goes on (REV on the CREDITS page counts it); if not, the report at 3 s. */
+volatile uint32_t gm_revive, gm_rev_ims, gm_rev_ist;
+static void revive(void)
+{
+	static uint32_t at = 0xffffffffu; uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl);
+	if (vb == at) return;
+	at = vb;
+	uint32_t ims = *(volatile uint32_t *)NC(0x06000348u), ist = *(volatile uint32_t *)0x25FE00A4;
+	if (!*(volatile uint32_t *)NC(&gm_revive)) { *(volatile uint32_t *)NC(&gm_rev_ims) = ims; *(volatile uint32_t *)NC(&gm_rev_ist) = ist; }
+	*(volatile uint32_t *)NC(&gm_revive) = *(volatile uint32_t *)NC(&gm_revive) + 1;
+	*(volatile uint32_t *)0x25FE00A0 = ims & ~GM_INTS;
+}
+/* who: 0 the master stands, 1 the slave. why: 1 the slave - no frame for 3 s, the blanks going on; 2 the slave - no
+   blank for 3 s; 3 the slave - no blank for 3 s while a picture waits for one; 4 the master's blank - no picture for
+   3 s; 5 the master's blank - no frame for 5 s. */
+static void report(int who, int why)
+{
+	extern uint32_t gm_v33_psip(void), gm_v33_sp(void), gm_v33_dbg(int); extern uint32_t gm_load_bad; extern volatile uint32_t gm_irq_held;
+	static uint32_t memv; static uint8_t mem_done;
+	uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp));
+	int on_slave = sp < 0x06004000u;
+	volatile uint32_t *em = (volatile uint32_t *)NC(gm_exc[0]), *es = (volatile uint32_t *)NC(gm_exc[1]);
+	/* (the slave's, the master's blanks standing and no exception of its: where is it? An NMI - above) */
+	if (on_slave && (why == 2 || why == 3) && !em[0]) {
+		*(volatile uint32_t *)NC(&gm_nmi_probe) = 1;
+		volatile uint8_t *sf = (volatile uint8_t *)0x20100063, *com = (volatile uint8_t *)0x2010001F;
+		uint32_t t; uint16_t tl;
+		for (t = 0; (*sf & 1) && t < 200000; t++) { }
+		*sf = 1; *com = 0x18;                                                                   /* (NMIREQ) */
+		for (t = 0, tl = frt(); t < 4500 && !em[0]; ) { uint16_t n = frt(); t += (uint16_t)(n - tl); tl = n; }   /* (20 ms) */
+	}
 	uint32_t low = 0x060FBC00u; while (low < 0x060FFC00u && *(volatile uint32_t *)NC(low) == 0x5AA55AA5u) low += 4;   /* (the master's stack: the lowest word used, jo_main's pattern above it) */
-	uint32_t v[20] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m) << 16 | (*(volatile uint32_t *)NC(&gm_where_s) & 0xffff),
+	uint32_t lows = 0x06002000u; while (lows < 0x06004000u && *(volatile uint32_t *)NC(lows) == 0x5AA55AA5u) lows += 4;   /* (the slave's) */
+	volatile uint32_t *e = em[0] ? em : es;
+	uint32_t r[22]; for (int i = 0; i < 15; i++) r[i] = e[5 + i];
+	r[15] = gm_v33_dbg(0); r[16] = gm_v33_dbg(1);
+	r[17] = *(volatile uint32_t *)0x25FE00A4;                              /* (the SCU's interrupts waiting) */
+	r[18] = *(volatile uint32_t *)NC(0x06000348u);                         /* (the Boot ROM's copy of its mask) */
+	r[19] = (uint32_t)why << 16 | (uint32_t)on_slave;
+	r[20] = *(volatile uint32_t *)NC(&gm_irq_held);
+	r[21] = *(volatile uint32_t *)NC(&gm_revive) << 24 | (*(volatile uint32_t *)NC(&gm_rev_ims) & 0xfff) << 12 | (*(volatile uint32_t *)NC(&gm_rev_ist) & 0xfff);
+	uint32_t v[22] = { gm_v33_psip(), *(volatile uint32_t *)NC(&gm_where_m) << 16 | (*(volatile uint32_t *)NC(&gm_where_s) & 0xffff),
 	                   *(volatile uint32_t *)NC(&gm_frame_no), *(volatile uint32_t *)NC(&gm_stat[1]), *(volatile uint32_t *)NC(&gm_vbl),
-	                   *(volatile uint32_t *)NC(&gm_fallbacks), *(volatile uint32_t *)NC(&gm_fb_from), gm_snd_stat[3],
-	                   *(volatile uint32_t *)NC(&gm_save_stat), gm_v33_sp(), *(volatile uint32_t *)NC(&gm_fb_long),
-	                   (uint32_t)SC.vbad << 16 | (uint32_t)SC.vbad_row,     /* (VRAM rows the write counts missed: docs/27) */
+	                   *(volatile uint32_t *)NC(&gm_fallbacks), *(volatile uint32_t *)NC(&gm_fb_from), gm_v33_sp(),
 	                   *(volatile uint32_t *)NC(&gm_mpc[0]), *(volatile uint32_t *)NC(&gm_mpc[1]), *(volatile uint32_t *)NC(&gm_mpr),
-	                   0, *(volatile uint32_t *)NC(&SC.rderr), *(volatile uint32_t *)NC(&SC.wrerr), gm_load_bad, low };
+	                   memv, *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff),
+	                   (gm_load_bad >> 16) << 16 | (uint32_t)SC.vbad,       /* (blocks not as the build's sums at the load; VRAM rows the write counts missed) */
+	                   (low & 0xffff) << 16 | (lows & 0xffff),
+	                   em[0] << 16 | (es[0] & 0xffff), e[1], e[3], e[2], e[4],
+	                   e[0] ? code_at(e[1] - 4) : 0, e[0] ? code_at(e[1]) : 0 };
 	*(volatile uint8_t *)NC(&pv_pal_on) = 0;   /* (the picture's kept colours not written over the report's) */
-	gm_report(who, v, 20);            /* (drawn first: the sums take a second or two) */
-	v[15] = gm_mem_check(0) | 0x80000000u;   /* (bit 31: the sums were made) */
-	gm_report(who, v, 20);
+	gm_report(who, v, 22, r, 22);
+	/* (the memory's sums take seconds: made once, and by the slave only - in the master's blank they stopped the
+	   blank count, which read as the master's interrupts dead in V13's report. Bit 31: made) */
+	if (!mem_done && on_slave) { memv = gm_mem_check(0) | 0x80000000u; mem_done = 1; v[11] = memv; gm_report(who, v, 22, r, 22); }
 }
 uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.wrerr) & 0xffff); }   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
@@ -373,6 +520,11 @@ static void slave_main(void)
 {
 	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);
 	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); *(volatile uint32_t *)NC(&gm_stat[14]) = sp; }   /* (which CPU: its stack) */
+	/* (docs/32: the slave's exceptions to its own table; its stack - 0x06004000 down, the boot's IP.BIN under it from
+	   0x06002000, the Boot ROM's tables under that: a pattern, the stop report shows the lowest word used) */
+	__jo_core_set_interrupt_handler(4, gm_exc_s4); __jo_core_set_interrupt_handler(6, gm_exc_s6);
+	__jo_core_set_interrupt_handler(9, gm_exc_s9); __jo_core_set_interrupt_handler(10, gm_exc_s10);
+	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); for (uint32_t a = 0x06002000u; a + 256 < sp && a < 0x06004000u; a += 4) *(volatile uint32_t *)a = 0x5AA55AA5u; }
 	const uint8_t *g = (const uint8_t *)GM_G_AT;
 	uint32_t nt = *(const uint32_t *)(g + 4), ns = *(const uint32_t *)(g + 8);
 	/* RTG2 (pack_game.py, docs/22): the tile codes' bitmap and ranks, the tiles, the packed sprites in the cart; the
@@ -395,6 +547,7 @@ static void slave_main(void)
 	sc_init(&SC);
 	uint32_t done = 0, seen_f = 0, f_vbl = 0, last_v = 0, v_t = 0, rep_t = 0; uint16_t t_last = frt();
 	for (;;) {
+		QUIET();
 		SWHERE(5);
 		gm_snd_service();                                     /* (the sound board's commands: snd.c) */
 		SWHERE(1);
@@ -404,11 +557,13 @@ static void slave_main(void)
 		  if (vb != last_v) { last_v = vb; v_t = 0; }
 		  if (f != seen_f) { seen_f = f; f_vbl = vb; }
 		  int menu = *(volatile uint32_t *)NC(&gm_where_m) == 7;
-		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; if (v_t > 3u * 223000u) v_t = 0; report(0); } }
+		  if (f > 600 && !menu && v_t > 55000u && v_t < 3u * 223000u) revive();
+		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; int nb = v_t > 3u * 223000u; if (nb) v_t = 0; report(0, nb ? 2 : 1); } }
 		/* (the last picture's VDP2 part, when no new picture comes with the next blank: written here, in that blank - docs/31) */
 		if (pv_on && *(volatile uint32_t *)NC(&gm_vbl) != pv_vbl && (VDP2_TVSTAT & 8)) { SWHERE(4); vdp2_regs(); vdp2_rest(); SWHERE(1); }
 		if (f == done) continue;
 		done = f;
+		if ((*(volatile uint32_t *)NC(&gm_test) & 2) && (f & 1)) { *(volatile uint32_t *)NC(&gm_stat[0]) = f; continue; }   /* (the test: every second frame) */
 		const volatile struct gm_frame *fr = (const volatile struct gm_frame *)NC(&gm_frames[f & 1]);
 		IN.nseg = fr->nseg > 8 ? 8 : fr->nseg;
 		for (int i = 0; i < IN.nseg; i++) { IN.seg[i].y0 = fr->seg[i].y0; IN.seg[i].y1 = fr->seg[i].y1; for (int j = 0; j < 16; j++) IN.seg[i].ports[j] = fr->seg[i].ports[j]; }
@@ -419,14 +574,17 @@ static void slave_main(void)
 		uint16_t t0 = frt();
 		SWHERE(2);
 		sc_frame(&SC, &IN);
+		vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
 		uint16_t t1 = frt();
 		SWHERE(3);
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
 		{ uint32_t wt = 0; uint16_t tl = frt();                /* (the upload in the vblank; no blank in 3 s - the master's
 		                                                          interrupts stand: the report from here, docs/27) */
 		  while (*(volatile uint32_t *)NC(&gm_vbl) == v) {
+			QUIET();
 			uint16_t t = frt(); wt += (uint16_t)(t - tl); tl = t;
-			if (wt > 3u * 223000u && *(volatile uint32_t *)NC(&gm_frame_no) > 600) { wt = 0; report(0); } } }
+			if (wt > 55000u && wt < 3u * 223000u && *(volatile uint32_t *)NC(&gm_frame_no) > 600) revive();
+			if (wt > 3u * 223000u && *(volatile uint32_t *)NC(&gm_frame_no) > 600) { wt = 0; report(0, 3); } } }
 		uint16_t t2 = frt();
 		SWHERE(4);
 		upload();
@@ -454,6 +612,12 @@ void gm_frame_hook(void) { static uint32_t n;
 #ifdef STALL_TEST                                 /* (a test of the stop report: the master stands at its frame 800) */
 #if STALL_TEST == 2                               /* (STALL_TEST=2: with the interrupts as they are - the blanks stop too) */
 	if (n == 800) for (;;) { }
+#elif STALL_TEST == 3                             /* (3: the interrupts masked - the slave's NMI finds the master, docs/32) */
+	if (n == 800) { __asm__ volatile("ldc %0,sr" : : "r"(0xf0)); for (;;) { } }
+#elif STALL_TEST == 4                             /* (4: an illegal instruction) */
+	if (n == 800) __asm__ volatile(".word 0xfffd");
+#elif STALL_TEST == 5                             /* (5: an address error - a long read at an odd address) */
+	if (n == 800) { volatile uint32_t *q = (volatile uint32_t *)0x06080001u; gm_stat[15] = *q; }
 #else
 	if (n == 800) { __asm__ volatile("ldc %0,sr" : : "r"(0)); for (;;) { } }   /* (interrupts open: the blanks go on, as in a stall in the program) */
 #endif
@@ -472,14 +636,14 @@ void jo_main(void)
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
 	/* the loading screen (docs/30): LOAD.BIN, 320 x 240 words of 15-bit colour (tools/game/pack_load.py), on Jo's NBG1
-	   bitmap (VDP2 VRAM 0x00000-0x3FFFF) behind the text, which is where it was, in black letters over the picture (the
-	   owner, 5 Dec). No file: a black screen, white letters. */
+	   bitmap (VDP2 VRAM 0x00000-0x3FFFF) behind the text, which is where it was. The letters blue, the first line
+	   "R-Type Leo Loading v.<version>" (the owner, 5 Dec, V14). No file: a black screen. */
 	if (jo_fs_read_file_ptr("LOAD.BIN", v, &len) && len == 320 * 240 * 2) {
 		jo_img img; img.width = 320; img.height = 240; img.data = (jo_color *)v;
 		jo_vdp2_set_nbg1_image(&img, 0, 0);
-		jo_set_printf_color_index(JO_COLOR_INDEX_Black);
 	}
-	jo_printf(2, 2, "RTYPE LEO SATURN GAME V13");
+	jo_set_printf_color_index(JO_COLOR_INDEX_Blue);
+	jo_printf(2, 2, "R-Type Leo Loading v." GM_VER);
 	len = 0;
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
 	jo_printf(2, 3, "READING SND.BIN ");

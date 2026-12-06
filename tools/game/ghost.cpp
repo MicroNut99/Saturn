@@ -178,6 +178,10 @@ void v33c_io_wb(uint32_t p, uint8_t d) { bus.io_wb(p, d); }
 void v33c_io_ww(uint32_t p, uint16_t d) { bus.io_ww(p, d); }
 }
 
+// (XLAT_EACHK=1 builds, docs/32: one register + a byte's displacement passed 64 KB - where, how often)
+static std::map<u32, long> eachk;
+extern "C" void v33_eachk(uint32_t k) { eachk[k]++; }
+static struct EachkOut { ~EachkOut() { long n = 0; for (auto &e : eachk) n += e.second; if (!eachk.empty() || getenv("EACHK")) { fprintf(stderr, "ghost: %ld address sums of a register and a byte passed 64 KB, at %zu instructions\n", n, eachk.size()); int k = 0; for (auto &e : eachk) if (k++ < 20) fprintf(stderr, "  %04x:%04x %ld\n", e.first >> 16, e.first & 0xffff, e.second); } } } eachk_out;
 static bool place_regs;                  // (the interrupt given at MAME's very instruction: registers compared too)
 static bool at_wait(const ev &e) { return e.m == 0x3000 && (e.d == 0x078c || e.d == 0x0792 || e.d == 0x070c || e.d == 0x0712); }
 // the state at a vblank interrupt, as snaphash.c makes it from MAME's
