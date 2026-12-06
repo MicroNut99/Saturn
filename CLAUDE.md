@@ -81,7 +81,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   `pgrun.py`'s `snd_<name>.txt`: the sound commands against MAME's.
   **The owner, 11:58: the Saturn restarted, V18 again - "This time the audio is ok."** That run, not the build: the
   console's side, once; what set it off not known. If it comes back, V19's SOUND CLOCK line and CREDITS page say when
-  the clock went wrong. Waiting for the console: V19 (or V18) - V18's open points below.
+  the clock went wrong. **The owner, 12:12: "I am going to continue using v18 for tests"** - console results are V18's
+  until he says otherwise (V19 = V18 + the sound clock's figures + `pclean`). Waiting for the console: V18's open points below.
 - (03:30, V18:)
 
 
