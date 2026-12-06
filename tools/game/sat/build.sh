@@ -20,7 +20,7 @@ SB=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
 [ -n "${VSITES:-}" ] && EXTRA="${EXTRA:-} -DGM_VGEN -DV33_VGEN" && export EXTRA
 # PSITES=<list>: the instructions that write the palette (rtwork/vsites/psites.txt): the colours sent only when written (docs/28)
 [ -n "${PSITES:-}" ] && EXTRA="${EXTRA:-} -DGM_PGEN" && export EXTRA
-F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_NO_BLK -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_PAGED -I$V ${VSITES:+-DV33_VGEN}"
+F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_NO_BLK -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_PAGED -DV33_UNWIND_SYM -I$V ${VSITES:+-DV33_VGEN}"
 # the translated program: the core, the veneers and the tables in RAM-H, the pieces and the resume entries in the store
 # (section .pg.code); MAME's core in C (the fallback: it runs about once a frame - in RAM-H, for size)
 python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead --hot $5 --paged ${FAR:+--far $FAR} ${VSITES:+--vsites $VSITES} ${PSITES:+--psites $PSITES} ${OPEN:+--open $OPEN} > $O/shgen.log

@@ -326,17 +326,25 @@ class Gen:
         v &= 0xffff if w else 0xff
         if v <= 127: self.a.I('mov\t#%d,%s' % (v, reg))
         else: self.a.lit(reg, v)
+    # (--paged: the struct's address from GBR and v33_unwind a byte of the struct, at GBR + 82 - no literal read for
+    # either: a literal is a line of the code's memory that is seldom in the cache, docs/35)
+    def base_r1(self):
+        if self.shared: self.a.I('stc\tgbr,r1')
+        else: self.a.lit('r1', '_v33')
+    def unw_ld(self):                    # r0 = v33_unwind
+        if self.shared: self.a.I('mov.b\t@(82,gbr),r0')
+        else: self.a.lit('r1', '_v33_unwind'); self.a.I('mov.b\t@r1,r0')
     def sync_out(self):                  # the registers into the struct (for C)
         self.clean_all()
-        self.a.lit('r1', '_v33')
+        self.base_r1()
         for i in range(8): self.a.I('mov.l\t%s,@(%d,r1)' % (VR[i], 4 * i))
     def sync_in(self):                   # the registers back from the struct, the bases again
-        self.a.lit('r1', '_v33')
+        self.base_r1()
         for i in range(8): self.a.I('mov.l\t@(%d,r1),%s' % (4 * i, VR[i]))
         self.a.jsr('_gen_bases')         # (sb[], r5, r6: a short routine)
-    def light_out(self): self.clean_all(); self.a.lit('r1', '_v33'); self.a.I('mov.l\tr7,@(28,r1)')
+    def light_out(self): self.clean_all(); self.base_r1(); self.a.I('mov.l\tr7,@(28,r1)')
     def light_in(self):
-        a = self.a; a.lit('r1', '_v33'); a.I('mov.l\t@(28,r1),r7'); a.lit(MEMSS, '_gen_ssb')
+        a = self.a; self.base_r1(); a.I('mov.l\t@(28,r1),r7'); a.lit(MEMSS, '_gen_ssb')
         a.I('mov.l\t@(%d,gbr),r0' % (O['sb'] + 12), 'mov\t%s,%s' % (MEMSS, MEM), 'add\tr0,%s' % MEM)   # (r6 = r5 + DS0's sb)
     def ccall(self, sym, light=False):   # a C function: the registers synced around it
         if light: self.light_out(); self.a.jsr(sym); self.light_in()
@@ -1027,7 +1035,7 @@ class Gen:
                 self.imm('r0', b[1]); self.st_g('ip', 'w')      # (which wait loop: v33_idle() reads IP)
                 self.ccall('_v33_idle')
                 if not self.count:      # (the game build: the wait may end the run - v33_unwind, IP the wait's)
-                    st = a.new('t'); a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bf', st)
+                    st = a.new('t'); self.unw_ld(); a.I('tst\tr0,r0'); a.br('bf', st)
                     t = self.coldasm(); t.lab(st); self.imm('r0', b[1]); self.st_g('ip', 'w'); self.exit_all(); self.coldend()
             if b in irqpt: a.cat('irq'); self.irq_point(b)
             if self.count: a.cat('count'); self.count_block(b, len(seq))
@@ -1225,7 +1233,9 @@ class Gen:
         a = self.a
         a.lab('.ex%s' % self.cur)
         if self.shared and self.cur != 'SH': a.lit('r1', '_gen_ex'); a.I('jmp\t@r1', 'nop'); return   # (--paged: one tail for all, gen_ex)
-        self.sync_out(); a.I('mov\t#1,r0'); a.lit('r1', '_v33_unwind'); a.I('mov.b\tr0,@r1')
+        self.sync_out(); a.I('mov\t#1,r0')
+        if self.shared: a.I('mov.b\tr0,@(82,gbr)')
+        else: a.lit('r1', '_v33_unwind'); a.I('mov.b\tr0,@r1')
         a.I('lds.l\t@r15+,pr', 'rts', 'sett')
     def exit_to(self, t):
         a = self.a
@@ -1252,7 +1262,7 @@ class Gen:
         self.sync_out(); a.jsr('_gen_nest'); a.I('mov\tr0,r2'); self.sync_in()
         a.I('mov.l\t@r15+,r3', 'lds\tr3,pr')
         on = a.new('f')
-        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bt', on)
+        self.unw_ld(); a.I('tst\tr0,r0'); a.br('bt', on)
         a.I('lds.l\t@r15+,pr', 'rts', 'sett')
         a.lab(on); a.I('rts', 'mov\tr2,r0')
     def coldasm(self):
@@ -1293,7 +1303,7 @@ class Gen:
         self.ccall('_v33_irq')
         a.I('mov.l\t@r15+,r3', 'lds\tr3,pr')
         on = a.new('f')
-        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'tst\tr0,r0'); a.br('bt', on)
+        self.unw_ld(); a.I('tst\tr0,r0'); a.br('bt', on)
         a.I('lds.l\t@r15+,pr', 'rts', 'sett')
         a.lab(on); a.I('rts', 'nop')
     def count_block(self, b, n):
@@ -1315,7 +1325,7 @@ class Gen:
     def c_after(self):
         """after a C call that may run V33 code: T = v33_unwind, r0 = the IP (as a generated function returns)"""
         a = self.a
-        a.lit('r1', '_v33_unwind'); a.I('mov.b\t@r1,r0', 'cmp/pl\tr0', 'mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r0')
+        self.unw_ld(); a.I('cmp/pl\tr0', 'mov.w\t@(%d,gbr),r0' % O['ip'], 'extu.w\tr0,r0')
     def call(self, t, fall, nb, inreg, fentry, nm_f, lab):
         """V33_CALL_T: SP after the push (the level, less nb) on the C stack, the call; back: T = unwinding, r0 = IP"""
         a = self.a

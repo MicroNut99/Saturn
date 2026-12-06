@@ -2,7 +2,9 @@
    the calls the translator cannot name. Plain C, for the PC checker and the Saturn. */
 #include "rt.h"
 
+#ifndef V33_UNWIND_SYM                         /* (shgen.py --paged: a byte of the state struct, the linker's --defsym _v33_unwind=_v33+82) */
 volatile uint8_t v33_unwind;
+#endif
 #if defined(V33_ICOUNT) && !defined(V33_SAT)
 #include <stdio.h>
 #include <stdlib.h>

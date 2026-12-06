@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# pgrun.py <frames> [name] - the built game disc (tools/game/sat/out) run in Ymir's console model: the game's speed by
+# 64 blanks (main.c gm_speed_hist), the paged code's counts (pg.c pg_stat). Env: YMIR_RUN (tools/ymir's runner), BIOS,
+# YMIR_T (the memory timings; the console model by default), OUT (the build's folder), PAD etc. as ymir_run takes them.
+import os, re, subprocess, sys
+frames = sys.argv[1] if len(sys.argv) > 1 else '3000'; name = sys.argv[2] if len(sys.argv) > 2 else 'last'
+out = os.environ.get('OUT', os.path.join(os.path.dirname(os.path.abspath(__file__)), '../game/sat/out'))
+nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
+sym = {}
+for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
+    p = l.split()
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
+env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
+st = 'stat_%s.txt' % name
+r = subprocess.run([os.environ.get('YMIR_RUN', '/home/claude/rtwork/ymir/ymir_run3'), os.environ['BIOS'], out + '/game.cue', frames, name + '.ppm', '0x%08x' % lo, str((hi - lo + 3) // 4), st, '--cart'], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+v = [int(l.split()[1], 16) for l in open(st)]
+W = lambda s, i=0: v[(sym[s][0] - lo) // 4 + i]
+g = lambda i: W('_gm_stat', i)
+n = W('_gm_speed_n'); hist = []
+for i in range(min(n, 1024)): w = W('_gm_speed_hist', i // 4); hist.append(w >> (24 - 8 * (i % 4)) & 255)
+logic = W('_gm_logic')
+print('vblanks %d  the game\'s frames %d (%.1f a second)  pictures %d  frames given %d  fallback %d  PS:IP %08x' % (g(8), logic, 60.0 * logic / max(1, g(8)), g(1), g(9), g(10), g(11)))
+if hist:
+    hs = sorted(hist); print('by 64 blanks (%d spans): least %d, the lowest tenth under %d, median %d; spans under 50: %d, under 40: %d' % (len(hist), hs[0], hs[len(hs) // 10], hs[len(hs) // 2], sum(1 for h in hist if h < 50), sum(1 for h in hist if h < 40)))
+    B = lambda s, i: W(s, i // 4) >> (24 - 8 * (i % 4)) & 255
+    print(' '.join('%d' % h for h in hist))
+    print('KB of pieces loaded in each:', ' '.join('%d' % B('_gm_load_hist', i) for i in range(len(hist))))
+    print('the cache gone through:', ' '.join('%d' % B('_gm_gc_hist', i) for i in range(len(hist))))
+names = 'loads bytes soft gc dropped moved pins ticks reread repair rblocks high size pinned far'.split()
+print('pg: ' + '  '.join('%s %d' % (a, W('_pg_stat', i)) for i, a in enumerate(names)) + '  repairs %d  far reads %d' % (W('_gm_repairs'), W('_gm_far_reads')))

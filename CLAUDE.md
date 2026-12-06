@@ -65,7 +65,24 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 20:40)
+## Pick up here (5 Dec 2026, 23:00)
+
+- docs/35: **the owner's choice: "cart as checked storage with code running only from RAM. CDDA from CD unless data is
+  being loaded" - and "Its got to be as close to 60fps as possible or the project fails."** hyousi_tutorial (Sega's
+  developer documents, in Saturn_BootCamp) read: docs/35 section 1 says what was read and what not.
+  **Game V16** (kit `work_claude\game_v16`, `GM_VER` 16; `rtwork/kit16`): the core (`rtwork/sat/core_v1.txt`, 296
+  functions) in RAM-H, every other function a piece of the store `COLD.BIN` in the cart, copied into the cache (RAM-H,
+  302 KB) by `tools/v33/pg.c` when its veneer is called; sums on every piece and on the resume table's blocks; the
+  A-bus lock (`pgs.c`: cart reads and CD commands never together); repair from the CD; the fallback and the menu in
+  RAM-H; G.BIN 32 KB up (`GM_G_AT` 0x025C6000). Build: `rtwork/game_ymir/bp.sh <core list> <frames> <name>` (build.sh's
+  fifth argument is the core list now; `FAR=` not used), run and read: `tools/ymir/pgrun.py`.
+  **Check any change to shgen.py or pg.c with `tools/v33/pg_build.sh` + `rtwork/sat/chk.sh <dir>` (PG_CACHE_KB=96):
+  12 windows, "irq-states same memory-off 0".**
+  **Speed is the open problem** (docs/35 section 6): 55 game frames a second in the console model, MAME 59.7; the
+  model with no cache-miss cost holds 60, so the loss is the master's instruction count against its 4 KB cache. The
+  list of what to do is there (copies and extu removed, compare + jump, byte reads, the top functions by hand).
+  Nothing of it is done. Waiting for the console: V16 - docs/35 section 7.
+- (20:40, before V16:)
 
 - docs/34: **V15 on the console stopped in demo 1: single bits of the cart's contents had changed** (bit 4 of 16-bit
   words, eight 4 KB blocks, the same places as V14; the cart is an Action Replay 4 MB that runs 4 MB games - do not
@@ -162,7 +179,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   run without MAXIMUM POWER and the two-player run), G3.BIN in VDP2 VRAM 0x30000, player 2. Waiting for the console:
   the sound, the title, the intro, two players, the stop report if it freezes.
 - MAME logs for the PC check: also `glog5` (`NOPOWER=1`), `glog6` (`NOPOWER=1 TWOPLAYER=1`), `glog7` (no input, 22,000 frames, `NOPOKE=1`).
-- Build: `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2f GAMECD=rtwork/gamecd8 HOTLIST=rtwork/sat/hot_v5.txt`
+- Build (up to V15): `rtwork/game_ymir/run.sh` with `COVER=rtwork/sat/game2f GAMECD=rtwork/gamecd8 HOTLIST=rtwork/sat/hot_v5.txt`
   (`TRACKS=` the test tones for Ymir); the PC check `tools/game/ghost_build.sh <roms> <cover> <out>`, logs `glog2`
   (step 1), `glog3`, `glog4` (`NOPOKE=1`).
 - The pack is RTG2 (`pack_game.py <gfx roms> rtwork/gfx_all.txt <out>`: G.BIN + G2.BIN).

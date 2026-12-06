@@ -44,6 +44,8 @@ static int disc_read(const char *name, uint32_t off, uint32_t n1, void *d1, uint
 int gm_cart_repair(uint32_t off, uint32_t n)
 {
 	int ok = disc_read("COLD.BIN", off, n, (void *)NC(0x02400000u + off), 0, 0);
+	/* (the master's cache may hold lines of the old bytes - pg.c's first read of a piece goes through it: thrown away) */
+	for (uint32_t c = (0x02400000u + off) & ~15u, e = 0x02400000u + off + n; c < e; c += 16) *(volatile uint32_t *)(0x40000000u | c) = 0;
 	gm_repairs++; if (!ok) gm_repair_bad++;
 	return ok;
 }

@@ -6,6 +6,7 @@
    then the video chips and the interrupts are ours. */
 #include <jo/jo.h>
 #include "game.h"
+#include "pg.h"
 #include "satconv.h"
 
 #define VDP2_REG(o) (*(volatile uint16_t *)(0x25F80000 + (o)))
@@ -110,6 +111,7 @@ __asm__(".text\n.align 2\n"
    then goes on to vblank_in. The stop report shows the last two blanks' - where the master's SH-2 is when it stands. */
 volatile uint32_t gm_mpc[2];
 volatile uint32_t gm_speed, gm_speed_min;
+uint8_t gm_speed_hist[1024] __attribute__((used)), gm_load_hist[1024] __attribute__((used)), gm_gc_hist[1024] __attribute__((used)); uint32_t gm_speed_n __attribute__((used));   /* (and the KB of pieces loaded, the times the cache was gone through)*/
 /* (docs/32, two tests of where the console's time goes, set on the menu's CREDITS page with X: bit 0 - the slave waits
    with pauses between its looks at the master's words (each look is a bus access past the cache, and the two CPUs
    share the bus); bit 1 - the slave makes a picture of every second frame only) */
@@ -139,7 +141,10 @@ void __attribute__((interrupt_handler, used, externally_visible)) vblank_in(void
 	   the menu's CREDITS page) */
 	{ static uint32_t f0, n; extern volatile uint32_t gm_logic;
 	  if (gm_where_m == 7 || gm_frame_no < 600) { n = 0; f0 = gm_logic; }
-	  else if (++n == 64) { uint32_t sp = (gm_logic - f0) * 60 / 64; gm_speed = sp; if (!gm_speed_min || sp < gm_speed_min) gm_speed_min = sp; n = 0; f0 = gm_logic; } }
+	  else if (++n == 64) { uint32_t sp = (gm_logic - f0) * 60 / 64; gm_speed = sp; if (!gm_speed_min || sp < gm_speed_min) gm_speed_min = sp; n = 0; f0 = gm_logic;
+	                        { static uint32_t b0, g0; uint32_t kb = (pg_stat.bytes - b0) >> 10; b0 = pg_stat.bytes; gm_load_hist[gm_speed_n & 1023] = (uint8_t)(kb > 255 ? 255 : kb);
+	                          gm_gc_hist[gm_speed_n & 1023] = (uint8_t)(pg_stat.gc - g0); g0 = pg_stat.gc; }
+	                        gm_speed_hist[gm_speed_n++ & 1023] = (uint8_t)sp; } }   /* (each span's speed: the runs in Ymir read them, pgrun.py) */
 	gm_stat[8] = gm_vbl; gm_stat[9] = gm_diag(0); gm_stat[10] = gm_fallbacks; gm_stat[11] = gm_diag(1); gm_stat[12] = gm_frame_no;
 	/* (docs/33: NBG2's words are the slave's, written past its cache - read here past the master's: through the cache the
 	   master could keep an old line of them, the SH7604 manual 8.4.3 / 8.5.3; and all six read once, the timer's two kept) */

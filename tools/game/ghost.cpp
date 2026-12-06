@@ -317,6 +317,11 @@ extern "C" int v33_irq_vector(void)
 	if (tr_from >= 0 && (long)irq_i >= tr_from && (long)irq_i < tr_from + 40)
 		fprintf(stderr, "irq %zu: vec %d (MAME %d at %04x:%04x fr %u line %u) host at %04x:%04x raster %d line %d\n", irq_i, vec, e.p, e.m, e.d, e.fr, e.line, v33.s[PS], v33.ip, board.raster, board.line);
 	if (vec != 8 && place_regs) snapshot();      // (a sound interrupt given at MAME's very instruction: its state too)
+	if (vec == 8) {   // (GLOGIC=<file>: the game's own frames - a vblank that finds the word at E0032 above 0 shows a new one, docs/32 - by 64 vblanks)
+		static long gl, gl64; static FILE *gf = getenv("GLOGIC") ? fopen(getenv("GLOGIC"), "w") : nullptr;
+		if ((int16_t)(bus.mem[0xe0032] | bus.mem[0xe0033] << 8) > 0) { gl++; gl64++; }
+		if (gf && (n8 & 63) == 63) { fprintf(gf, "%zu %ld %ld\n", n8 + 1, gl64, gl); fflush(gf); gl64 = 0; }
+	}
 	if (vec == 8) { pokes(e.fr); snapshot(); n8++; if (n8 >= m8_total || (getenv("STOPAT") && (long)n8 >= atol(getenv("STOPAT")))) { done = 1; v33_unwind = 1; }   /* (MAME's last vblank: its run ends in that frame) */ static long prog = getenv("PROGRESS") ? atol(getenv("PROGRESS")) : 0; if (prog > 0 && n8 % (prog > 1 ? prog : 4096) == 0) fprintf(stderr, "ghost: vblank %zu\n", n8); }
 	place_regs = false;
 	irq_i++;

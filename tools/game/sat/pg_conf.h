@@ -5,6 +5,7 @@
 #define PG_CONF_H
 #include <stdint.h>
 #define PG_RD(off) ((const volatile uint32_t *)(0x22400000u + (off)))
+#define PG_RDC(off) ((const volatile uint32_t *)(0x02400000u + (off)))   /* (the first read: through the cache, a line of 16 bytes at a time) */
 void gm_abus_lock(void);
 void gm_abus_unlock(void);
 #define PG_LOCK() gm_abus_lock()

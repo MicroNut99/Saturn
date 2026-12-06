@@ -22,6 +22,10 @@
 #ifndef PG_RD
 #define PG_RD(off) ((const volatile uint32_t *)((uint32_t)pg_store + (off)))
 #endif
+#ifndef PG_RDC                                 /* (the first read of a piece may go through the CPU's cache - whole lines at a
+                                                  time, the faster way on the Saturn's A-bus; a read made again does not) */
+#define PG_RDC(off) PG_RD(off)
+#endif
 #ifndef PG_LOCK
 #define PG_LOCK() ((void)0)
 #define PG_UNLOCK() ((void)0)
@@ -74,9 +78,9 @@ void pg_init(uint32_t cache_lo, uint32_t cache_hi)
 
 /* ---- reading the store: n bytes (a multiple of 4) at off into d, the two sums of them (s1 the longs' sum, s2 the
    sum of s1 as it grows: a bit changed here and the same bit changed back there do not cancel) */
-static void rd(uint32_t off, uint32_t n, uint32_t *d, uint32_t *sums)
+static void rd(uint32_t off, uint32_t n, uint32_t *d, uint32_t *sums, int again)
 {
-	const volatile uint32_t *s = PG_RD(off);
+	const volatile uint32_t *s = again ? PG_RD(off) : PG_RDC(off);
 	uint32_t s1 = 0, s2 = 0;
 	PG_LOCK();
 	for (uint32_t i = 0; i < n >> 2; i++) { uint32_t w = s[i]; d[i] = w; s1 += w; s2 += s1; }
@@ -87,7 +91,7 @@ static void rd(uint32_t off, uint32_t n, uint32_t *d, uint32_t *sums)
    piece (not in the store's first part: PG_FAR reads it from where it is kept - the Saturn: a file on the CD) is
    read three times at most */
 #ifndef PG_FAR
-#define PG_FAR(off, h, n, d) (rd(off, 16, h, far_s), rd((off) + 16, n, d, far_s), 1)
+#define PG_FAR(off, h, n, d) (rd(off, 16, h, far_s, 1), rd((off) + 16, n, d, far_s, 1), 1)
 #endif
 static void rd_piece(uint32_t id, uint32_t off, uint32_t n, uint32_t *d, uint32_t *nrel)
 {
@@ -103,9 +107,9 @@ static void rd_piece(uint32_t id, uint32_t off, uint32_t n, uint32_t *d, uint32_
 			if (t < 2) { pg_stat.reread++; continue; }
 			PG_FATAL(4, off);
 		}
-		rd(off, 16, h, hs);
+		rd(off, 16, h, hs, t);
 		if (h[0] >> 16 == id && h[1] == n) {
-			rd(off + 16, n, d, bs);
+			rd(off + 16, n, d, bs, t);
 			if (bs[0] == h[2] && bs[1] == h[3]) { *nrel = h[0] & 0xffffu; return; }
 		}
 		if (t < 2) { pg_stat.reread++; continue; }
@@ -244,8 +248,8 @@ static const uint32_t *res_block(uint32_t b)
 	for (int t = 0; ; t++) {
 		uint32_t s[2];
 		uint32_t ro = pg_res_at - (uint32_t)pg_store + b * 256;
-		rd(ro, 248, rblk, s);
-		uint32_t e[2], es[2]; rd(ro + 248, 8, e, es);
+		rd(ro, 248, rblk, s, t);
+		uint32_t e[2], es[2]; rd(ro + 248, 8, e, es, t);
 		if (s[0] == e[0] && s[1] == e[1]) break;
 		if (t < 2) { pg_stat.reread++; continue; }
 		if (t == 2) { pg_stat.repair++; if (PG_REPAIR(ro, 256)) continue; }
