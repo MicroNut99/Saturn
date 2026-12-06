@@ -89,6 +89,18 @@ static int code_rank(const uint8_t *bm, const uint8_t *rk, int c)
 static unsigned tvict = 1;
 
 static int refmode;               /* (the layers keep src[]: tuse[] is a cell's reference count, not its frame) */
+/* (SC_NAME_PUT, docs/33: the caller puts a picture's names into VRAM later than its cells - with the picture's registers,
+   a frame on. A cell no name uses any more is then still on the screen for two pictures: not taken for a new tile
+   until they have passed - a bit a cell for each of the last two pictures) */
+#ifdef SC_NAME_PUT
+void SC_NAME_PUT(uint32_t *p, uint32_t v);
+static uint32_t quar[2][SC_TCELLS / 32]; static int quar_i;
+#define SC_QUAR(c) (((quar[0][(c) >> 5] | quar[1][(c) >> 5]) >> ((c) & 31)) & 1)
+#define SC_QUAR_SET(c) (quar[quar_i][(c) >> 5] |= 1u << ((c) & 31))
+#else
+#define SC_QUAR(c) 0
+#define SC_QUAR_SET(c) ((void)0)
+#endif
 static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
@@ -97,7 +109,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	if (c >= 0) { if (refmode) o->tuse[c]++; else o->tuse[c] = o->frame; return c; }
 	/* a cell not used this frame - or, counting references, used by no name (cell 0: blank, kept) */
 	int tries = 0;
-	while (refmode ? o->tuse[tvict] != 0 : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; return 0; } }
+	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; return 0; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
 	if (o->tkey[c] != 0xffffffffu) ht_del(o->tkey[c]);
 	static const uint8_t blank[128];
@@ -161,7 +173,9 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	int c = ht_find(SKEY(code));
 	if (c >= 0) { o->suse[c] = o->frame; return c; }
 	int tries = 0;
-	while (o->suse[svict] == o->frame) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; return -1; } }
+	/* (docs/33: not a cell of this picture's nor of the one before - VDP1 is still drawing that one from its list while
+	   this one is converted: a cell taken from it showed the new sprite's graphics in the old sprite's place for a frame) */
+	while (o->suse[svict] == o->frame || (o->suse[svict] && o->suse[svict] == (uint16_t)(o->frame - 1))) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; return -1; } }
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
 	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
 	static const uint32_t blank[32];
@@ -235,6 +249,12 @@ static int variant(int nbg, int grp)
 }
 
 static int vgen_off;               /* (the master's write counts found wrong once: not used again - docs/27) */
+/* (docs/33) PF2's tiles in front of the sprites. Group 1 - pens 8-15 in front - is NBG1's special priority by the dot
+   (the function code: pens 8-15). Group 2 - all pens in front - is the title's: the logo's shine, PF2 over the logo's
+   sprites; VDP2 has one function code a screen, so a picture whose PF2 rows hold group 2 and no group 1 is shown with
+   NBG1's special priority by the character (sc_layer.special 1, the register's - SFPRMD - with the picture), any other
+   by the dot as before. A row's count of each group is kept as its names are made. */
+static uint8_t pf2_grp[2][SC_MAPS][64];
 static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 {
 	struct sc_layer *ly = &o->nbg[nbg];
@@ -247,12 +267,17 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
 	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
 	ly->non = 0;
-	int16_t cur[8][5]; int np = 0;     /* (the parts that set the lines: the same as last time - the lines are; docs/28) */
+	int16_t cur[8][5]; int np = 0, rowsany = 0;     /* (the parts that set the lines: the same as last time - the lines are; docs/28) */
 	for (int s = 0; s < in->nseg; s++) {
 		const struct sc_seg *sg = &in->seg[s];
 		uint16_t mc = sg->ports[12 + L];
 		if (mc & 0x10) continue;                      /* (disabled) */
-		if (mc & 0x44) o->warn |= 1;                 /* (rowscroll, wide: not seen in the game - docs/14) */
+		/* (docs/33: rowscroll - the control's bit 6: each line's X from the table in VRAM at F400 + 400h x the playfield,
+		   indexed by the line of the map, m92_v.cpp - is the title's: PF2, the logo's shine. NBG0 and NBG1 have a line
+		   scroll table: each line's X goes there. Not on NBG2 / NBG3, and the wide maps, bit 2: not seen in the game.) */
+		int rows = (mc & 0x40) && nbg < 2;
+		if ((mc & 0x04) || ((mc & 0x40) && !rows)) o->warn |= 1;
+		const uint16_t *rs = L < 2 && in->rs[L] ? in->rs[L] : in->vram + (0xf400 + 0x400 * L) / 2;
 		int base = mc & 3, m;
 		for (m = 0; m < ly->nmap; m++) if (ly->base[m] == base) break;
 		if (m == ly->nmap) { if (m == SC_MAPS) { o->warn |= 2; continue; } ly->base[m] = (uint8_t)base; ly->nmap++; }
@@ -267,15 +292,16 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		if (np < 8) { int16_t *q = cur[np++]; q[0] = (int16_t)k0; q[1] = (int16_t)k1; q[2] = (int16_t)m; q[3] = (int16_t)x; q[4] = (int16_t)y; }
 		else np = 9;
 		for (struct sc_line *ln = &ly->line[k0], *le = &ly->line[k1]; ln <= le; ln++) {
-			ly->non += !ln->on; ln->on = 1; ln->map = (uint8_t)m; ln->x = (int16_t)x; ln->y = (int16_t)y;
+			ly->non += !ln->on; ln->on = 1; ln->map = (uint8_t)m; ln->x = (int16_t)(rows ? (80 - 2 * L + rs[y]) & 511 : x); ln->y = (int16_t)y;
 			y = (y + 1) & 511;
 		}
+		if (rows) rowsany = 1;                        /* (the lines not as their parts say: written every picture) */
 		for (int r = 0, nr = ((y0 & 7) + (k1 - k0 + 1) + 7) >> 3; r < nr; r++) need[m][((y0 >> 3) + r) & 63] = 1;
 		int c0 = x >> 3;
-		xm[m] = xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;
+		xm[m] = rows ? 64 : xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;   /* (rowscroll: all of a row's columns) */
 	}
 	{ int same = np <= 8 && np == ly->lnp; for (int i = 0; i < np && same; i++) for (int j = 0; j < 5 && same; j++) same = cur[i][j] == ly->lpart[i][j];
-	  ly->lchg = !same; ly->lnp = np; for (int i = 0; i < np && i < 8; i++) for (int j = 0; j < 5; j++) ly->lpart[i][j] = cur[i][j]; }
+	  ly->lchg = !same || rowsany; ly->lnp = np; for (int i = 0; i < np && i < 8; i++) for (int j = 0; j < 5; j++) ly->lpart[i][j] = cur[i][j]; }
 	const volatile uint32_t *vgen = in->vgen && !vgen_off ? in->vgen : 0;
 	static uint8_t vrr_a[4]; int vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);   /* (the row read anyway this time) */
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
@@ -288,6 +314,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
 			int vchk = 0;
+			if (nbg == 1 && !srow) pf2_grp[0][m][r] = pf2_grp[1][m][r] = 0;   /* (the row made whole: counted again) */
 			if (srow && vgen) {     /* (the master's count of its writes to the row's 256 bytes: the same, and the same columns -
 			                           the row as it was, not read; one row a layer a picture read anyway - docs/27) */
 				uint32_t g = vgen[((base + 128 * r) & 0x7fff) >> 7] + *in->vall;   /* (before the row: the master counts after its write) */
@@ -329,8 +356,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					srow[c] = key;
 					if (old != 0xffffffffu) {
 						uint16_t oa = (uint16_t)old;
+						if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
 						int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
-						if (ov != V_NONE) { int oc = ht_find((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) o->tuse[oc]--; }
+						if (ov != V_NONE) { int oc = ht_find((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
 					}
 				}
 				uint16_t attr = (uint16_t)key;
@@ -340,18 +368,30 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				uint32_t nm = (uint32_t)cell | (uint32_t)(attr & 0x3f) << 16;
 				if (attr & 0x200) nm |= 1u << 30;
 				if (attr & 0x400) nm |= 1u << 31;
-				if (nbg == 1 && grp == 1) nm |= 1u << 29;
+				if (nbg == 1 && grp) { nm |= 1u << 29; pf2_grp[grp - 1][m][r]++; }
 				if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
-				if (nbg == 1 && grp == 2) o->warn |= 4;   /* (PF2's group 2: all pens in front - not seen) */
+#ifdef SC_NAME_PUT
+				SC_NAME_PUT(&ly->name[m][r * 64 + c], nm);
+#else
 				ly->name[m][r * 64 + c] = nm;
+#endif
 			}
 		}
+	}
+	if (nbg == 1) {
+		int g1 = 0, g2 = 0;
+		for (int m = 0; m < ly->nmap; m++) for (int r = 0; r < 64; r++) if (need[m][r]) { g1 |= pf2_grp[0][m][r]; g2 |= pf2_grp[1][m][r]; }
+		ly->special = (uint8_t)(g2 && !g1 ? 1 : 2);
+		if (g1 && g2) o->warn |= 4;                  /* (both in one picture: group 2's pens 1-7 behind the sprites) */
 	}
 }
 
 void sc_frame(struct sc_out *o, const struct sc_in *in)
 {
 	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->snew = o->tmiss_full = o->smiss_full = 0; o->warn = 0;
+#ifdef SC_NAME_PUT
+	quar_i ^= 1; for (int i = 0; i < SC_TCELLS / 32; i++) quar[quar_i][i] = 0;   /* (the cells freed two pictures ago: free again) */
+#endif
 #ifndef SC_NO_CRAM                         /* (the game build reads the palette itself at the upload: main.c) */
 	for (int i = 0; i < 1024; i++) o->cram[i] = in->pal[i] & 0x7fff;
 	o->back = o->cram[0];

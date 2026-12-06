@@ -111,6 +111,7 @@ COLD static void line(char *b, const char *name, const char *val)
 }
 COLD static char *hx(char *p, uint32_t v, int n);
 uint32_t gm_mem_check(int set); uint32_t gm_cell_errs(void);       /* (main.c, docs/31) */
+uint32_t gm_cart_bad[2];                    /* (the CREDITS page: the cart's 4 KB blocks changed, the first one - docs/33) */
 COLD static void draw(int sel, int credits)
 {
 	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
@@ -137,7 +138,8 @@ COLD static void draw(int sel, int credits)
 		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
 		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2); put_text(48, 172, b, BANK_Y); }
 		{ char *q = cat(b, "MEMORY "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); } put_text(48, 182, b, BANK_G); }
-		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 198, b, BANK_G); }
+		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
+		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 204, b, BANK_G); }
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
 		for (int i = 0; i < M_N; i++) {
@@ -218,7 +220,8 @@ COLD static void menu_run(void)
 		if (d || go) {
 			redraw = 1;
 			if (sel == M_RESUME && go) break;
-			if (sel == M_CREDITS && go) { credits = 1; draw(sel, credits); credits = (int)(gm_mem_check(0) | 0x80000000u); }   /* (the page, then the memory's sums on it: a second - docs/31) */
+			if (sel == M_CREDITS && go) { credits = 1; draw(sel, credits); credits = (int)(gm_mem_check(0) | 0x80000000u);
+			                              { extern int gm_fine_check(uint32_t *, int); uint32_t e[3] = { 0, 0, 0 }; gm_cart_bad[0] = (uint32_t)gm_fine_check(e, 1); gm_cart_bad[1] = e[0]; } }   /* (the page, then the memory's sums on it: a second - docs/31) */
 			if (d) switch (sel) {
 			case M_LIVES: gm_opt[O_LIVES] = (uint8_t)((gm_opt[O_LIVES] + 4 + d) & 3); break;
 			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
@@ -337,6 +340,26 @@ COLD void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr
 		put_text(16, 36 + 8 * i, b, i >= 15 && v[15] ? BANK_Y : BANK_W);
 		if (i < nr) { p = cat(b, rn[i]); while (p - b < 4) *p++ = ' '; hx(p, r[i], 8); put_text(196, 36 + 8 * i, b, i < 15 ? BANK_G : BANK_W); }
 	}
-	put_text(16, 216, "R-TYPE LEO V14 - PHOTOGRAPH THIS", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V15 - PHOTOGRAPH THIS", BANK_G);
+	cmd[0] = 0x8000;
+}
+/* the report's other page (docs/33): the cart's 4 KB blocks that are not as loaded - address, the sum's difference, the
+   xors' difference (main.c gm_fine_check; tools/game/fsum.py works out the long) */
+COLD void gm_report2(int bad, const uint32_t *ev, int n)
+{
+	extern volatile int gm_vdp1_dirty; gm_vdp1_dirty = 1;
+	VDP2_CRAM[BANK_W * 16 + 1] = 0x7FFF; VDP2_CRAM[BANK_W * 16 + 2] = 0x0010;
+	VDP2_CRAM[BANK_Y * 16 + 1] = 0x03FF; VDP2_CRAM[BANK_G * 16 + 1] = 0x4A52;
+	{ extern void gm_vdp1_first(void); gm_vdp1_first(); }
+	cmd = (volatile uint16_t *)VDP1_VRAM + 48;
+	put_box(8, 16, 312, 230);
+	char b[48]; char *p = cat(b, "CART CHANGED - 4K BLOCKS "); hx(p, (uint32_t)bad, 4);
+	put_text(16, 24, b, BANK_Y);
+	put_text(16, 40, "ADDRESS  SUM      XOR", BANK_G);
+	for (int i = 0; i < n; i++) {
+		p = hx(b, ev[3 * i], 8); *p++ = ' '; p = hx(p, ev[3 * i + 1], 8); *p++ = ' '; hx(p, ev[3 * i + 2], 8);
+		put_text(16, 52 + 11 * i, b, BANK_W);
+	}
+	put_text(16, 216, "R-TYPE LEO V15 - PHOTOGRAPH THIS TOO", BANK_G);
 	cmd[0] = 0x8000;
 }

@@ -65,7 +65,27 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (5 Dec 2026, 17:30)
+## Pick up here (5 Dec 2026, 20:00)
+
+- docs/33: **V14 on the console**: an address error on the master (PC = a V33 IP), the cart's contents changed - what
+  changed them not known; 44-46 game frames a second; the title's faults. **The manuals read against the program**
+  (Sega's are in MicroNut99/Saturn_BootCamp, the owner's central Saturn repository; the Developer Tool Kit CD's FAQ is
+  an upload): six rules broken, set right in V15 - docs/33 section 2 is the list; **keep to it**: VDP2's cycle
+  registers for CPU access to split VRAM (`4567 FEEE / FFFF FEEE / 0123 FEEE / FFFF FEEE`), one writer a shared word
+  (through the cache) and the other CPU reading past the cache, the purge with the cache off, the SMPC's INTBACK from
+  V-BLANK-OUT, a read of the SCU after its mask is written. Game V15 (kit `work_claude\game_v15`, `GM_VER` 15): those;
+  the title's logo (satconv: PF2's rowscroll, PF2's group 2 by NBG1's per-character special priority); the master's
+  copies of the palette, a rowscroll table, the sprite RAM (`glue.c publish / commit`, `GM_PSNAP / GM_RSNAP / GM_SSNAP`
+  in WORK RAM-L's holes); `hot_v6.txt` (56 game frames a second in the console model, was 52); the cart's 4 KB sums and
+  the stop report's second page (`tools/game/fsum.py`); nothing writes the cart after the load.
+  **Check pictures with `tools/ymir/shots.sh` + `shotcmp.py` over many frames, not a few: about half of demo 1's are
+  not MAME's in the console model** (docs/33 section 4: the slave reads tiles and sprites after the vblank, the board
+  draws them as before it) - the next thing for the picture. And a new scene on the PC first: `capture.lua` with no
+  input + `m92ref M92_SAT=1` (the title was never in a window: its coin came at frame 600).
+  Waiting for the console: V15 - the stop or not (the report's two pages), the CREDITS page (SPEED, CART, K, N), the
+  title, a capture.
+- (17:30, before V15:)
+
 
 - docs/32: **V13 on the console** (the owner's capture): the demos at 46 game frames a second (title 60; the console
   model in Ymir 51 - the master is too slow in the busy scenes, and `M92 FRAMES` on the report is vblanks given, not the

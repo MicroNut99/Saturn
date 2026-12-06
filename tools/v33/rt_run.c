@@ -37,7 +37,13 @@ void v33_dispatch_note(uint16_t ps, uint16_t ip, int line);   /* (the PC checker
 #define V33_HBITS 15
 #endif
 #define HBITS V33_HBITS
+/* (V33_NO_BLK: a build with no blocks of their own - shgen.py's game build, every block in a function: no table of
+   them, 16 KB of RAM-H - docs/33) */
+#ifdef V33_NO_BLK
+static int16_t h_fn[1 << HBITS];
+#else
 static int16_t h_fn[1 << HBITS], h_blk[1 << HBITS];
+#endif
 /* (the resume entries - a block where a function goes on - can be many more than the functions: shgen.py's whole game
    has ~18,000. V33_HRES_AT: their table, 2^V33_HRES_BITS entries, at a fixed address - the Saturn's build: the cart) */
 #ifndef V33_HRES_BITS
@@ -52,11 +58,16 @@ static unsigned hash(uint32_t k) { return (k * 2654435761u) >> (32 - HBITS); }
 static unsigned hash_res(uint32_t k) { return (k * 2654435761u) >> (32 - V33_HRES_BITS); }
 void v33_tables(void)
 {
-	for (int i = 0; i < (1 << HBITS); i++) h_fn[i] = h_blk[i] = -1;
+	for (int i = 0; i < (1 << HBITS); i++) h_fn[i] = -1;
+#ifndef V33_NO_BLK
+	for (int i = 0; i < (1 << HBITS); i++) h_blk[i] = -1;
+#endif
 	for (int i = 0; i < (1 << V33_HRES_BITS); i++) h_res[i] = -1;
 	for (int i = 0; i < v33_n_res; i++) { unsigned h = hash_res((uint32_t)v33_res[i].ps << 16 | v33_res[i].ip); while (h_res[h] >= 0) h = (h + 1) & ((1 << V33_HRES_BITS) - 1); h_res[h] = (int16_t)i; }
 	for (int i = 0; i < v33_n_fn; i++) { unsigned h = hash((uint32_t)v33_fn[i].ps << 16 | v33_fn[i].ip); while (h_fn[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_fn[h] = (int16_t)i; }
+#ifndef V33_NO_BLK
 	for (int i = 0; i < v33_n_blk; i++) { unsigned h = hash((uint32_t)v33_blk[i].ps << 16 | v33_blk[i].ip); while (h_blk[h] >= 0) h = (h + 1) & ((1 << HBITS) - 1); h_blk[h] = (int16_t)i; }
+#endif
 }
 /* a subroutine that code outside the translation may call (xlat.py --open): its returns keep every flag */
 extern const uint32_t v33_open[];
@@ -82,9 +93,13 @@ static void (*find_res(uint16_t ps, uint16_t ip))(void)
 }
 static const struct v33_blk *find_blk(uint16_t ps, uint16_t ip)
 {
+#ifdef V33_NO_BLK
+	(void)ps; (void)ip; return 0;
+#else
 	unsigned h = hash((uint32_t)ps << 16 | ip);
 	while (h_blk[h] >= 0) { const struct v33_blk *b = &v33_blk[h_blk[h]]; if (b->ps == ps && b->ip == ip) return b; h = (h + 1) & ((1 << HBITS) - 1); }
 	return 0;
+#endif
 }
 
 /* MAME's nec_interrupt(): the flags, PS and IP pushed, IF and TF cleared, the vector's handler entered */

@@ -19,7 +19,7 @@ SB=${SH_BIN:-/opt/toolchains/sega/sh-elf/bin}
 [ -n "${VSITES:-}" ] && EXTRA="${EXTRA:-} -DGM_VGEN -DV33_VGEN" && export EXTRA
 # PSITES=<list>: the instructions that write the palette (rtwork/vsites/psites.txt): the colours sent only when written (docs/28)
 [ -n "${PSITES:-}" ] && EXTRA="${EXTRA:-} -DGM_PGEN" && export EXTRA
-F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DV33_HRES_BITS=15 -DV33_HRES_AT=0x25E20000 -I$V ${VSITES:+-DV33_VGEN}"
+F="-O2 -m2 -ffreestanding -DV33_SAT -DV33_NO_BLK -DV33_EPAGE -DV33_SS_CONST=0xe000 -DV33_HBITS=13 -DV33_HRES_BITS=15 -DV33_HRES_AT=0x25E20000 -I$V ${VSITES:+-DV33_VGEN}"
 # the translated program (the C part of its runtime and its tables to the cart: they are read when code is entered
 # from the dispatcher, seldom), MAME's core in C (the fallback: to the cart too)
 python3 $V/shgen.py "$2" $O/gen "$3" --idle 3000:078c,3000:070c --ss e000 --exit-dead ${5:+--hot $5} ${VSITES:+--vsites $VSITES} ${PSITES:+--psites $PSITES} ${OPEN:+--open $OPEN} > $O/shgen.log
@@ -35,5 +35,6 @@ $SB/sh-elf-objcopy --rename-section .rodata=.cold.tab,alloc,load,readonly,data,c
 $SB/sh-elf-objcopy --rename-section .text=.cold.nec --rename-section .rodata=.cold.necr,alloc,load,readonly,data,contents $O/g_nec.o
 $SB/sh-elf-ld -r $O/g_c.o $O/g_rc.o $O/g_run.o $O/g_nec.o $O/g_s.o $O/g_rs.o -o $O/gen_sat.o
 # the link script: Jo's, with the cart's section (.cold.*: the cold code, the resume entries, the tables, MAME's core)
-sed 's|^    /DISCARD/ :|    .cold 0x02400000 : { *(.cold.*) }\n    /DISCARD/ :|' $J/Compiler/COMMON/jo.linker > $O/game.linker
+# (docs/33: the master's stack 8 KB, not 16 - 0x060FDC00, main.c GM_STACK_LOW: RAM-H is the fast memory)
+sed -e 's|^    /DISCARD/ :|    .cold 0x02400000 : { *(.cold.*) }\n    /DISCARD/ :|' -e 's|0x060FBC00|0x060FDC00|g' $J/Compiler/COMMON/jo.linker > $O/game.linker
 cd $O && REAL_CONV=$J/Compiler/LINUX/bin/sh-none-elf-objcopy make LDFILE=$O/game.linker CONV="sh $O/conv.sh" JO_ENGINE_SRC_DIR=$J/jo_engine COMPILER_DIR=$J/Compiler V33_DIR=$V PIC_DIR=$P JO_GLOBAL_MEMORY_SIZE_FOR_MALLOC=${HEAP:-65536} ${TRACKS:+JO_CD_AUDIO_DIR=$TRACKS}

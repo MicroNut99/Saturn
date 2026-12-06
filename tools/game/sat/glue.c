@@ -62,7 +62,10 @@ volatile uint32_t gm_fallbacks;
 /* where each CPU is (the stop report, docs/22): the master 1 the program, 2 the fallback, 3 a wait loop, 4 an interrupt's
    vector, 5 the frame hook, 6 the save, 7 the menu; the last fallback's entry and its longest run */
 volatile uint32_t gm_where_m, gm_fb_from, gm_fb_long;
-#define WHERE(w) (*(volatile uint32_t *)((uint32_t)&gm_where_m | 0x20000000u) = (w))
+/* (docs/33: written through the cache - a write always goes on to the memory too, SH7604 manual 8.4.2 - so the master's
+   own reads of it, through the cache, are right as well. Written past the cache it left the cache's copy as it was,
+   8.4.3: the blank's handler could read an old value. The slave reads it past its cache.) */
+#define WHERE(w) (gm_where_m = (w))
 static int is_call(void)
 {
 	uint32_t a = ((uint32_t)v33.s[PS] << 4) + v33.ip;
@@ -137,10 +140,13 @@ volatile uint32_t gm_gate[8];
 #define GATE_N(k) ((void)0)
 #define GATE_AT() ((void)0)
 #endif
+void gm_commit(void);
+static uint8_t pub_pend, pub_rows;        /* (a frame's parts are in, its number not yet given: publish, commit) */
 static uint8_t in_vbl; static uint16_t vbl_sp;   /* (a vblank's handler is running: v33_irq_vector, docs/32) */
 void v33_idle(void)
 {
 	if (in_vbl) { in_vbl = 0; GATE_N(4); }       /* (the wait loops are the main program's: no handler runs) */
+	if (pub_pend) gm_commit();
 	{ uint16_t t = mfrt(); if (sp_in && gm_vbl >= GM_SPARE_FROM) gm_spare += (uint16_t)(t - sp_last); sp_last = t; sp_in = 1; }
 	WHERE(3);
 	if (v33.irq_pend) return;
@@ -151,6 +157,13 @@ void v33_idle(void)
 	if (vbl_due()) { board.pending = 0; v33.irq_pend = 1; }
 }
 /* the frame just ended goes to the slave: its video ports as each raster interrupt left them (m92m's parts) */
+/* (docs/33) A frame goes to the slave in two steps: its raster parts and ports as the frame that ended had them
+   (publish), then its number, with the copies of the palette, a rowscroll table and - the slave busy - the sprite RAM
+   (commit). Both at the vblank, before the game's handler runs. With GM_COMMIT_LATE the number is given when the
+   handler has ended - the handler writes the next picture's tiles, rowscroll table and palette and starts the sprite
+   DMA, and the slave reads the V33's memory while it does: tried, and in the console model 32 of 51 pictures of demo 1
+   were not MAME's, against 24 so. Neither is right: what MAME draws at a vblank is that frame's ports with the tiles
+   and the sprite buffer as the handler before left them - the slave would have to read them before the vblank. Open. */
 static void publish(void)
 {
 	uint32_t k = (gm_frame_no + 1) & 1;
@@ -162,7 +175,59 @@ static void publish(void)
 		for (int j = 0; j < 16; j++) f->seg[i].ports[j] = board.seg[i].ports[j];
 	}
 	f->nseg = n;
-	*(volatile uint32_t *)((uint32_t)&gm_frame_no | 0x20000000) = gm_frame_no + 1;
+	pub_rows = 0;
+	for (int L = 0; L < 2; L++) for (int i = 0; i < n; i++) if (board.seg[i].ports[12 + L] & 0x40) pub_rows |= (uint8_t)(1 << L);
+	pub_pend = 1;                               /* (the frame goes to the slave when the vblank's handler has ended: commit) */
+}
+static void commit(void)
+{
+	uint32_t k = (gm_frame_no + 1) & 1;
+	volatile struct gm_frame *f = (volatile struct gm_frame *)((uint32_t)&gm_frames[k] | 0x20000000);
+	pub_pend = 0;
+	/* (docs/33: the palette as this frame ends - a copy when a colour was written, and each 32nd frame for a writer the
+	   list of them lacks; two places in turn, the place's number 0 while it is written) */
+	{ static uint32_t ps_gen = 0xffffffffu, ps_seq; static uint8_t ps_idx, ps_n;
+#ifdef GM_PGEN
+	  if (gm_pgen != ps_gen || !(++ps_n & 31))
+#else
+	  (void)ps_n;                              /* (no list of the palette's writers in this build: every frame) */
+#endif
+	  {
+	    ps_gen = gm_pgen; ps_idx ^= 1; ps_seq++;
+	    volatile uint32_t *mark = (volatile uint32_t *)((GM_PSNAP + 0x1000u + 4u * ps_idx) | 0x20000000u);
+	    volatile uint32_t *d = (volatile uint32_t *)((GM_PSNAP + 0x800u * ps_idx) | 0x20000000u);
+	    const uint32_t *sp = (const uint32_t *)(v33_mem + 0xf8800);
+	    *mark = 0;
+	    for (int i = 0; i < 512; i += 4) { d[i] = sp[i]; d[i + 1] = sp[i + 1]; d[i + 2] = sp[i + 2]; d[i + 3] = sp[i + 3]; }
+	    *mark = ps_seq;
+	  }
+	  f->pal_seq = ps_seq; f->pal_idx = ps_idx; f->no = gm_frame_no + 1; }
+	/* (docs/33: a playfield with rowscroll - its control's bit 6, the title's logo - has its table copied too, 512 words,
+	   two places in turn: the slave read it as the master wrote the next frame's, the picture's lower lines a frame old.
+	   f->rs: bit L the table is there, bit 4 + L which of the two) */
+	{ static uint8_t rs_idx[2]; uint32_t rs = 0;
+	  for (int L = 0; L < 2; L++) {
+	    if (!(pub_rows >> L & 1)) continue;
+	    rs_idx[L] ^= 1; rs |= 1u << L | (uint32_t)rs_idx[L] << (4 + L);
+	    volatile uint32_t *d = (volatile uint32_t *)((GM_RSNAP + 0x400u * (2 * L + rs_idx[L])) | 0x20000000u);
+	    const uint32_t *sp = (const uint32_t *)(v33_mem + 0xdf400 + 0x400 * L);
+	    for (int i = 0; i < 256; i += 4) { d[i] = sp[i]; d[i + 1] = sp[i + 1]; d[i + 2] = sp[i + 2]; d[i + 3] = sp[i + 3]; }
+	  }
+	  f->rs = rs; }
+	/* (docs/33: the sprite RAM. The slave copies it as it takes a frame - right when it does so at once: the vblank's
+	   handler runs now, the main loop builds the next list after it. A slave still at the picture before takes this
+	   frame later, the builder at work: it kept its last copy, a frame old - the title's logo, a mask of sprites over
+	   PF2, a line apart from it while it moves. So when the slave is not waiting (its word: 1 or 5), the copy is made
+	   here, 2 KB, two places in turn. f->spr: bit 0 a copy, bit 1 which) */
+	{ static uint8_t ss_idx; uint32_t ws = *(volatile uint32_t *)((uint32_t)&gm_where_s | 0x20000000u), spr = 0;
+	  if (ws != 1 && ws != 5) {
+	    ss_idx ^= 1; spr = 1u | (uint32_t)ss_idx << 1;
+	    volatile uint32_t *d = (volatile uint32_t *)((GM_SSNAP + 0x800u * ss_idx) | 0x20000000u);
+	    const uint32_t *sp = (const uint32_t *)(v33_mem + 0xf8000);
+	    for (int i = 0; i < 512; i += 4) { d[i] = sp[i]; d[i + 1] = sp[i + 1]; d[i + 2] = sp[i + 2]; d[i + 3] = sp[i + 3]; }
+	  }
+	  f->spr = spr; }
+	gm_frame_no = gm_frame_no + 1;              /* (through the cache, as it is read here: see WHERE) */
 }
 /* (docs/32) An interrupt the board could not give is not given here either. On the M92 a vblank comes 16.7 ms after
    the one before: never while that one's handler runs (3000:0964 opens the interrupts with its first instruction and
@@ -176,7 +241,8 @@ static void publish(void)
    at the wait loop or with the next blank. */
 volatile uint32_t gm_logic;                   /* (the game's frames shown: below) */
 volatile uint32_t gm_irq_held;                /* (interrupts not given by this rule: the menu's CREDITS page) */
-void gm_irq_done(void) { if (in_vbl && (uint16_t)v33.w[SP] == vbl_sp) { in_vbl = 0; GATE_N(3); } }
+void gm_irq_done(void) { if (in_vbl && (uint16_t)v33.w[SP] == vbl_sp) { in_vbl = 0; GATE_N(3); if (pub_pend) commit(); } }
+void gm_commit(void) { if (pub_pend) commit(); }
 int v33_irq_vector(void)
 {
 	WHERE(4);
@@ -185,6 +251,7 @@ int v33_irq_vector(void)
 	if (in_vbl) {
 		if ((int16_t)((uint16_t)v33.w[SP] - vbl_sp) < 0) { gm_irq_held++; GATE_N(0); GATE_AT(); WHERE(1); return -1; }
 		in_vbl = 0; GATE_N(2);
+		if (pub_pend) commit();
 	}
 #endif
 	if (board.pending < 0) { if (!m92m_wait(&board)) board.pending = 0; }
@@ -192,7 +259,12 @@ int v33_irq_vector(void)
 	if (board.pending == 0 && !vbl_due()) { board.pending = -1; gm_irq_held++; GATE_N(1); WHERE(1); return -1; }
 #endif
 	if (board.pending == 0) {
+		if (pub_pend) commit();                    /* (a handler's end not seen: before the next frame's parts) */
 		if (board.frames) publish();
+#ifndef GM_COMMIT_LATE                          /* (docs/33: the frame given at the vblank, as up to V14 - at the handler's
+		                                              end, GM_COMMIT_LATE, more of the demo's pictures were not MAME's) */
+		if (pub_pend) commit();
+#endif
 		/* (docs/32: the game's own speed. The main loop adds one to the word at E0032 for each frame of the game it has
 		   made; the vblank's handler takes one off and shows that frame - or, with none ready, shows the last one again:
 		   the M92's slowdown. So a vblank given with a frame ready is a frame of the game shown: gm_logic counts them) */

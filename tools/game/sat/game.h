@@ -6,7 +6,7 @@
 
 /* a frame for the picture: the video ports (80h-9Fh) of each raster part, lines y0-y1 (MAME's lines 0-247) */
 struct gm_seg { int16_t y0, y1; uint16_t ports[16]; };
-struct gm_frame { int nseg; struct gm_seg seg[8]; };
+struct gm_frame { int nseg; struct gm_seg seg[8]; uint32_t pal_seq, pal_idx, no, rs, spr; };   /* (the palette's copy that goes with it: GM_PSNAP, docs/33) */
 extern volatile struct gm_frame gm_frames[2];      /* (the master writes gm_frames[gm_frame_no & 1], cache-through) */
 extern volatile uint32_t gm_frame_no;
 extern volatile uint32_t gm_vbl;                   /* the Saturn's VBLANK-INs (main.c) */
@@ -41,10 +41,18 @@ uint16_t gm_dsw(void);
 
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025BE000u
-/* satconv's hash table in the cart after the graphics; what each map name was made from (4 layers x 2 maps x 16 KB)
-   in the V33's memory where R-Type Leo has nothing: C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in
-   RAM-H) */
-#define GM_HT_KEY 0x027F8000u                      /* 8,192 x 4 (its cells: main.c, RAM-H - docs/22) */
+/* What each map name was made from (4 layers x 2 maps x 16 KB) in the V33's memory where R-Type Leo has nothing:
+   C0000-CFFFF (unused) and E0000-EFFFF (page E's copy - page E is in RAM-H). satconv's hash table's keys were in the
+   cart after the graphics (docs/22); docs/33: V14 on the console stopped with the cart's contents changed, and those
+   keys were the only thing written to the cart after the load - they are now in the V33's memory too, F0000-F7FFF
+   (nothing of the M92 there), and **nothing writes to the cart once the files are in it**. FB000-FEFFF: the cart's
+   sums by 4 KB (main.c gm_fine_set). */
+#define GM_G_END 0x027F8000u                       /* (G.BIN's room in the cart ends: pack_game.py CART) */
+#define GM_HT_KEY (GM_V33 + 0xF0000u)              /* 8,192 x 4 (its cells: main.c, RAM-H - docs/22) */
+#define GM_FSUM (GM_V33 + 0xFB000u)                /* up to 1,024 x 8 */
+#define GM_SSNAP (GM_V33 + 0xFD000u)               /* the sprite RAM as two frames ended, 2 x 2 KB (docs/33) */
+#define GM_RSNAP (GM_V33 + 0xFA000u)               /* the rowscroll tables as two frames ended: PF1's two, PF2's two, 1 KB each (docs/33) */
+#define GM_PSNAP (GM_V33 + 0xFE000u)               /* the palette as two frames ended, 2 x 2 KB, and at + 0x1000 each one's number (docs/33) */
 #define GM_G3_VRAM 0x25E30000u                     /* G3.BIN (packed sprites past the cart's room, up to 64 KB): VDP2 VRAM 0x30000 */
 #define GM_G2_VRAM 0x25E65000u                     /* G2.BIN (the sprites' bitmap, map, offsets): VDP2 VRAM 0x65000 */
 /* (the resume entries' hash table: VDP2 VRAM 0x20000-0x2FFFF, build.sh's V33_HRES_AT - free above the tile cells) */

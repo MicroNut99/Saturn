@@ -25,6 +25,7 @@
 struct sc_seg { int y0, y1; uint16_t ports[16]; };
 struct sc_in {
 	const uint16_t *vram, *pal, *sbuf;
+	const uint16_t *rs[2];             /* (PF1's, PF2's rowscroll table as the frame ended, 512 words - or 0: VRAM's own; docs/33) */
 	int sprite_list;
 	int nseg; struct sc_seg seg[8];
 	const uint8_t *tiles;           /* 65,536 tiles, 32 bytes each: 8 rows of 4 bytes, the left pixel the high nibble */
