@@ -66,7 +66,7 @@ sprites (with the VDP1 list), upload, in thousands of cycles; a frame is 447. Op
 console's own figures. PORTED BY and SND moved up a line for it.
 
 **What it will not do:** the once-a-second strip picture (docs/42) is shorter, not gone; the game itself (the master)
-is not faster (the room at 88 %, docs/39, is not explained); the volcano's stall is the same.
+is not faster (the room at 88 %, docs/39, is not explained); the Inner Caves stall is the same.
 
 Waiting for the console: the ruins' speed (a capture), the CREDITS page in the ruins (`PIC`, `SPEED`, `FB`), and the
 V23 points (the initials' keys, INVULNERABLE).
@@ -75,3 +75,10 @@ V23 points (the initials' keys, INVULNERABLE).
 
 - `-DSC_LPROF -DLPROF_FROM=<blank>` (satconv + main.c) and `pgrun.py`: the slave a picture by part, a layer's lines /
   names / purge and its rows needed / gone through / entries, the sprites' parts, the copy before.
+
+## 6. A name corrected
+
+The scene docs/39-42 call "the volcano" and "area 3's demo" is **the Inner Caves** (the owner, 6 Dec 23:06). The
+game's area byte (E21D7) reads 3 in that demo; the area the owner plays as Area 3 is Tropical Forest. The areas are
+named here by the game's title cards from now on.
+

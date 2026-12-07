@@ -67,6 +67,10 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 
 ## Pick up here (6 Dec 2026, 23:30)
 
+- **Names (the owner, 23:06): the scene of the stall - the attract mode's third demo, storm clouds, a lava floor, a
+  rock wall with machinery, the screen shaking - is THE INNER CAVES.** docs/39-42 call it "the volcano" or "area 3's
+  demo" (the game's area byte reads 3 there; the area the owner plays as Area 3 is Tropical Forest). Use the game's
+  names for areas - the title cards in his captures - not nicknames or the area byte.
 - docs/44: **V24** (kit `work_claude\game_v24`; built by Claude Opus 5.5 after the handoff). **Neither V23 nor V24 has
   been on the console.** The ruins: the slave's picture ~243 k -> ~132 k cycles in the model (lazy lines
   `SC_LAZY_LINES` in the makefile, rows picked first, the re-read row one layer's a picture, the master's sprite
@@ -129,7 +133,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
     **coverage `rtwork/sat/game2j`** (`COVER=`; bp.sh's default is still game2i - pass it). **`ghost` cannot see this
     class; `EXTRA=-DGM_FBLOG` + `pgrun.py` does. Test a start on two frames next to each other.**
   - Build: `COVER=/home/claude/rtwork/sat/game2j GAMECD=/home/claude/rtwork/gamecd10 sh bp.sh .../core_v1.txt <frames> <name>`.
-  Waiting for the console: the volcano demo, the keys, several starts, the CREDITS page (`Y`, `Z`, `FB`), the room's speed.
+  Waiting for the console: the Inner Caves demo, the keys, several starts, the CREDITS page (`Y`, `Z`, `FB`), the room's speed.
 - (15:30, V20:)
 
 
@@ -154,7 +158,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
     `GAMECD=/home/claude/rtwork/gamecd10`.**
   - **Read a capture with `tools/vid/odd.py` and `fps.py` first; hold a scene against MAME's (`scan.py`, `offmame.py`)
     before calling it a fault.** `tools/game/frz.lua`: where MAME's own picture stands still.
-  Waiting for the console: V20 - the scroll's smoothness, the room, the volcano's stall (expected still there), the
+  Waiting for the console: V20 - the scroll's smoothness, the room, the Inner Caves stall (expected still there), the
   CREDITS page (`S nnnn ms`, `M`'s second word).
 - (13:00, V19:)
 

@@ -39,7 +39,7 @@ first, then docs/40, 41, 42 and this. The owner's last word on the day: "You did
    = left, a tap of START finishes. The console is the first test.
 4. **What made the second ship above the screen (docs/41) is not found**; with the cheat's pokes gone it is gone on
    the console. If purple shots come back along the top line, it was not only the cheat.
-5. The volcano's stall (docs/40): sprite pictures now only in a pass over 3.5 frames old (docs/41) - on the console
+5. The Inner Caves stall (docs/40): sprite pictures now only in a pass over 3.5 frames old (docs/41) - on the console
    the ships should move again part-way through it; not seen there yet. The background still stands.
 6. From before: the room at 88 % (docs/39), the cart's blocks changing (counted, not repaired), other scenes with a
    form no play took (docs/40).
