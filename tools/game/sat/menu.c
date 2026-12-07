@@ -47,6 +47,10 @@ static const struct cheat cheats[] = {
 #define N_CHEAT 3
 #define GAME_STATE 0xE229Du
 #define CREDITS 0xE003Du                       /* (the game's credits: MAME, 0 before a coin, 1 after - docs/29) */
+#define AREA 0xE21D7u
+#define NE_PHASE 0xE3822u                      /* (state 5: 50h GAME OVER written, 60h the name's entry - MAME, docs/47) */
+#define NE_TAKEN 0xE3899u                      /* (the entry: pilot 1's letters taken, the third ends it) */                          /* (the area byte, docs/34) */
+static const uint8_t area_song[] = { 0x01, 0x02, 0x03, 0x04, 0x09, 0x0A };   /* (the song a player's game sends at each area byte's start: MAME, play_end.lua; the demos show bytes 1-5) */
 
 /* ---- the font: 5 x 7, our own */
 static const char fchars[] COLDD = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-.:/!()";
@@ -103,7 +107,13 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 }
 
 /* ---- the menu */
-enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_DIAG, M_CREDITS, M_N };
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_DIAG, M_MUSIC, M_CREDITS, M_N };
+/* (docs/47, the owner: "a simple CDDA audio player just for the built in music" - the disc's tracks 2-11, snd.c's
+   songs[] in that order; the titles the owner's soundtrack's, R-Type Leo 32X MD+FX docs/03) */
+#define N_SONG 10
+static const char *const song_name[N_SONG] = { "START DEMO", "PARADISE PLANET", "RED-HOT DESERT", "TROPICAL FOREST",
+	"FLOATING CONTINENT", "INSIDE OF RUINS", "CORE OF THE PLANET", "BOSS", "ENDING", "GAME OVER / NAME ENTRY" };
+static int pl_sel, pl_play = -1;            /* (the track chosen, the one playing; -1 none) */
 static const char *const lives_name[4] = { "3", "2", "4", "5" };
 static const char *const diff_name[4] = { "NORMAL", "EASY", "HARD", "VERY EASY" };
 COLD static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
@@ -175,13 +185,18 @@ COLD static void draw(int sel, int credits)
 			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
 			case M_DIAG: nm = "SCREEN DIAGS"; v = gm_opt[O_DIAG] ? "ON" : "OFF"; break;   /* (docs/45: the slave's figures over the picture) */
 			case M_CREDITS: nm = "CREDITS"; break;
+			case M_MUSIC: { static char tn[4]; nm = "MUSIC PLAYER"; tn[0] = (char)('0' + (pl_sel + 2) / 10); tn[1] = (char)('0' + (pl_sel + 2) % 10); tn[2] = 0; v = tn; break; }
 			default: nm = cheats[i - M_CHEAT].name; v = (gm_opt[O_CHEATS] >> (i - M_CHEAT)) & 1 ? "ON" : "OFF"; break;
 			}
 			char *p = cat(b, i == sel ? "> " : "  ");
 			line(p, nm, v);
-			put_text(40, 52 + i * 12, b, i == sel ? BANK_Y : BANK_W);
+			put_text(40, 52 + i * 11, b, i == sel ? BANK_Y : BANK_W);
 		}
-		put_text(40, 188, "LIVES ETC. FROM THE NEXT GAME", BANK_G);
+		if (sel == M_MUSIC) {                   /* (the track's title; A plays it, A again stops it) */
+			char *p = cat(b, pl_play == pl_sel ? "PLAYING " : "A - PLAY ");
+			cat(p, song_name[pl_sel]);
+			put_text(40, 188, b, pl_play == pl_sel ? BANK_Y : BANK_G);
+		} else put_text(40, 188, "LIVES ETC. FROM THE NEXT GAME", BANK_G);
 		put_text(40, 204, "PORTED BY MICRONUT99", BANK_Y);            /* (the owner, 5 Dec) */
 	}
 	cmd[0] = 0x8000;
@@ -241,6 +256,13 @@ COLD static void menu_run(void)
 		int d = PRESSED(K_RIGHT) || PRESSED(K_A) || PRESSED(K_C) ? 1 : PRESSED(K_LEFT) ? -1 : 0;
 		int go = PRESSED(K_A) || PRESSED(K_C) || PRESSED(K_START);
 		if (PRESSED(K_B)) break;                    /* (B: back to the game) */
+		if (sel == M_MUSIC && (d || go)) {        /* (left / right a track, A / C / START plays it or stops it) */
+			redraw = 1;
+			if (PRESSED(K_RIGHT)) pl_sel = (pl_sel + 1) % N_SONG;
+			else if (PRESSED(K_LEFT)) pl_sel = (pl_sel + N_SONG - 1) % N_SONG;
+			else if (go) { if (pl_play == pl_sel) { gm_snd_push(0xEF); pl_play = -1; } else { gm_snd_push((uint8_t)(0xE0 + pl_sel)); pl_play = pl_sel; } }
+			keys_was = keys; continue;
+		}
 		if (d || go) {
 			redraw = 1;
 			if (sel == M_RESUME && go) break;
@@ -263,7 +285,8 @@ COLD static void menu_run(void)
 	   blanks on, and in the blank. V18: one picture with the box in the game's colours, white, at every leave) */
 	for (int w = 0; w < 2; w++) { uint32_t v = *NCV(&gm_vbl); while (*NCV(&gm_vbl) == v) { } }
 	for (int b = 0; b < 3; b++) for (int i = 0; i < 16; i++) VDP2_CRAM[(BANK_G + b) * 16 + i] = keep[b * 16 + i];
-	gm_snd_push(0xFF);                          /* (the music's level back) */
+	gm_snd_push(0xFF);                          /* (the music's level back; after the player, the game's song again - snd.c) */
+	pl_play = -1;
 	int ch = 0; for (int i = 0; i < 8; i++) if (gm_opt[i] != was[i]) ch = 1;
 	if (ch) gm_save_options();
 	/* (B or RESUME still held: not a fire or start - gm_pad_frame leaves each out until it is let go. Up to V18 the
@@ -292,15 +315,23 @@ void gm_pad_frame(void)
 	   and a pilot is done. There: A, B or C a press of button 1 (four frames, whatever AUTOFIRE says; no start, no
 	   force), up with right and down with left, a tap of START button 1 again and again until the state is left - no
 	   coin. Both pads.) */
+	/* (docs/47, the owner: "The ABC buttons should make a selections and not end the letter selection process. The
+	   Start button ends the initial letter selection only." MAME, a game over with a score for the table: state 5 is
+	   GAME OVER being written (E3822 50h), then the entry (E3822 60h); E3899 is pilot 1's letters taken - and the third
+	   ends the entry, the board's own rule. So on pad 1: A / B / C take a letter only on the entry and only the first
+	   two (a press while GAME OVER is written, or the fire held from the play, took letters before); START takes the
+	   rest, one at a time, until three are taken. Pad 2 as before.) */
 	if (gm_save_ready() && gm_peek(GAME_STATE) == 5) {
 		static int b_send[2], fin[2]; static uint32_t was2;
 		uint32_t k2 = read_keys2(), kk[2] = { keys, k2 }, ww[2] = { keys_was, was2 };
+		int on = gm_peek(NE_PHASE) == 0x60, taken = gm_peek(NE_TAKEN);
 		for (int j = 0; j < 2; j++) {
 			uint32_t k = kk[j], w = ww[j]; int sh = 8 * j;
 			if (k & (K_RIGHT | K_UP)) p &= (uint16_t)~(0x01 << sh);
 			if (k & (K_LEFT | K_DOWN)) p &= (uint16_t)~(0x02 << sh);
-			if ((k & (K_A | K_B | K_C)) && !(w & (K_A | K_B | K_C))) { b_send[j] = 4; fin[j] = 0; }
+			if ((k & (K_A | K_B | K_C)) && !(w & (K_A | K_B | K_C)) && (j == 1 || (on && taken < 2 && !b_send[0]))) { b_send[j] = 4; fin[j] = 0; }
 			if (j == 1 && (k & K_START) && !(w & K_START)) fin[j] = 6 * 12;
+			if (j == 0 && (!on || taken >= 3)) fin[0] = 0;
 			if (fin[j]) { if (fin[j]-- % 12 >= 8) p &= (uint16_t)~(0x80 << sh); }
 			if (b_send[j]) { b_send[j]--; p &= (uint16_t)~(0x80 << sh); }
 		}
@@ -359,6 +390,17 @@ void gm_pad_frame(void)
 	if (!gm_save_ready()) return;
 	int st = gm_peek(GAME_STATE);
 	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
+	/* (docs/47, the owner: "music should also play with the demo sound". The board sends no song in its demos (MAME,
+	   24,000 frames, DEMO SOUNDS on: only 20h at each demo's end); with DEMO SOUNDS on, the area's song is started here
+	   while a demo plays (state 1, no player's game) - the song the game sends for that area byte in a player's game.
+	   Asked again if snd.c is not playing it half a second on (the game's own 20h ends it at the demo's end) */
+	{ static uint32_t since = 1000;
+	  if (st == 1 && !real_game && !gm_opt[O_NODEMO]) {
+		extern volatile uint32_t gm_snd_cur;
+		unsigned a = (unsigned)gm_peek(AREA);
+		uint8_t want = a < sizeof area_song ? area_song[a] : 0;
+		if (want && *NCV(&gm_snd_cur) != want && ++since >= 30) { gm_snd_push(want); since = 0; }
+	  } else since = 1000; }
 	/* (docs/41) INVULNERABLE. Up to V21 it was MiSTer's cheat: 60h into the ship's count of frames it cannot be hit
 	   (E286A) and 80h over the high byte of its flags (E27FD), each frame. That held the ship for good in the state it
 	   is in after a new ship comes - the white flash's - and wrote over six other flags: on the console a second ship

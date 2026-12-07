@@ -65,6 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 14:30)
+
+- docs/47: **V28** (kit `work_claude\game_v28`): music in the demos (`menu.c`, area byte -> song), OPTIONS' MUSIC PLAYER
+  (`snd.c` E0h + n / EFh / FFh), the initials (E3822 60h = the entry, E3899 = letters taken; the third ends it).
+- The owner's V27 capture of Inside of Ruins (13-29-50): U halved; the platforms stretch 49-56 pictures a second, the
+  layers 170-236 k. The model's profile of it is in docs/47 section 4 - the next work there.
+
 ## Pick up here (7 Dec 2026, 13:45)
 
 - docs/46 section 6: **V27** (kit `work_claude\game_v27`): palette by pieces, the block columns, SCREEN DIAGS `N Q V K`.

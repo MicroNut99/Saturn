@@ -77,6 +77,8 @@ static const struct song songs[] = {
 };
 #define LOOP_FROM (25 * 75)                 /* (the loop's start: 25 s into the track) */
 static const struct song *cur;              /* the song playing, 0 none */
+volatile uint32_t gm_snd_cur;               /* (its command, 0 none: menu.c's music in the demo, docs/47) */
+static const struct song *pl_keep; static int pl_on;   /* (the menu's player: the game's song to start again after it) */
 static int cd_played, cd_poll, cd_volume = 7, fade_at;
 static void cd_level(int lv)
 {
@@ -86,14 +88,14 @@ static void cd_level(int lv)
 static uint32_t loop_n(const struct song *s) { return (uint32_t)s->loop_cs * 3 / 4; }   /* (sectors: 0.75 a hundredth) */
 static void song_start(const struct song *s)
 {
-	cur = s; cd_played = 0; cd_poll = 0; fade_at = 0;
+	cur = s; cd_played = 0; cd_poll = 0; fade_at = 0; *NCV(&gm_snd_cur) = s->cmd;
 	if (cd_volume != 7) { cd_volume = 7; cd_level(7); }
 	if (s->mode == 2 && toc[s->track]) {
 		cd_pause();                                         /* (Jo's: any read stopped, the buffer emptied) */
 		cd_play_fad(toc[s->track], LOOP_FROM + loop_n(s), 0);
 	} else cd_tracks(s->track, s->track, s->mode ? 0x0f : 0);
 }
-static void song_stop(void) { if (cur) cd_pause(); cur = 0; fade_at = 0; }
+static void song_stop(void) { if (cur) cd_pause(); cur = 0; fade_at = 0; *NCV(&gm_snd_cur) = 0; }
 
 /* ---- the effects: SND.BIN's table, the samples in the SCSP's RAM from FX_BASE (the 68000's loop below it) */
 #define FX_BASE 0x1000
@@ -228,7 +230,15 @@ void gm_snd_service(void)
 		r++;
 		gm_snd_stat[0]++; gm_snd_stat[3] = c;
 		if (c == 0xFE) { cd_level(0); fx_stop_all(); continue; }      /* (the menu: paused - menu.c) */
-		if (c == 0xFF) { cd_level(cd_volume); continue; }
+		if (c == 0xFF) {                                              /* (the menu left: the game's song again if the player played) */
+			if (pl_on) { pl_on = 0; if (pl_keep && pl_keep->mode) song_start(pl_keep); else song_stop(); }
+			cd_level(cd_volume); continue; }
+		/* (docs/47: the menu's MUSIC PLAYER - E0h + n songs[n], EFh its stop; at the menu's level, the effects off) */
+		if (c >= 0xE0 && c <= 0xEF) {
+			if (!pl_on) { pl_on = 1; pl_keep = fade_at ? 0 : cur; }
+			if (c == 0xEF || c - 0xE0u >= sizeof songs / sizeof songs[0]) song_stop();
+			else { song_start(&songs[c - 0xE0]); cd_level(7); }
+			continue; }
 		if (c == 0x20) { song_stop(); fx_stop_all(); continue; }      /* (stop: the song and the effects - MAME) */
 		if (c == 0x21) { if (cur) fade_at = (int)*NCV(&gm_vbl); continue; }   /* (the song fades out over ~7 s) */
 		int k = -1;
