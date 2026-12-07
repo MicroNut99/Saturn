@@ -27,8 +27,8 @@ extern volatile uint32_t gm_stat[16];
 
 /* ---- the options (save.c keeps them) */
 /* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
-uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, 0, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
-enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_NOFLASH };
+uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, 1, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
+enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG };   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
 {
@@ -100,7 +100,7 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 }
 
 /* ---- the menu */
-enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_CREDITS, M_N };
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_DIAG, M_CREDITS, M_N };
 static const char *const lives_name[4] = { "3", "2", "4", "5" };
 static const char *const diff_name[4] = { "NORMAL", "EASY", "HARD", "VERY EASY" };
 COLD static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
@@ -158,7 +158,7 @@ COLD static void draw(int sel, int credits)
 		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
 		{ extern volatile uint32_t gm_cell_stat[6]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
 		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
-		{ extern volatile uint32_t gm_test; char *q = cat(b, "B - BACK   X - TEST "); *q++ = (char)('0' + (*NCV(&gm_test) & 3)); *q = 0; put_text(48, 204, b, BANK_G); }
+		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
 		for (int i = 0; i < M_N; i++) {
@@ -170,6 +170,7 @@ COLD static void draw(int sel, int credits)
 			case M_CONT: nm = "CONTINUE"; v = gm_opt[O_NOCONT] ? "OFF" : "ON"; break;
 			case M_DEMO: nm = "DEMO SOUNDS"; v = gm_opt[O_NODEMO] ? "OFF" : "ON"; break;
 			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
+			case M_DIAG: nm = "SCREEN DIAGS"; v = gm_opt[O_DIAG] ? "ON" : "OFF"; break;   /* (docs/45: the slave's figures over the picture) */
 			case M_CREDITS: nm = "CREDITS"; break;
 			default: nm = cheats[i - M_CHEAT].name; v = (gm_opt[O_CHEATS] >> (i - M_CHEAT)) & 1 ? "ON" : "OFF"; break;
 			}
@@ -229,8 +230,8 @@ COLD static void menu_run(void)
 		keys = read_keys();
 		if (credits) {
 			if (PRESSED(K_B | K_A | K_C | K_START)) { credits = 0; redraw = 1; }
-			/* (X: the next of the tests - main.c gm_test, docs/32; the lowest speed counted again from here) */
-			if (PRESSED(K_X)) { extern volatile uint32_t gm_test, gm_speed_min; *NCV(&gm_test) = (*NCV(&gm_test) + 1) & 3; gm_speed_min = 0; redraw = 1; }
+			/* (docs/45: X no longer sets the tests of main.c gm_test - V24 on the console: X pressed on this page left
+			   test 2, a picture every second frame, on in the ruins and the recording at 30 pictures a second) */
 			keys_was = keys; continue; }
 		if (PRESSED(K_UP)) { sel = (sel + M_N - 1) % M_N; redraw = 1; }
 		if (PRESSED(K_DOWN)) { sel = (sel + 1) % M_N; redraw = 1; }
@@ -248,6 +249,7 @@ COLD static void menu_run(void)
 			case M_CONT: gm_opt[O_NOCONT] ^= 1; break;
 			case M_DEMO: gm_opt[O_NODEMO] ^= 1; break;
 			case M_AUTO: gm_opt[O_AUTO] = !gm_opt[O_AUTO]; break;
+			case M_DIAG: gm_opt[O_DIAG] ^= 1; break;
 			default: if (sel >= M_CHEAT && sel < M_CHEAT + N_CHEAT) gm_opt[O_CHEATS] ^= (uint8_t)(1 << (sel - M_CHEAT)); break;
 			}
 		}
@@ -273,6 +275,11 @@ void gm_menu_init(void) { font_init(); }
 void gm_pad_frame(void)
 {
 	__jo_input_frame_start();
+#ifdef REPAIR_TEST                               /* (a test, docs/45: at blank REPAIR_TEST a bit of 16 longs of COLD.BIN in the cart changed, as the console's cart did - the pieces there must be repaired from the disc) */
+	{ extern volatile uint32_t gm_vbl; extern void gm_abus_lock(void), gm_abus_unlock(void); static int done; if (!done && *NCV(&gm_vbl) >= REPAIR_TEST) { done = 1; gm_abus_lock();
+	    for (uint32_t i = 0; i < 16; i++) *(volatile uint32_t *)(0x22400000u + 0x10000u * i + 0x804u) ^= 0x10u;
+	    gm_abus_unlock(); } }
+#endif
 	keys = read_keys();
 	if (key_hold) { key_hold &= keys; keys &= ~key_hold; }
 	uint16_t p = 0xffff, c = 0xffff;
@@ -405,7 +412,7 @@ COLD void gm_report(int who, const uint32_t *v, int n, const uint32_t *r, int nr
 		put_text(16, 36 + 8 * i, b, i >= 15 && v[15] ? BANK_Y : BANK_W);
 		if (i < nr) { p = cat(b, rn[i]); while (p - b < 4) *p++ = ' '; hx(p, r[i], 8); put_text(196, 36 + 8 * i, b, i < 15 ? BANK_G : BANK_W); }
 	}
-	put_text(16, 216, "R-TYPE LEO V19 - PHOTOGRAPH THIS", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V" GM_VER " - PHOTOGRAPH THIS", BANK_G);
 	cmd[0] = 0x8000;
 }
 /* the report's other page (docs/33): the cart's 4 KB blocks that are not as loaded - address, the sum's difference, the
@@ -425,6 +432,6 @@ COLD void gm_report2(int bad, const uint32_t *ev, int n)
 		p = hx(b, ev[3 * i], 8); *p++ = ' '; p = hx(p, ev[3 * i + 1], 8); *p++ = ' '; hx(p, ev[3 * i + 2], 8);
 		put_text(16, 52 + 11 * i, b, BANK_W);
 	}
-	put_text(16, 216, "R-TYPE LEO V19 - PHOTOGRAPH THIS TOO", BANK_G);
+	put_text(16, 216, "R-TYPE LEO V" GM_VER " - PHOTOGRAPH THIS TOO", BANK_G);
 	cmd[0] = 0x8000;
 }

@@ -11,6 +11,8 @@
      PG_LOCK / PG_UNLOCK   around every read of the store (the Saturn: the A-bus is one CPU's at a time)
      PG_REPAIR(off, n) the store's bytes are not as built after three reads: put them right (the Saturn: from the
                        CD), 0 if it could not
+     PG_DISC(off, d1, n1, d2, n2)  the store's bytes from where it was built (the Saturn: COLD.BIN on the CD) straight
+                       into RAM, n1 to d1 and the next n2 to d2, 1 if read - when the store's copy is wrong after its repair
      PG_FATAL(why, a)  no way on
      PG_HRES           the resume entries' hash, 2^PG_HRES_BITS int16 (the Saturn: VDP2 VRAM), else a static array */
 #include <stdint.h>
@@ -114,6 +116,18 @@ static void rd_piece(uint32_t id, uint32_t off, uint32_t n, uint32_t *d, uint32_
 		}
 		if (t < 2) { pg_stat.reread++; continue; }
 		if (t == 2) { pg_stat.repair++; if (PG_REPAIR(off, 16 + n)) continue; }
+#ifdef PG_DISC
+		/* (docs/45: the store still wrong after the repair - or the repair not read: the piece from the disc straight
+		   into RAM, three times at most. The console stopped here once (V24, a piece of the cart wrong after a repair)) */
+		for (int k = 0; k < 3; k++) {
+			pg_stat.disc++;
+			if (PG_DISC(off, h, 16, d, n) && h[0] >> 16 == id && h[1] == n) {
+				uint32_t s1 = 0, s2 = 0;
+				for (uint32_t i = 0; i < n >> 2; i++) { s1 += d[i]; s2 += s1; }
+				if (s1 == h[2] && s2 == h[3]) { *nrel = h[0] & 0xffffu; return; }
+			}
+		}
+#endif
 		PG_FATAL(1, off);
 	}
 }
@@ -253,6 +267,18 @@ static const uint32_t *res_block(uint32_t b)
 		if (s[0] == e[0] && s[1] == e[1]) break;
 		if (t < 2) { pg_stat.reread++; continue; }
 		if (t == 2) { pg_stat.repair++; if (PG_REPAIR(ro, 256)) continue; }
+#ifdef PG_DISC
+		{ int ok = 0;                       /* (docs/45: as a piece - the block from the disc into RAM) */
+		  for (int k = 0; k < 3 && !ok; k++) {
+			pg_stat.disc++;
+			if (PG_DISC(ro, rblk, 248, e, 8)) {
+				uint32_t s1 = 0, s2 = 0;
+				for (uint32_t i = 0; i < 62; i++) { s1 += rblk[i]; s2 += s1; }
+				ok = s1 == e[0] && s2 == e[1];
+			}
+		  }
+		  if (ok) break; }
+#endif
 		PG_FATAL(3, b);
 	}
 	rblk_no = (int32_t)b; pg_stat.rblocks++;

@@ -14,6 +14,8 @@ int gm_cart_repair(uint32_t off, uint32_t n);
 #define PG_REPAIR(off, n) gm_cart_repair(off, n)
 int gm_far_read(uint32_t off, uint32_t *hdr, uint32_t n, uint32_t *body);
 #define PG_FAR(off, h, n, d) gm_far_read(off, h, n, d)
+int gm_disc_read(uint32_t off, void *d1, uint32_t n1, void *d2, uint32_t n2);
+#define PG_DISC(off, d1, n1, d2, n2) gm_disc_read(off, d1, n1, d2, n2)   /* (docs/45: the store's bytes from COLD.BIN straight into RAM) */
 void gm_pg_fatal(uint32_t why, uint32_t a);
 #define PG_FATAL(why, a) gm_pg_fatal(why, a)
 #define PG_HRES ((int16_t *)0x25E20000)

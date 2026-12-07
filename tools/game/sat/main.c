@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "24"
+
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -222,7 +222,7 @@ static void vdp_init(void)
 	VDP2_REG(0x0C8) = 0; VDP2_REG(0x0CA) = 0; VDP2_REG(0x0CC) = 0x27F; VDP2_REG(0x0CE) = 239;
 	VDP2_REG(0x0D8) = (uint16_t)(0x8000 | (LWT0 >> 17)); VDP2_REG(0x0DA) = (uint16_t)((LWT0 >> 1) & 0xFFFE);
 	VDP2_REG(0x0DC) = (uint16_t)(0x8000 | (LWT1 >> 17)); VDP2_REG(0x0DE) = (uint16_t)((LWT1 >> 1) & 0xFFFE);
-	VDP2_REG(0x0E0) = 0; VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
+	VDP2_REG(0x0E0) = 0x0020;                 /* (docs/45: SPCLMD - a sprite pixel with bit 15 set is RGB: the diagnostics' text; the game's never set it) */ VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
 	VDP2_REG(0x0EA) = 0x0009; VDP2_REG(0x0EC) = 0; VDP2_REG(0x0EE) = 0;   /* (SFPRMD, special priority: NBG0 per character - PF1's group 2, docs/31 - NBG1 per dot) */
 	VDP2_REG(0x0F0) = 0x0502; VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;
 	VDP2_REG(0x0F8) = 0x0202; VDP2_REG(0x0FA) = 0x0204; VDP2_REG(0x0FC) = 0;
@@ -470,6 +470,54 @@ static void vdp2_rest(void)
 static volatile uint8_t vt_cur, vt_new;         /* (the list VDP1 is given; the other one holds a new picture) */
 volatile uint16_t *gm_vdp1_cur(void) { return (volatile uint16_t *)VDP1_VRAM + VT_AT(*(volatile uint8_t *)NC(&vt_cur)); }   /* (menu.c: its commands after that list's) */
 void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; *(volatile uint8_t *)NC(&vt_new) = 0; ((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(0); }   /* (the stop report: the first list) */
+/* ---- docs/45: SCREEN DIAGS (the options screen; on by default) - two lines over the picture's top left, the last
+   second's figures, so one recording of a played scene says where the time goes:
+     P  pictures shown          G  the game's frames (the master)      L S U  the slave a picture: layers, sprites
+     (with the VDP1 list), upload - thousands of cycles, a frame is 447   W  the slowest picture, all of it
+     F  V33 instructions on MAME's core (code the translation lacks)
+     X  the slave waiting for the master's next frame, C  the frame taken to the layers' start (the sprite copy),
+     B  waiting for the blank, O  the sound, the colours, a kept VDP2 part - thousands of cycles a picture: with L S U
+     they make up the whole second (447 x 60 / P a picture);  Z  uploads that ran past the blank
+   Drawn as VDP1 sprites in RGB (SPCLMD: bit 15 set) from a font made at the start from the menu's, on a black box. */
+#define DFONT_AT 0x71000                              /* (VDP1 VRAM: 46 characters of 8 x 8 RGB, 128 bytes each) */
+static uint32_t dg_ot;                                /* (the slave's time in the sound, the colours, a kept VDP2 part since the last picture: ticks) */
+static volatile uint32_t dg_val[16];                  /* (P G L S U W F, then X C B O Z: made by the slave each second) */
+static char dg_txt[2][40]; static uint8_t dg_len[2], dg_font;
+static void dg_font_make(void)
+{
+	/* (from the menu's 4-bit font at 0x70000 - its pens 1: the glyph - yellow; 0 transparent) */
+	for (int k = 0; k < 46; k++) {
+		const volatile uint8_t *f = VDP1_VRAM + 0x70000 + k * 32; volatile uint16_t *d = (volatile uint16_t *)(VDP1_VRAM + DFONT_AT + k * 128);
+		for (int i = 0; i < 32; i++) { uint8_t b = f[i]; d[2 * i] = (b >> 4) ? 0x83FFu : 0; d[2 * i + 1] = (b & 15) ? 0x83FFu : 0; }
+	}
+	dg_font = 1;
+}
+static int dg_idx(char c) { return c >= '0' && c <= '9' ? c - '0' + 1 : c >= 'A' && c <= 'Z' ? c - 'A' + 11 : 0; }
+static char *dg_num(char *p, uint32_t v) { char t[10]; int n = 0; if (v > 99999) v = 99999; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *p++ = t[--n]; return p; }
+static void dg_text(void)
+{
+	static const char nm[12] = { 'P', 'G', 'L', 'S', 'U', 'W', 'F', 'X', 'C', 'B', 'O', 'Z' };
+	for (int l = 0; l < 2; l++) {
+		char *p = dg_txt[l];
+		for (int i = l ? 7 : 0, e = l ? 12 : 7; i < e; i++) { if (p != dg_txt[l]) *p++ = ' '; *p++ = nm[i]; p = dg_num(p, dg_val[i]); }
+		dg_len[l] = (uint8_t)(p - dg_txt[l]);
+	}
+}
+static int dg_cmds(volatile uint16_t *c)            /* (the box and the characters: commands written from c on; their count) */
+{
+	extern uint8_t gm_opt[8];
+	if (!*(volatile uint8_t *)NC(&gm_opt[6])) return 0;
+	if (!dg_font) dg_font_make();
+	int n = 0, w = 8 * (dg_len[0] > dg_len[1] ? dg_len[0] : dg_len[1]) + 4;
+	c[0] = 0x0004; c[1] = 0; c[2] = 0x00C0; c[3] = 0x8000; c[4] = 0; c[5] = 0;
+	c[6] = 0; c[7] = 0; c[8] = (uint16_t)w; c[9] = 0; c[10] = (uint16_t)w; c[11] = 19; c[12] = 0; c[13] = 19; c += 16; n++;
+	for (int l = 0; l < 2; l++) for (int i = 0; i < dg_len[l]; i++) {
+		if (dg_txt[l][i] == ' ') continue;
+		c[0] = 0; c[1] = 0; c[2] = 0x00A8; c[3] = 0; c[4] = (uint16_t)((DFONT_AT + dg_idx(dg_txt[l][i]) * 128) >> 3); c[5] = 0x0108;
+		c[6] = (uint16_t)(2 + 8 * i); c[7] = (uint16_t)(1 + 9 * l); c += 16; n++;
+	}
+	return n;
+}
 static void vdp1_list(void)
 {
 	struct sc_out *o = &SC;
@@ -488,6 +536,7 @@ static void vdp1_list(void)
 		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
 	}
 	if (n > cmax[t]) cmax[t] = n;
+	{ int k = dg_cmds(c); if (k) { c += 16 * k; if (cmax[t] > n) cmax[t] = n; } }   /* (docs/45: the slots after n no longer hold a sprite's words) */
 	c[0] = 0x8000;
 	vt_new = 1;
 }
@@ -707,7 +756,7 @@ uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 |
 static int gm_g3_len, gm_g4_len;                 /* (G4.BIN: the cells' sums, after G3.BIN's bytes in VDP2 VRAM - docs/39) */
 volatile uint32_t gm_pavg[3];
 #ifdef SC_LPROF
-volatile uint32_t gm_lprof[42] __attribute__((used));
+volatile uint32_t gm_lprof[62] __attribute__((used));
 volatile uint32_t gm_larea[24] __attribute__((used)), gm_ltl[320] __attribute__((used)); volatile uint8_t gm_ltl_ar[160] __attribute__((used));
 #endif
 volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
@@ -859,7 +908,7 @@ static void slave_main(void)
 	for (;;) {
 		QUIET();
 		SWHERE(5);
-		gm_snd_service();                                     /* (the sound board's commands: snd.c) */
+		{ uint16_t to = frt(); gm_snd_service(); dg_ot += (uint16_t)(frt() - to); }   /* (the sound board's commands: snd.c) */
 		SWHERE(1);
 		uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
 		/* the master stood 3 s (no frame while the blanks go on, or no blank in 3 s of the slave's own clock): the report */
@@ -871,10 +920,11 @@ static void slave_main(void)
 		  if (f > 600 && !menu && v_t > 55000u && v_t < 3u * 223000u) revive();
 		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; int nb = v_t > 3u * 223000u; if (nb) v_t = 0; report(0, nb ? 2 : 1); } }
 		/* (the last picture's VDP2 part, when no new picture comes with the next blank: written here, in that blank - docs/31) */
-		if (pv_on && *(volatile uint32_t *)NC(&gm_vbl) != pv_vbl && (VDP2_TVSTAT & 8)) { SWHERE(4); pv_write(); vdp2_rest(); SWHERE(1); }
+		if (pv_on && *(volatile uint32_t *)NC(&gm_vbl) != pv_vbl && (VDP2_TVSTAT & 8)) { uint16_t to = frt(); SWHERE(4); pv_write(); vdp2_rest(); SWHERE(1); dg_ot += (uint16_t)(frt() - to); }
 		/* (and the colours, each blank the slave is not at a picture: the frame after the one shown may have ended since) */
-		{ static uint32_t pal_vbl; uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); if (vb != pal_vbl && (VDP2_TVSTAT & 8)) { pal_vbl = vb; pal_apply(); } }
+		{ static uint32_t pal_vbl; uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); if (vb != pal_vbl && (VDP2_TVSTAT & 8)) { uint16_t to = frt(); pal_vbl = vb; pal_apply(); dg_ot += (uint16_t)(frt() - to); } }
 		if (f == done) continue;
+		uint16_t tgot = frt();                                /* (docs/45: the frame taken - SCREEN DIAGS' X before it, C after) */
 		if (done && f - done > 1) { volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); ch[16] += f - done - 1; }
 		done = f; up_frame = f;
 		if ((*(volatile uint32_t *)NC(&gm_test) & 2) && (f & 1)) { *(volatile uint32_t *)NC(&gm_stat[0]) = f; continue; }   /* (the test: every second frame) */
@@ -924,23 +974,50 @@ static void slave_main(void)
 		SWHERE(4);
 		upload();
 		uint16_t t3 = frt();
+		int dg_late = !(VDP2_TVSTAT & 8);                     /* (the upload ended outside the blank) */
 #ifdef SPRPROF
 		gm_sprprof[11] += (uint16_t)(up_t[1] - up_t[0]); gm_sprprof[12] += (uint16_t)(up_t[2] - up_t[1]); gm_sprprof[13] += (uint16_t)(up_t[3] - up_t[2]); gm_sprprof[14] += (uint16_t)(t3 - up_t[3]);
 #endif
 		/* (docs/43: the slave's time a picture on the console, by part - the layers, the sprites, the upload - a mean of
 		   the last 64 pictures in thousands of cycles (a frame is 447): the CREDITS page's PIC line, opened in the scene) */
+		{ /* (docs/45: the second's figures for SCREEN DIAGS) */
+		  static uint32_t s_n, s_l, s_s, s_u, s_w, s_v, s_f0, s_g0, s_x, s_c, s_b, s_o, s_z; static uint16_t t3p;
+		  uint32_t tl = (uint16_t)(sc_prof[4] - sc_prof[0]), ts = (uint16_t)(t1 - sc_prof[4]), tu = (uint16_t)(t3 - t2), tw = (uint16_t)(t1 - tsp) + tu;
+		  s_n++; s_l += tl; s_s += ts; s_u += tu; if (tw > s_w) s_w = tw;
+		  /* (X: from the last upload's end to this frame taken, less O - waiting for the master's frame; C: the frame
+		     taken to the layers' start - the purge, the ports, the sprite copy; B: waiting for the blank; O: the sound,
+		     the colours, a kept VDP2 part between pictures; Z: uploads that ended outside the blank) */
+		  { uint32_t x = (uint16_t)(tgot - t3p), o = dg_ot; dg_ot = 0; s_x += x > o ? x - o : 0; s_o += o; }
+		  s_c += (uint16_t)(sc_prof[0] - tgot); s_b += (uint16_t)(t2 - t1); s_z += (uint32_t)dg_late; t3p = t3;
+		  uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl);
+		  if (vb - s_v >= 60) {
+			uint32_t g = *(volatile uint32_t *)NC(&gm_frame_no), f = *(volatile uint32_t *)NC(&gm_fallbacks);
+			dg_val[0] = s_n * 60 / (vb - s_v); dg_val[1] = (g - s_g0) * 60 / (vb - s_v);
+			dg_val[2] = s_l * 128 / s_n / 1000; dg_val[3] = s_s * 128 / s_n / 1000; dg_val[4] = s_u * 128 / s_n / 1000; dg_val[5] = s_w * 128 / 1000;
+			dg_val[6] = f - s_f0;
+			dg_val[7] = s_x * 128 / s_n / 1000; dg_val[8] = s_c * 128 / s_n / 1000; dg_val[9] = s_b * 128 / s_n / 1000; dg_val[10] = s_o * 128 / s_n / 1000; dg_val[11] = s_z;
+			dg_text();
+			s_v = vb; s_g0 = g; s_f0 = f; s_n = s_l = s_s = s_u = s_w = s_x = s_c = s_b = s_o = s_z = 0;
+		  } }
 		{ static uint32_t pa[3], pn; extern volatile uint32_t gm_pavg[3];
 		  pa[0] += (uint16_t)(sc_prof[4] - sc_prof[0]); pa[1] += (uint16_t)(t1 - sc_prof[4]); pa[2] += (uint16_t)(t3 - t2);
 		  if (++pn == 64) { volatile uint32_t *g = (volatile uint32_t *)NC(gm_pavg); for (int i = 0; i < 3; i++) { g[i] = pa[i] * 2 / 1000; pa[i] = 0; } pn = 0; } }   /* (ticks of 128 cycles, 64 pictures: x 128 / 64 / 1000) */
 #ifdef SC_LPROF                                  /* (a test, docs/44: satconv's phases from LPROF_FROM on; pgrun.py) */
-		{ extern uint32_t sc_lprof[4][4], sc_lprof2[4][4]; if (*(volatile uint32_t *)NC(&gm_vbl) < LPROF_FROM) for (int i = 0; i < 16; i++) (&sc_lprof[0][0])[i] = (&sc_lprof2[0][0])[i] = 0;
+		{ extern uint32_t sc_lprof[4][4], sc_lprof2[4][4], sc_lprof3[4][4]; if (*(volatile uint32_t *)NC(&gm_vbl) < LPROF_FROM) for (int i = 0; i < 16; i++) (&sc_lprof[0][0])[i] = (&sc_lprof2[0][0])[i] = (&sc_lprof3[0][0])[i] = 0;
 		  else { gm_lprof[0]++; gm_lprof[1] += (uint16_t)(t1 - t0); gm_lprof[2] += (uint16_t)(t3 - t2); gm_lprof[3] += (uint16_t)(sc_prof[4] - sc_prof[0]);
-		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp); }
-		  for (int i = 0; i < 16; i++) { gm_lprof[4 + i] = (&sc_lprof[0][0])[i]; gm_lprof[20 + i] = (&sc_lprof2[0][0])[i]; } }
+		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp);
+#ifdef SC_DBGN
+		         for (int i = 0; i < 4; i++) gm_lprof[58 + i] += SC.dbgt[i];
+#endif
+		       }
+#if defined(SC_DBGN) && !defined(SLOWLOG)
+		  for (int i = 0; i < 4; i++) SC.dbgt[i] = 0;
+#endif
+		  for (int i = 0; i < 16; i++) { gm_lprof[4 + i] = (&sc_lprof[0][0])[i]; gm_lprof[20 + i] = (&sc_lprof2[0][0])[i]; gm_lprof[42 + i] = (&sc_lprof3[0][0])[i]; } }
 		{ /* (docs/45: the whole slave cycle a picture - the copy, the conversion, the upload's wait not counted - by the
 		     game's area byte and by 600 blanks; pgrun.py) */
 		  extern uint8_t v33_e[]; uint32_t tk = (uint16_t)(t1 - tsp) + (uint16_t)(t3 - t2);
-		  uint32_t ar = *(volatile uint8_t *)NC(&v33_e[(0xE21D7 - V33_HWLO) ^ 1]) & 7, st = *(volatile uint8_t *)NC(&v33_e[(0xE229D - V33_HWLO) ^ 1]);
+		  uint32_t ar = *(volatile uint8_t *)NC(&v33_e[(0xE21D7 - 0xE0000u) ^ 1]) & 7, st = *(volatile uint8_t *)NC(&v33_e[(0xE229D - 0xE0000u) ^ 1]);
 		  if (st == 1) { gm_larea[ar * 3]++; gm_larea[ar * 3 + 1] += tk; if (tk * 128 > 447000u) gm_larea[ar * 3 + 2]++; }
 		  uint32_t b = *(volatile uint32_t *)NC(&gm_vbl) / 600; if (b < 160) { gm_ltl[2 * b]++; gm_ltl[2 * b + 1] += tk; gm_ltl_ar[b] = (uint8_t)(ar | (st == 1 ? 0x10 : 0)); } }
 #endif

@@ -65,6 +65,20 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 00:30)
+
+- **The owner's level: Area 5, INSIDE OF RUINS** (the area byte reads 4) - the stone platforms and blue flames, the
+  worm, the octagon room; his captures `2026-12-06_19-45-23.mp4`, `20-07-37.mp4` (V22, ~1:00 the worst), `23-47-40.mp4`
+  (V24). **Played, not a demo: never call his play a demo, and work from his captures first.** (The 23:30 note below
+  calls the third demo's volcano scene THE INNER CAVES; the owner has since named only Area 5 - do not use that name
+  without his word.)
+- docs/45: **V25** (kit `work_claude\game_v25`). V24's 30-a-second platforms were the CREDITS page's X - TEST 2 left on
+  (X does nothing now). The stop at the area's end: a cart piece wrong after its repair - `PG_DISC` reads it from the
+  disc into RAM now. **The cart's contents change during play on his console (CREDITS `CART`)**. SCREEN DIAGS: two
+  lines, `X C B O` with `L S U` make the slave's whole second. **Waiting for: Area 5 played with the diags on and the
+  menu not opened** - then cut the part that is long (model: NBG1's 92 changed flame entries a picture, docs/45 section 2).
+- The container's disk: the owner allowed deleting his uploads older than 6 Dec (done 7 Dec; 4.9 GB free).
+
 ## Pick up here (6 Dec 2026, 23:30)
 
 - **Names (the owner, 23:06): the scene of the stall - the attract mode's third demo, storm clouds, a lava floor, a

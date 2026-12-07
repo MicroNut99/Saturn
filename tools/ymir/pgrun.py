@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof', '_gm_larea', '_gm_ltl', '_gm_ltl_ar'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_disc_reads', '_gm_repair_bad', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof', '_gm_larea', '_gm_ltl', '_gm_ltl_ar'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -28,7 +28,7 @@ if hist:
     print('KB of pieces loaded in each:', ' '.join('%d' % B('_gm_load_hist', i) for i in range(len(hist))))
     print('the cache gone through:', ' '.join('%d' % B('_gm_gc_hist', i) for i in range(len(hist))))
 names = 'loads bytes soft gc dropped moved pins ticks reread repair rblocks high size pinned far'.split()
-print('pg: ' + '  '.join('%s %d' % (a, W('_pg_stat', i)) for i, a in enumerate(names)) + '  repairs %d  far reads %d' % (W('_gm_repairs'), W('_gm_far_reads')))
+print('pg: ' + '  '.join('%s %d' % (a, W('_pg_stat', i)) for i, a in enumerate(names)) + '  repairs %d  far reads %d' % (W('_gm_repairs'), W('_gm_far_reads')) + ('  repairs bad %d  read from the disc into RAM %d' % (W('_gm_repair_bad'), W('_gm_disc_reads')) if '_gm_disc_reads' in sym else ''))
 if '_gm_cell_stat' in sym: print('cells: pictures with no tile cell %d, no sprite cell %d; rows of unseen names let go %d; most new tile cells in a picture %d; fallback %d, longest %d; frames with cheats poked %d' % (W('_gm_cell_stat', 0), W('_gm_cell_stat', 1), W('_gm_cell_stat', 2), W('_gm_cell_stat', 3), W('_gm_fallbacks'), W('_gm_fb_long'), W('_gm_cheat_n')))
 if '_gm_cell_stat' in sym and sym['_gm_cell_stat'][1] >= 24: print('rows changed with no write counted (vbad) %d; reads of a cell\'s source made again %d, cells from a source not its sum\'s %d' % (W('_gm_cell_stat', 4), W('_gm_cell_stat', 5) >> 16, W('_gm_cell_stat', 5) & 0xffff))
 if '_gm_conv_hist' in sym: print('the slave: pictures by the conversion\'s time, steps of 32,768 cycles (a frame is ~13.6): ' + ' '.join(str(W('_gm_conv_hist', i)) for i in range(16)) + '; frames with no picture taken %d; the longest %d k cycles; convert %d k cycles a picture, upload %d k' % (W('_gm_conv_hist', 16), W('_gm_conv_hist', 17) // 1000, g(5) * 128 // max(1, g(1)) // 1000, g(15) * 128 // max(1, g(1)) // 1000))
@@ -39,8 +39,11 @@ if '_gm_fbl' in sym:      # (EXTRA=-DGM_FBLOG: where the fallback was entered - 
 if '_gm_lprof' in sym:    # (EXTRA="-DSC_LPROF -DLPROF_FROM=n": the slave's time a picture by part from blank n, cycles a picture)
     n = max(W('_gm_lprof', 0), 1); L = lambda i: W('_gm_lprof', i) * 128 // n
     print('slave a picture from LPROF_FROM (%d pictures): all %d k (convert to the list), upload %d k, layers %d k' % (n, L(1) // 1000, L(2) // 1000, L(3) // 1000))
+    for l in range(4): print('  NBG%d changed entries %.1f a picture, new tile cells %.1f, %d k making them (to the next entry)' % (l, W('_gm_lprof', 42 + 4 * l) / n, W('_gm_lprof', 43 + 4 * l) / n, L(44 + 4 * l) // 1000))
     print('  before it (the sprite copy and the rest): %d k' % (L(40) // 1000))
     print('  sprites: the list %d k, cells and commands %d k, VDP1 list and the rest %d k; commands %d' % (L(36) // 1000, L(37) // 1000, L(38) // 1000, L(39)))
+    if (sym['_gm_lprof'][1] >= 62 * 4) and any(W('_gm_lprof', 58 + i) for i in range(4)):
+        print('  a changed name (SC_DBGN, all layers): the old let go %d k, the cell found %d k, the name word %d k, put %d k' % tuple(L(58 + i) // 1000 for i in (0, 1, 3, 2)))
     for l in range(4): print('  NBG%d: lines %d k, names %d k, purge %d k; rows needed %.1f, gone through %.1f, entries %.1f, in those rows %d k' % (l, L(4 + 4 * l) // 1000, L(5 + 4 * l) // 1000, L(6 + 4 * l) // 1000, W('_gm_lprof', 20 + 4 * l) / n, W('_gm_lprof', 21 + 4 * l) / n, W('_gm_lprof', 22 + 4 * l) / n, L(23 + 4 * l) // 1000))
 if '_gm_larea' in sym:    # (docs/45: the slave's whole cycle a picture by the game's area byte, in play; and by 600 blanks)
     for a in range(8):

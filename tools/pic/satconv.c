@@ -404,6 +404,7 @@ static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
    turn (every row, in the picture after one that found no cell); a row let go is made again when it is next shown. */
 #ifdef SC_LPROF                        /* (a test, docs/44: a layer's time by phase - the lines, the names, the purge; summed) */
 uint32_t sc_lprof[4][4];
+uint32_t sc_lprof3[4][4];              /* (docs/45: entries changed, new tile cells, ticks making changed entries' names) */
 uint32_t sc_lprof2[4][4];              /* (rows needed, rows gone through, entries gone through, ticks in those rows) */
 #define LPR_SKIP do { } while (0)
 #define LPT(k) do { uint32_t t_ = sc_prof_clock(); sc_lprof[nbg][k] += (uint16_t)(t_ - lp_t); lp_t = t_; } while (0)
@@ -507,6 +508,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	   ~3 k cycles each in the console model. A missed write is found within 256 pictures, not 64) */
 	static uint8_t vrr_a[4]; int vrr = -1;
 	if ((vrr_pic & 3) == nbg) vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);
+#ifdef SC_LPROF
+	uint32_t lc_t = 0, lc_n = 0; int lc_on = 0;
+#endif
 	LPT(0);
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
 	for (int m = 0; m < SC_MAPS; m++) {
@@ -648,6 +652,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			b1 = sc_prof_clock();
 #endif
 			for (int i = ng >= 0 ? 0 : pi0, ie = ng >= 0 ? ng : pi1, c = (c0 + pi0) & 63; i < ie; i++, c = (c + 1) & 63) {
+#ifdef SC_LPROF
+				if (lc_on) { sc_lprof3[nbg][1] += (uint32_t)(o->tnew - lc_n); sc_lprof3[nbg][2] += (uint16_t)(sc_prof_clock() - lc_t); lc_on = 0; }
+#endif
 				if (ng >= 0) c = gl[i];
 				uint32_t key = SC_PAIR(row + 2 * c);   /* code << 16 | attribute */
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
@@ -667,6 +674,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					o->dbg[3]++;
 #endif
 					SC_YIELD(nbg);            /* (docs/40: the caller's look at the clock, before a name is made again) */
+#ifdef SC_LPROF
+					sc_lprof3[nbg][0]++; lc_t = sc_prof_clock(); lc_n = o->tnew; lc_on = 1;
+#endif
 					srow[c] = key; pclean[nbg][m][r] = 0xff;
 #ifdef SC_DBGN
 					uint32_t n0 = sc_prof_clock();

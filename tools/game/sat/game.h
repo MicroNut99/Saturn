@@ -39,6 +39,7 @@ void gm_menu_init(void);
 void gm_pad_frame(void);
 uint16_t gm_dsw(void);
 
+#define GM_VER "25"                                /* (the loading screen, the stop report) */
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025A8000u                        /* (V18: 120 KB down - the store is 200 KB smaller, the ending's sprites are in the pack: docs/37) */
 /* What each map name was made from (4 layers x 2 maps x 16 KB) in the V33's memory where R-Type Leo has nothing:

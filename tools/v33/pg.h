@@ -2,7 +2,7 @@
 #ifndef PG_H
 #define PG_H
 #include <stdint.h>
-struct pg_stat { uint32_t loads, bytes, soft, gc, dropped, moved, pins, ticks, reread, repair, rblocks, high, size, pinned, far; uint16_t far_id[32]; };   /* (far_id: the last far pieces read, a ring) */
+struct pg_stat { uint32_t loads, bytes, soft, gc, dropped, moved, pins, ticks, reread, repair, rblocks, high, size, pinned, far; uint16_t far_id[32]; uint32_t disc; };   /* (far_id: the last far pieces read, a ring; disc: pieces and blocks read from the disc into RAM, docs/45) */
 extern struct pg_stat pg_stat;
 extern uint32_t pg_stack_top;                 /* the top of the stack that runs the translated code */
 void pg_init(uint32_t cache_lo, uint32_t cache_hi);

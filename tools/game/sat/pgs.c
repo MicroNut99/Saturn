@@ -24,7 +24,7 @@ void gm_abus_unlock(void) { *(volatile uint8_t *)NC(&abus) = 0; }
 
 volatile uint32_t gm_cd_hold;                   /* 1: the master reads the disc - the slave leaves the CD block alone (snd.c) */
 volatile uint32_t gm_cd_ack;                    /* the slave has seen it */
-volatile uint32_t gm_repairs, gm_repair_bad, gm_far_reads;
+volatile uint32_t gm_repairs, gm_repair_bad, gm_far_reads, gm_disc_reads, gm_disc_bad;
 /* a file's bytes from the disc while the game runs: n1 bytes at off to d1, the next n2 to d2 (0: none) */
 static int disc_read(const char *name, uint32_t off, uint32_t n1, void *d1, uint32_t n2, void *d2)
 {
@@ -44,8 +44,22 @@ static int disc_read(const char *name, uint32_t off, uint32_t n1, void *d1, uint
 	gm_where_m = was;
 	return ok;
 }
+/* (docs/45) a piece or a block of the resume table from COLD.BIN on the disc straight into RAM - the cart's copy still
+   wrong after its repair: V24 stopped on the console there (a piece of the cart wrong after a repair). The lines of
+   d1's place are thrown away after, as gm_far_read's */
+int gm_disc_read(uint32_t off, void *d1, uint32_t n1, void *d2, uint32_t n2)
+{
+	int ok = disc_read("COLD.BIN", off, n1, d1, n2, d2);
+	for (uint32_t a = (uint32_t)d1 & 0x1ffffff0u, e = ((uint32_t)d1 & 0x1fffffffu) + n1; a < e; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
+	if (n2) for (uint32_t a = (uint32_t)d2 & 0x1ffffff0u, e = ((uint32_t)d2 & 0x1fffffffu) + n2; a < e; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
+	gm_disc_reads++; if (!ok) gm_disc_bad++;
+	return ok;
+}
 int gm_cart_repair(uint32_t off, uint32_t n)
 {
+#ifdef REPAIR_TEST_NOFIX                         /* (a test, docs/45: the repair said done and nothing written - the pieces from the disc into RAM) */
+	gm_repairs++; (void)n; (void)off; return 1;
+#endif
 	int ok = disc_read("COLD.BIN", off, n, (void *)NC(0x02400000u + off), 0, 0);
 	/* (the master's cache may hold lines of the old bytes - pg.c's first read of a piece goes through it: thrown away) */
 	for (uint32_t c = (0x02400000u + off) & ~15u, e = 0x02400000u + off + n; c < e; c += 16) *(volatile uint32_t *)(0x40000000u | c) = 0;
