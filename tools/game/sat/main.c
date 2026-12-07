@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "21"
+#define GM_VER "22"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -342,8 +342,14 @@ static volatile uint8_t pv_on; static uint32_t pv_vbl;
    the colours for the picture shown from that blank on - frame pal_for - are frame pal_for + 1's copy: whole, of one
    moment, and the one MAME uses. Not there yet (the game a frame late): the colours stay, and the next blank asks again. */
 static uint32_t up_frame, pv_frame, pal_for, ps_seq_done;   /* (the frame being made, the kept part's, the one shown) */ static uint8_t pal_dirty = 1; static volatile uint8_t ps_stop;
+static uint16_t back_want, back_now; static uint32_t back_at;
+static void back_tick(void)
+{
+	if (back_want != back_now && *(volatile uint32_t *)NC(&gm_vbl) - back_at >= 20) { *(volatile uint16_t *)(VDP2_VRAM + BACKC) = back_want; back_now = back_want; }
+}
 static void pal_apply(void)
 {
+	back_tick();
 	if (*(volatile uint8_t *)NC(&ps_stop)) return;          /* (the stop report's own colours stand) */
 #ifndef PAL_LAG
 #define PAL_LAG 1
@@ -367,6 +373,14 @@ static void pal_apply(void)
 	   last of them after the blank's end. Now only the colours that changed are written (cram_sh: what the colour RAM
 	   holds), and none outside the blank - its last two lines kept clear; what is left is written in the next one) */
 	static uint32_t cram_sh[512];
+	{ uint16_t b = (uint16_t)(pal[0] >> 16) & 0x7fff;
+	  if (b != back_want) {
+		uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); int lit = 0;
+		if (pal_dirty != 1) for (int i = 0; i < 512; i++) if (cram_sh[i] & 0x7fff7fffu) lit++;   /* (only out of a screen faded to black: under 16 colours lit) */
+		back_at = (b != 0 && back_now == 0 && lit < 16) ? vb : vb - 20; back_want = b;
+	  }
+	  back_tick();
+	  if (back_want != back_now) return; }     /* (and the other colours wait with it: the new scene's colours on the old scene's names were the rest of the flash) */
 	if (pal_dirty == 1) { for (int i = 0; i < 512; i++) cram_sh[i] = 0xffffffffu; pal_dirty = 2; }
 	int whole = 1, nw = 0;
 	for (int i = 0; i < 512; i++) {
@@ -375,7 +389,10 @@ static void pal_apply(void)
 		if (!(nw++ & 3)) { uint16_t st = VDP2_TVSTAT; unsigned ln = (VDP2_VCNT >> 1) & 0x1ffu; if (!(st & 8) || ln >= 261) { whole = 0; break; } }   /* (TVSTAT read: the counters latched; VCNT bits 9-1: the line) */
 		VDP2_CRAM[2 * i] = (uint16_t)(w >> 16); VDP2_CRAM[2 * i + 1] = (uint16_t)w; cram_sh[i] = w;
 	}
-	*(volatile uint16_t *)(VDP2_VRAM + BACKC) = (uint16_t)(pal[0] >> 16) & 0x7fff;
+	/* (docs/41: the back screen's colour, the M92's colour 0. As BEST PILOTS gives way to the title the game sets it grey
+	   a frame before the title's black layer covers it: one grey frame on the board (MAME's 3836), two on the console,
+	   the layers coming a picture later - the owner: "an annoying set of flashes". A colour that comes after black
+	   is shown when it has stood 20 blanks: back_tick) */
 	if (whole && *mark == seq) { ps_seq_done = seq; pal_dirty = 0; }   /* (written over meanwhile - the master two frames on: again at the next blank) */
 }
 int gm_pv_on(void) { return *(volatile uint8_t *)NC(&pv_on); }   /* (menu.c: its colours go in after the kept part is written) */
@@ -718,6 +735,9 @@ static void take_sprites(const volatile struct gm_frame *fr, uint32_t nc)
    So the sprites move every frame over the layers of the picture before, and the layers follow whole when their pass
    ends. A pass with one blank in it (a late picture, 30 a second) is as it was: sprites a frame ahead of their layers
    at every second picture would shake against the ground. */
+#ifndef GM_YIELD_T
+#define GM_YIELD_T 12300u                       /* (the slave's timer: 3,515 a frame) */
+#endif
 static uint32_t y_vbl, y_f, y_blanks, y_made, y_t; static uint16_t y_last; static uint8_t y_own, y_want;
 volatile uint32_t gm_ysp[4];                    /* (sprite pictures made in a pass, shown; blanks found too late; passes with any) */
 void gm_snd_service(void);
@@ -736,7 +756,12 @@ void gm_yield(int nbg)
 		/* (the pass's own time: over a frame and a half, or most of a frame with the first two layers not done. A pass
 		   that began late in a frame - the game late with its frame - sees a blank early: not a long pass) */
 		{ uint16_t t = frt(); y_t += (uint16_t)(t - y_last); y_last = t; }
-		y_want = y_t > 5270u || (y_t > 2800u && nbg <= 1);
+		/* (docs/41: V21 asked at a frame and a half, or most of a frame at NBG0 / NBG1. On the console area 2's demo
+		   makes a picture in about two frames all through: its sprites - the stone blocks - went a frame ahead of
+		   their layers at every second picture and shook against the ground. Only a pass over three and a half
+		   frames old now: a whole screen's names, not a slow scene) */
+		(void)nbg;
+		y_want = y_t > GM_YIELD_T;
 	}
 	if (!y_want) return;
 	/* (the game's frame comes some time into the blank - the master gives it when its program takes the vblank: asked
