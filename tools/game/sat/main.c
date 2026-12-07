@@ -547,10 +547,11 @@ static void vdp1_list(void)
 	const struct sc_cmd *k0 = o->cmds + (o->ncmd - n);   /* (more than a list holds: the M92's first sprites - drawn last, in front - kept) */
 	for (int i = 0; i < n; i++, c += 16) {
 		const struct sc_cmd *k = &k0[i];
-		c[0] = (uint16_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0));
-		if (i >= cmax[t]) { c[1] = 0; c[2] = 0x0080; c[5] = 0x0210; }
+		/* (docs/48: words 0-1 and 6-7 as longs - four writes a command into VDP1 VRAM, was five; word 1, the link, is 0) */
+		*(volatile uint32_t *)c = (uint32_t)((k->flip & 1 ? 0x10 : 0) | (k->flip & 2 ? 0x20 : 0)) << 16;
+		if (i >= cmax[t]) { c[2] = 0x0080; c[5] = 0x0210; }
 		c[3] = k->colr; c[4] = (uint16_t)((SCELL + k->cell * 128) >> 3);
-		c[6] = (uint16_t)k->x; c[7] = (uint16_t)k->y;
+		*(volatile uint32_t *)(c + 6) = (uint32_t)(uint16_t)k->x << 16 | (uint16_t)k->y;
 	}
 	if (n > cmax[t]) cmax[t] = n;
 	{ int k = dg_cmds(c); if (k) { c += 16 * k; if (cmax[t] > n) cmax[t] = n; } }   /* (docs/45: the slots after n no longer hold a sprite's words) */

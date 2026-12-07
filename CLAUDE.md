@@ -65,6 +65,12 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 15:40)
+
+- docs/48: the platforms stretch's PF2 changes are an animated strip (columns 23-25 of every row, a new tile each
+  frame) - no memo helps; nothing large left in satconv. Two ways on (the strip at 30 a second when the slave is behind,
+  or the sprite list on the master) are the owner's choice. The repository is V28 + sprite commands as longs (no kit).
+
 ## Pick up here (7 Dec 2026, 14:30)
 
 - docs/47: **V28** (kit `work_claude\game_v28`): music in the demos (`menu.c`, area byte -> song), OPTIONS' MUSIC PLAYER
