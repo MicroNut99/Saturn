@@ -65,7 +65,26 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 15:30)
+## Pick up here (6 Dec 2026, 17:00)
+
+- docs/40: **V21** (kit `work_claude\game_v21`, `GM_VER` 21; the owner: "fix this stall please", "Start should add coins
+  and A B or C start"). **Not on the console yet.**
+  - **The stall** (area 3's demo + 423) is PF1 and PF2 taking each other's map: 3,567 names, 415 tiles, 2.4 M cycles
+    in the model; cheaper names did not shorten it (four tries, docs/40 section 1). **`gm_yield`** (`main.c`;
+    satconv's `SC_YIELD`, `sc_layers` / `sc_sprites`): at each blank of a long layers' pass the newest frame's sprites
+    are shown, the kept VDP2 part, the colours and the sound commands done. Model: the whole picture stands 1 frame,
+    the layers 7 (the console: maybe 10-14 - the screen's shake pauses). The names' lists are 4,096 (VDP1 VRAM
+    0x60000), a long one written registers first, 48 names a layer in turn. CREDITS: `Y` sprite pictures shown, `Z`
+    blanks found late.
+  - **START tapped = a coin; A / B / C = the start** (`menu.c`).
+  - **A scene can have a form no play ran: the launch scene's, on every other start frame with the buttons let go**
+    (V18-V20: a quarter speed for 7 s in the model). `pg.c` keeps a resume answer of "none"; `plays/play_odd.lua`,
+    **coverage `rtwork/sat/game2j`** (`COVER=`; bp.sh's default is still game2i - pass it). **`ghost` cannot see this
+    class; `EXTRA=-DGM_FBLOG` + `pgrun.py` does. Test a start on two frames next to each other.**
+  - Build: `COVER=/home/claude/rtwork/sat/game2j GAMECD=/home/claude/rtwork/gamecd10 sh bp.sh .../core_v1.txt <frames> <name>`.
+  Waiting for the console: the volcano demo, the keys, several starts, the CREDITS page (`Y`, `Z`, `FB`), the room's speed.
+- (15:30, V20:)
+
 
 - docs/39: **V18 on the console, nine captures** (the owner: "slow downs and glitches ... always the same spot", "the
   glitching in room ... is new", "Remove the toggle and make the arcade setting the default", "continue your fps work").

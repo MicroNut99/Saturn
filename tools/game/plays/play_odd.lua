@@ -6,6 +6,7 @@ local ports = manager.machine.ioport.ports
 local function field(p, n) return ports[p] and ports[p].fields[n] end
 local two = os.getenv("ODD_2P") == "1"
 local START = tonumber(os.getenv("ODD_START") or "645")
+local QUIET = os.getenv("ODD_QUIET") == "1"   -- (no button, no direction to 700 frames past the start: the launch scene as a player leaves it)
 local coin, coin2 = field(":COINS_DSW3", "Coin 1"), field(":COINS_DSW3", "Coin 2")
 local start = field(":COINS_DSW3", two and "2 Players Start" or "1 Player Start")
 local f = {}
@@ -17,7 +18,7 @@ _G.f_play = emu.add_machine_frame_notifier(function()
   set(coin, (fr >= 600 and fr < 606) and 1 or 0); set(coin2, (two and fr >= 620 and fr < 626) and 1 or 0)
   set(start, (fr >= START and fr < START + 6) and 1 or 0)
   for i, pl in ipairs({"P1", "P2"}) do
-    if i == 1 or two then
+    if (i == 1 or two) and not (QUIET and fr < START + 700) then
       local g = fr + (i - 1) * 90
       set(f[pl]["Button 1"], (g % 8 < 4) and 1 or 0); set(f[pl]["Button 2"], (g % 600 < 120) and 1 or 0)
       local ph = (g // 180) % 4
