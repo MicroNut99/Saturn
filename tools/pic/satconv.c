@@ -49,49 +49,56 @@ enum { V_FULL = 0, V_LOW = 1, V_HIGH = 2, V_NONE = 3 };   /* a tile's cell: all 
 
 /* the caches' table: a tile's (code << 2 | variant) or a sprite's (0x80000000 | code) -> its cell; open addressing,
    a cell's key kept beside it to remove it. 8,192 places for at most 4,096 + 2,048 cells */
-#define HT 8192
+#define HT 16384
 #define SKEY(code) (0x80000000u | (uint32_t)(code))
 /* (the tables' places: the caller's, sc_tables(), else arrays here - the Saturn's build puts them in spare memory) */
 #ifndef SC_NO_OWN_TABLES
-static uint32_t ht_key_a[HT]; static uint16_t ht_cell_a[HT];
+static uint16_t ht_cell_a[HT];
 #else
-#define ht_key_a 0
 #define ht_cell_a 0
 #endif
-static uint32_t *ht_key = ht_key_a; static uint16_t *ht_cell = ht_cell_a;
-void sc_tables(uint32_t *key, uint16_t *cell)
+/* (docs/40) The table holds cells only - a tile's cell, a sprite's with bit 15, 0xFFFF none; a place's key is its
+   cell's (tkey / skey, with the program). 16,384 places for at most 6,143 keys. Up to V20: 8,192 places, their keys
+   beside them (in the low work RAM on the Saturn) - three quarters full, and a key taken out went through the run of
+   places after it, a hash each: 700-850 cycles a new tile in the model. */
+static uint16_t *ht_cell = ht_cell_a;
+void sc_tables(uint16_t *cell)
 {
-	ht_key = key ? key : ht_key_a; ht_cell = cell ? cell : ht_cell_a;
+	ht_cell = cell ? cell : ht_cell_a;
 }
-static unsigned hsh(uint32_t k) { return (k * 2654435761u) >> 19; }
-static int ht_find(uint32_t k)
+static unsigned hsh(uint32_t k) { return (k * 2654435761u) >> 18; }
+#define HT_NONE 0xffffu
+#define HT_KEY(o, v) (((v) & 0x8000u) ? SKEY((o)->skey[(v) & 0x7fffu]) : (o)->tkey[v])
+static int ht_find(const struct sc_out *o, uint32_t k)
 {
-	unsigned h = hsh(k);
-	while (ht_key[h] != 0xffffffffu) { if (ht_key[h] == k) return ht_cell[h]; h = (h + 1) & (HT - 1); }
+	unsigned h = hsh(k), v;
+	while ((v = ht_cell[h]) != HT_NONE) { if (HT_KEY(o, v) == k) return (int)(v & 0x7fffu); h = (h + 1) & (HT - 1); }
 	return -1;
 }
 static void ht_put(uint32_t k, int cell)
 {
 	unsigned h = hsh(k);
-	while (ht_key[h] != 0xffffffffu) h = (h + 1) & (HT - 1);
-	ht_key[h] = k; ht_cell[h] = (uint16_t)cell;
+	while (ht_cell[h] != HT_NONE) h = (h + 1) & (HT - 1);
+	ht_cell[h] = (uint16_t)((unsigned)cell | ((k & 0x80000000u) ? 0x8000u : 0));
 }
-static void ht_del(uint32_t k)
+/* (the key's cell still holds the key: called before the cell is given its new one) */
+static void ht_del(const struct sc_out *o, uint32_t k)
 {
-	unsigned h = hsh(k);
-	while (ht_key[h] != k) { if (ht_key[h] == 0xffffffffu) return; h = (h + 1) & (HT - 1); }
+	unsigned h = hsh(k), v;
+	for (;;) { v = ht_cell[h]; if (v == HT_NONE) return; if (HT_KEY(o, v) == k) break; h = (h + 1) & (HT - 1); }
 	/* (backward-shift deletion: the entries after it that belong before it move up) */
 	unsigned j = h;
 	for (;;) {
-		ht_key[h] = 0xffffffffu;
+		ht_cell[h] = HT_NONE;
 		for (;;) {
 			j = (j + 1) & (HT - 1);
-			if (ht_key[j] == 0xffffffffu) return;
-			unsigned i = hsh(ht_key[j]);
+			v = ht_cell[j];
+			if (v == HT_NONE) return;
+			unsigned i = hsh(HT_KEY(o, v));
 			if ((h <= j) ? (h < i && i <= j) : (h < i || i <= j)) continue;
 			break;
 		}
-		ht_key[h] = ht_key[j]; ht_cell[h] = ht_cell[j]; h = j;
+		ht_cell[h] = (uint16_t)v; h = j;
 	}
 }
 /* (a code's rank in an RTG2 bitmap: -1 if the pack has it not) */
@@ -113,11 +120,11 @@ static unsigned tvict = 1;
 #endif
 static uint32_t tm_key[SC_TMEMO]; static uint16_t tm_cell[SC_TMEMO];
 #define TM_AT(k) (((k) ^ (k) >> 10) & (SC_TMEMO - 1))
-static int tfind(uint32_t k)
+static int tfind(const struct sc_out *o, uint32_t k)
 {
 	unsigned i = TM_AT(k);
 	if (tm_key[i] == k) return tm_cell[i];
-	int c = ht_find(k);
+	int c = ht_find(o, k);
 	if (c >= 0) { tm_key[i] = k; tm_cell[i] = (uint16_t)c; }
 	return c;
 }
@@ -126,6 +133,13 @@ static int refmode;               /* (the layers keep src[]: tuse[] is a cell's 
 /* (SC_NAME_PUT, docs/33: the caller puts a picture's names into VRAM later than its cells - with the picture's registers,
    a frame on. A cell no name uses any more is then still on the screen for two pictures: not taken for a new tile
    until they have passed - a bit a cell for each of the last two pictures) */
+#ifdef SC_YIELD_TEST                        /* (a PC test, docs/40: a sprite picture every 37th call from the layers' part) */
+#define SC_YIELD(n) do { static int yn_; if (++yn_ % 37 == 0) sc_sprites(o, in, yn_ & 1); } while (0)
+#elif defined(SC_YIELD)                     /* (docs/40: sc_layers) */
+void SC_YIELD(int nbg);
+#else
+#define SC_YIELD(n)
+#endif
 #ifdef SC_NAME_PUT
 void SC_NAME_PUT(uint32_t *p, uint32_t v);
 static uint32_t quar[2][SC_TCELLS / 32]; static int quar_i;
@@ -152,18 +166,34 @@ static int purge_all;            /* (the picture before found no cell: every uns
    entry of it is written: a row whose turn comes and that is as it was then is not gone through again. Going through
    a row is 256 bytes of the low work RAM: 18,000 cycles a picture for the eight rows, a tenth of the conversion.) */
 static uint8_t pclean[4][SC_MAPS][64];
+/* (docs/40) The unseen entries are let go only when the cells are wanted: the tile cells some name holds counted
+   (tused) - over half of them: the rows no line shows and the maps no part uses; over five eighths: a shown row's
+   entries outside its columns too. V18-V20 let them go always, a row a picture: where the game jumps its scroll back
+   over tiles it has shown (area 3's demo, 423 frames in: both playfields 174 pixels, the picture the same) every
+   name and 417 cells were made again - the picture stood 8-12 frames on the console. */
+static int tused;
+#ifndef SC_PURGE_ROWS
+#define SC_PURGE_ROWS (SC_TCELLS / 2)
+#define SC_PURGE_COLS (SC_TCELLS * 5 / 8)
+#endif
 static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
 	uint32_t k = (uint32_t)code << 2 | (uint32_t)var;
-	int c = tfind(k);
-	if (c >= 0) { if (refmode) o->tuse[c]++; else o->tuse[c] = o->frame; return c; }
+	int c = tfind(o, k);
+	if (c >= 0) { if (refmode) { if (!o->tuse[c]++) tused++; } else o->tuse[c] = o->frame; return c; }
 	if (tfull_at == o->frame) { o->tmiss_full++; return -1; }
+#ifdef SC_DBGT
+	uint32_t dt0 = sc_prof_clock();
+#endif
 	/* a cell not used this frame - or, counting references, used by no name (cell 0: blank, kept) */
 	int tries = 0;
 	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; tfull_at = o->frame; return -1; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
-	if (o->tkey[c] != 0xffffffffu) { uint32_t ok = o->tkey[c]; ht_del(ok); if (tm_key[TM_AT(ok)] == ok) tm_key[TM_AT(ok)] = 0xffffffffu; }
+	if (o->tkey[c] != 0xffffffffu) { uint32_t ok = o->tkey[c]; ht_del(o, ok); if (tm_key[TM_AT(ok)] == ok) tm_key[TM_AT(ok)] = 0xffffffffu; }
+#ifdef SC_DBGT
+	uint32_t dt1 = sc_prof_clock();
+#endif
 	static const uint32_t blankw[32];
 	const uint8_t *const blank = (const uint8_t *)blankw;
 	const uint8_t *src; int r = -1;
@@ -197,6 +227,9 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	  src = (const uint8_t *)raw; }
 	SC_BUS_UNLOCK();
 #endif
+#ifdef SC_DBGT
+	uint32_t dt2 = sc_prof_clock();
+#endif
 	/* (the variants by longs: a pen is a nibble - its high bit in m, every bit of a front pen's nibble in m * 15) */
 	uint32_t tw[8];
 	{ const uint32_t *sw = (const uint32_t *)src;      /* (the packs are 4-byte aligned) */
@@ -213,7 +246,14 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 		o->wrerr++;
 	}
 #endif
+#ifdef SC_DBGT
+	uint32_t dt3 = sc_prof_clock();
+#endif
 	o->tkey[c] = k; o->tuse[c] = refmode ? 1 : o->frame; ht_put(k, c); o->tnew++;
+#ifdef SC_DBGT
+	{ uint32_t dt4 = sc_prof_clock(); o->dbgt[0] += (uint16_t)(dt1 - dt0); o->dbgt[1] += (uint16_t)(dt2 - dt1); o->dbgt[2] += (uint16_t)(dt3 - dt2); o->dbgt[3] += (uint16_t)(dt4 - dt3); }
+#endif
+	if (refmode) tused++;
 	tm_key[TM_AT(k)] = k; tm_cell[TM_AT(k)] = (uint16_t)c;
 	return c;
 }
@@ -240,17 +280,19 @@ static void spr_unpack(const uint32_t *z, uint32_t *out)
 		z += (n + 3) >> 2;
 	}
 }
+/* (docs/40: the sprites' own picture count - a sprite picture can be made while a layer pass runs, sc_sprites) */
+static uint16_t sfr = 1;
 __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
 {
-	int c = ht_find(SKEY(code));
-	if (c >= 0) { o->suse[c] = o->frame; return c; }
-	if (sfull_at == o->frame) { o->smiss_full++; return -1; }
+	int c = ht_find(o, SKEY(code));
+	if (c >= 0) { o->suse[c] = sfr; return c; }
+	if (sfull_at == sfr) { o->smiss_full++; return -1; }
 	int tries = 0;
 	/* (docs/33: not a cell of this picture's nor of the one before - VDP1 is still drawing that one from its list while
 	   this one is converted: a cell taken from it showed the new sprite's graphics in the old sprite's place for a frame) */
-	while (o->suse[svict] == o->frame || (o->suse[svict] && o->suse[svict] == (uint16_t)(o->frame - 1))) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; sfull_at = o->frame; return -1; } }
+	while (o->suse[svict] == sfr || (o->suse[svict] && o->suse[svict] == (uint16_t)(sfr - 1))) { svict = (svict + 1) % SC_SCELLS; if (++tries >= SC_SCELLS) { o->smiss_full++; sfull_at = sfr; return -1; } }
 	c = (int)svict; svict = (svict + 1) % SC_SCELLS;
-	if (o->skey[c] != 0xffffffffu) ht_del(SKEY(o->skey[c]));
+	if (o->skey[c] != 0xffffffffu) ht_del(o, SKEY(o->skey[c]));
 	static const uint32_t blank[32];
 	long zoff = -1; int sk = -1;
 	SC_BUS_LOCK();
@@ -296,7 +338,7 @@ __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_
 	  }
 #endif
 	}
-	o->skey[c] = (uint32_t)code; o->suse[c] = o->frame; ht_put(SKEY(code), c); o->snew++;
+	o->skey[c] = (uint32_t)code; o->suse[c] = sfr; ht_put(SKEY(code), c); o->snew++;
 	return c;
 }
 
@@ -311,14 +353,15 @@ void sc_init(struct sc_out *o)
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) if (o->nbg[n].src[m]) for (int i = 0; i < 64 * 64; i++) o->nbg[n].src[m][i] = 0xffffffffu;
 	/* (the blank cell 0) */
 	if (tc) for (int i = 0; i < 8; i++) ((volatile uint32_t *)tc)[i] = 0;
-	for (int i = 0; i < HT; i++) ht_key[i] = 0xffffffffu;
+	for (int i = 0; i < HT; i++) ht_cell[i] = HT_NONE;
 	for (int i = 0; i < SC_TMEMO; i++) tm_key[i] = 0xffffffffu;
+	tused = 0;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
 	tvict = 1; svict = 0; tfull_at = sfull_at = 0; purge_all = 0;
 	sc_set(pclean, 0xff, sizeof pclean);
 	for (int i = 0; i < SC_MEMO; i++) memo_code[i] = 0xffff;
-	o->frame = 1;
+	o->frame = 1; sfr = 1;
 }
 
 /* which NBG shows which playfield, and how a tile's priority group picks its cell there.
@@ -350,7 +393,7 @@ static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
 	uint16_t oa = (uint16_t)old;
 	if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
 	int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
-	if (ov != V_NONE) { int oc = tfind((uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) SC_QUAR_SET(oc); } }
+	if (ov != V_NONE) { int oc = tfind(o, (uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) { tused--; SC_QUAR_SET(oc); } } }
 }
 /* (docs/37) The entries a picture does not show - a row no line shows, the columns outside the 41 its lines start at,
    a map no part uses - kept their cells for as long as the game left them alone: over a few minutes every one of the
@@ -362,11 +405,28 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	int L = nbg_pf[nbg];
 	ly->prio = (uint8_t)(nbg == 2 ? P_BASE + 2 : P_BASE);
 	ly->special = (uint8_t)(nbg == 1 ? 2 : nbg == 0 ? 1 : 0); ly->opaque = nbg == 3;
-	ly->nmap = 0;
+	/* (docs/40) A map keeps the base it holds. Up to V20 the maps were given out anew each picture, in the order the
+	   picture's parts named their bases: a part more or less, or two parts the other way round, and a base's names
+	   were all made again in the other map - area 3's demo, 423 frames in: PF1's 2,460 names for nothing, the picture
+	   still for 8-12 frames on the console. The bases this picture shows first; one that has no map takes a map
+	   that never held a base, else one this picture does not show. */
+	uint8_t lv[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) lv[m] = 0;
+	{ uint8_t want[4] = { 0, 0, 0, 0 };
+	  for (int s = 0; s < in->nseg; s++) { uint16_t mc = in->seg[s].ports[12 + L]; if (!(mc & 0x10)) want[mc & 3] = 1; }
+	  for (int m = 0; m < SC_MAPS; m++) if (ly->bound[m] && want[ly->base[m]]) { lv[m] = 1; want[ly->base[m]] = 0; }
+	  for (int b = 0; b < 4; b++) if (want[b]) {
+		int m;
+		for (m = 0; m < SC_MAPS; m++) if (!ly->bound[m]) break;
+		if (m == SC_MAPS) for (m = 0; m < SC_MAPS; m++) if (!lv[m]) break;
+		if (m == SC_MAPS) continue;                    /* (more bases than maps: the part is left out below, warn 2) */
+		ly->base[m] = (uint8_t)b; ly->bound[m] = 1; lv[m] = 1;
+	  } }
+	ly->nmap = 0; for (int m = 0; m < SC_MAPS; m++) ly->nmap += lv[m];
 	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
 	/* the rows of each map the lines show (to build only those) */
 	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
 	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
+	int rtop[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) rtop[m] = -1;   /* (a map's row at the top of what the picture shows of it) */
 	ly->non = 0;
 	int16_t cur[8][5]; int np = 0, rowsany = 0;     /* (the parts that set the lines: the same as last time - the lines are; docs/28) */
 	for (int s = 0; s < in->nseg; s++) {
@@ -380,8 +440,8 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		if ((mc & 0x04) || ((mc & 0x40) && !rows)) o->warn |= 1;
 		const uint16_t *rs = L < 2 && in->rs[L] ? in->rs[L] : in->vram + (0xf400 + 0x400 * L) / 2;
 		int base = mc & 3, m;
-		for (m = 0; m < ly->nmap; m++) if (ly->base[m] == base) break;
-		if (m == ly->nmap) { if (m == SC_MAPS) { o->warn |= 2; continue; } ly->base[m] = (uint8_t)base; ly->nmap++; }
+		for (m = 0; m < SC_MAPS; m++) if (lv[m] && ly->base[m] == base) break;
+		if (m == SC_MAPS) { o->warn |= 2; continue; }
 		int scrolly = sg->ports[4 * L], scrollx = sg->ports[4 * L + 2];
 		/* (a part's lines at once: X the same on each, Y one more a line; the rows it shows marked by row, not by line;
 		   the column the lines start at kept for the names below - docs/24) */
@@ -398,6 +458,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		}
 		if (rows) rowsany = 1;                        /* (the lines not as their parts say: written every picture) */
 		for (int r = 0, nr = ((y0 & 7) + (k1 - k0 + 1) + 7) >> 3; r < nr; r++) need[m][((y0 >> 3) + r) & 63] = 1;
+		if (rtop[m] < 0) rtop[m] = (y0 >> 3) & 63;
 		int c0 = x >> 3;
 		xm[m] = rows ? 64 : xm[m] == -1 ? c0 : xm[m] == c0 ? c0 : 64;   /* (rowscroll: all of a row's columns) */
 	}
@@ -406,11 +467,15 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	const volatile uint32_t *vgen = in->vgen && !vgen_off ? in->vgen : 0;
 	static uint8_t vrr_a[4]; int vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);   /* (the row read anyway this time) */
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
-	for (int m = 0; m < ly->nmap; m++) {
+	for (int m = 0; m < SC_MAPS; m++) {
+		if (!lv[m]) continue;
 		int base = ly->base[m] * 0x2000;
 		int c0 = xm[m] < 0 || xm[m] >= 64 ? 0 : xm[m], nc = xm[m] < 0 || xm[m] >= 64 ? 64 : 41;
 		uint32_t tag = 0x80000000u | (uint32_t)ly->base[m] << 8 | (uint32_t)(nc == 64 ? 64 : c0);
-		for (int r = 0; r < 64; r++) {
+		/* (docs/40: the rows from the top of the screen down - the names go to the caller in the order the raster meets
+		   them: a whole screen of names is not written in one blank, main.c nl_flush) */
+		for (int rr = 0; rr < 64; rr++) {
+			int r = ((rtop[m] < 0 ? 0 : rtop[m]) + rr) & 63;
 			if (!need[m][r]) continue;
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
@@ -460,6 +525,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_DBGCNT
 			o->dbg[pi0 || pi1 != nc ? 1 : 0]++; o->dbg[2] += (uint32_t)(pi1 - pi0);
 #endif
+			SC_YIELD(nbg);                    /* (and before each row gone through) */
 			for (int i = pi0, c = (c0 + pi0) & 63; i < pi1; i++, c = (c + 1) & 63) {
 				uint32_t key = SC_PAIR(row + 2 * c);   /* code << 16 | attribute */
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
@@ -478,13 +544,26 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_DBGCNT
 					o->dbg[3]++;
 #endif
+					SC_YIELD(nbg);            /* (docs/40: the caller's look at the clock, before a name is made again) */
 					srow[c] = key; pclean[nbg][m][r] = 0xff;
+#ifdef SC_DBGN
+					uint32_t n0 = sc_prof_clock();
+#endif
 					if (old != 0xffffffffu) name_drop(o, nbg, m, r, old);
+#ifdef SC_DBGN
+					o->dbgt[0] += (uint16_t)(sc_prof_clock() - n0);
+#endif
 				}
 				uint16_t attr = (uint16_t)key;
 				int code = (int)(((key >> 16) + ((attr & 0x8000) << 1)) & 0xffff);
 				int grp = (attr & 0x100) ? 2 : (attr & 0x80) ? 1 : 0;
+#ifdef SC_DBGN
+				uint32_t n1 = sc_prof_clock();
+#endif
 				int cell = tile_cell(o, in, code, variant(nbg, grp));
+#ifdef SC_DBGN
+				uint32_t n2 = sc_prof_clock(); o->dbgt[1] += (uint16_t)(n2 - n1);
+#endif
 				uint32_t nm;
 				if (cell < 0) {         /* (no cell free: the blank one, and the entry asked again with the next picture - docs/37) */
 					nm = 0;
@@ -496,10 +575,16 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				if (nbg == 1 && grp) { nm |= 1u << 29; pf2_grp[grp - 1][m][r]++; }
 				if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
 				}
+#ifdef SC_DBGN
+				uint32_t n3 = sc_prof_clock(); o->dbgt[3] += (uint16_t)(n3 - n2);
+#endif
 #ifdef SC_NAME_PUT
 				SC_NAME_PUT(&ly->name[m][r * 64 + c], nm);
 #else
 				ly->name[m][r * 64 + c] = nm;
+#endif
+#ifdef SC_DBGN
+				o->dbgt[2] += (uint16_t)(sc_prof_clock() - n3);
 #endif
 			}
 		}
@@ -509,10 +594,12 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		static uint8_t prr_a[4]; int pr = prr_a[nbg] = (uint8_t)((prr_a[nbg] + 1) & 63);
 		for (int m = 0; m < SC_MAPS; m++) {
 			if (!ly->src[m]) continue;
-			int live = m < ly->nmap;
+			int live = lv[m];
 			int c0 = !live || xm[m] < 0 || xm[m] >= 64 ? 0 : xm[m], nc = !live || xm[m] < 0 || xm[m] >= 64 ? 64 : 41;
 			for (int r = purge_all ? 0 : pr, re = purge_all ? 64 : pr + 1; r < re; r++) {
+				SC_YIELD(nbg);
 				int keep = live && need[m][r];
+				if (!purge_all && tused < (keep ? SC_PURGE_COLS : SC_PURGE_ROWS)) continue;   /* (cells to spare: kept) */
 				uint8_t cur = (uint8_t)(!keep ? 0 : nc == 64 ? 0x40 : 0x80 | c0);
 				if (pclean[nbg][m][r] == cur) continue;
 				pclean[nbg][m][r] = cur;
@@ -537,15 +624,20 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #endif
 	if (nbg == 1) {
 		int g1 = 0, g2 = 0;
-		for (int m = 0; m < ly->nmap; m++) for (int r = 0; r < 64; r++) if (need[m][r]) { g1 |= pf2_grp[0][m][r]; g2 |= pf2_grp[1][m][r]; }
+		for (int m = 0; m < SC_MAPS; m++) for (int r = 0; r < 64; r++) if (need[m][r]) { g1 |= pf2_grp[0][m][r]; g2 |= pf2_grp[1][m][r]; }
 		ly->special = (uint8_t)(g2 && !g1 ? 1 : 2);
 		if (g1 && g2) o->warn |= 4;                  /* (both in one picture: group 2's pens 1-7 behind the sprites) */
 	}
 }
 
-void sc_frame(struct sc_out *o, const struct sc_in *in)
+/* A picture in two parts (docs/40): the layers - the names and tile cells, sc_layers - and the sprites, sc_sprites.
+   sc_frame is both. A caller with SC_YIELD(nbg) is called from the layers' part before each name made again, and may
+   call sc_sprites there for a later frame's sprite list: where a whole screen of names changes at once the layers'
+   part takes several frames, and the sprites go on moving over the old layers meanwhile. sc_sprites' adv: 0 when the
+   list made before was never shown (its cells and the shown list's stay safe from a new sprite). */
+void sc_layers(struct sc_out *o, const struct sc_in *in)
 {
-	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->snew = o->tmiss_full = o->smiss_full = 0; o->warn = 0;
+	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->tmiss_full = 0; o->warn = 0;
 #ifdef SC_NAME_PUT
 	quar_i ^= 1; for (int i = 0; i < SC_TCELLS / 32; i++) quar[quar_i][i] = 0;   /* (the cells freed two pictures ago: free again) */
 #endif
@@ -561,8 +653,13 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 #endif
 	purge_all = o->tmiss_full != 0;          /* (no cell for a tile: every unseen entry let go with the next picture - docs/37) */
 	if (o->tmiss_full) o->tmiss_pics++;
-	if (o->smiss_full) o->smiss_pics++;
 	if (o->vbad && !vgen_off) { vgen_off = 1; for (int l = 0; l < 4; l++) for (int m = 0; m < SC_MAPS; m++) for (int r = 0; r < 64; r++) o->nbg[l].sig[m][r][0] = 0; }
+}
+
+void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv)
+{
+	if (adv) { sfr++; if (!sfr) sfr = 1; }
+	o->snew = o->smiss_full = 0; o->warn &= ~8;
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
 	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;
 	/* (the commands are written from the top of cmd[] down: the M92's first sprite ends last, as VDP1 must draw it -
@@ -577,7 +674,7 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 #ifdef SC_PROF
 	sc_prof[5] = sc_prof_clock();
 #endif
-	uint32_t *const skey = o->skey; uint16_t *const suse = o->suse; const uint16_t frame = o->frame;
+	uint32_t *const skey = o->skey; uint16_t *const suse = o->suse; const uint16_t frame = sfr;
 	for (int i = 0; i < ne; i++) {
 		const uint16_t *e = src + ord[i];
 		uint16_t w0 = e[0], code = e[1], w2 = e[2];
@@ -613,4 +710,11 @@ void sc_frame(struct sc_out *o, const struct sc_in *in)
 	sc_prof[6] = sc_prof_clock();
 #endif
 	o->cmds = cp; o->ncmd = (int)(top - cp);
+	if (o->smiss_full) o->smiss_pics++;
+}
+
+void sc_frame(struct sc_out *o, const struct sc_in *in)
+{
+	sc_layers(o, in);
+	sc_sprites(o, in, 1);
 }

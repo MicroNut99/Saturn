@@ -54,6 +54,7 @@ struct sc_layer {
 	uint32_t *name[SC_MAPS];           /* (the caller's: 64 x 64 2-word pattern names each - VDP2 VRAM on the Saturn):
 	                                      VF 31, HF 30, special priority 29, palette 22-16, cell 14-0 */
 	uint8_t base[SC_MAPS]; int nmap;   /* the VRAM base each map shows */
+	uint8_t bound[SC_MAPS];            /* (docs/40: the map has held a base - it keeps it from picture to picture) */
 	uint32_t *src[SC_MAPS];            /* (the caller's, optional: 64 x 64 a map, what each name was made from - the
 	                                      M92's attribute << 16 | code word, 0xFFFFFFFF none yet. With them a name is
 	                                      made again only when its entry changed, and the tile cells are kept by
@@ -84,6 +85,9 @@ struct sc_out {
 	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
+#if defined(SC_DBGT) || defined(SC_DBGN)
+	uint32_t dbgt[4];                  /* (a test, docs/40: a picture's new tile cells - ticks finding a cell and taking its key out, reading, making and writing, putting the key in) */
+#endif
 #ifdef SC_DBGCNT
 	uint32_t dbg[6];                   /* (a test, docs/39 - a picture's: rows gone through whole, in part, entries looked at, entries changed, rows let go, purge entries) */
 #endif
@@ -98,6 +102,9 @@ struct sc_out {
 void sc_init(struct sc_out *o);
 /* (optional, before sc_init: the caches' hash table - 8,192 keys and cells - in memory of the caller's; NULL:
    satconv's own arrays) */
-void sc_tables(uint32_t *key, uint16_t *cell);
+void sc_tables(uint16_t *cell);       /* (the hash table's cells, 16,384 x 2 bytes - the caller's memory; 0: satconv's own) */
 void sc_frame(struct sc_out *o, const struct sc_in *in);
+/* (docs/40) sc_frame's two parts: the layers, then the sprites (adv: 1 unless the list made before was never shown) */
+void sc_layers(struct sc_out *o, const struct sc_in *in);
+void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv);
 #endif

@@ -48,7 +48,7 @@ uint16_t gm_dsw(void);
    (nothing of the M92 there), and **nothing writes to the cart once the files are in it**. FB000-FEFFF: the cart's
    sums by 4 KB (main.c gm_fine_set). */
 #define GM_G_END 0x02800000u                       /* (G.BIN's room in the cart ends; its size is pack_game.py's CART, as before) */
-#define GM_HT_KEY (GM_V33 + 0xF0000u)              /* 8,192 x 4 (its cells: main.c, RAM-H - docs/22) */
+#define GM_HT_KEY (GM_V33 + 0xF0000u)              /* satconv's hash table: 16,384 cells x 2 (docs/40; up to V20 its 8,192 keys x 4) */
 #define GM_FSUM (GM_V33 + 0xFB000u)                /* up to 1,024 x 8 */
 #define GM_SSNAP (GM_V33 + 0xFD000u)               /* the sprite RAM as two frames ended, 2 x 2 KB (docs/33) */
 #define GM_RSNAP (GM_V33 + 0xFA000u)               /* the rowscroll tables as two frames ended: PF1's two, PF2's two, 1 KB each (docs/33) */

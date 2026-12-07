@@ -26,10 +26,9 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "20"
+#define GM_VER "21"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
-#define TIDX_AT 0x60000                            /* (VDP1 VRAM: the tiles' index, 12 KB - docs/37) */
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
 #define VT_LINK(t) ((uint16_t)((t) ? 0x2000 : 0x000C))   /* (its address / 8) */
 #define SPLIT_ADJ 1
@@ -267,22 +266,44 @@ __asm__(".text\n.align 2\n.global _gm_purge\n_gm_purge:\n"
    frame 2682 of V14's build shows the grey one too - MAME has none). Now a picture's names go to a list (VDP1 VRAM
    0x70800, two lists of 3,072) and are written with its registers, in that blank. A picture with more names than the
    list holds is written as before and its registers at once: one part-frame of mixed picture, not a whole one. */
-#define NL_AT 0x70800
-#define NL_MAX 3072
+/* (docs/40: 4,096 a list, at 0x60000 - the tiles' index was there, now in RAM-H. Area 3's demo changes 3,567 names in one
+   picture: over 3,072 the last 500 went into the tables as they were made, under the old registers) */
+#define NL_AT 0x60000
+#define NL_MAX 4096
 #define NLOG(k) ((volatile uint32_t *)(VDP1_VRAM + NL_AT + (k) * NL_MAX * 8))
 static uint32_t nl_n[2]; static uint8_t nl_cur, nl_big;
+static uint16_t nl_seg[2][5];                   /* (where each layer's names start in a list: nl_flush) */
 volatile uint32_t gm_nl_big;                    /* (pictures with more names than a list: the menu's CREDITS page) */
+/* (docs/40) A list is written a layer's 48 names at a time, the four layers in turn: satconv makes a layer's names
+   from the top of the screen down, so the writes go down the screen on all layers together. A whole screen of names
+   takes longer than a blank - one layer after the other, the last layer's names were written with the raster already
+   past them: a frame with that layer's upper part old (area 3's demo, the end of its long picture). */
 static void nl_flush(int k)
 {
 	volatile uint32_t *l = NLOG(k); uint32_t n = nl_n[k];
-	for (uint32_t i = 0; i < n; i++, l += 2) *(volatile uint32_t *)l[0] = l[1];
-	nl_n[k] = 0;
+	if (n <= 512) for (uint32_t i = 0; i < n; i++, l += 2) *(volatile uint32_t *)l[0] = l[1];
+	else {
+		uint32_t at[4], end[4], left = n;
+		for (int j = 0; j < 4; j++) { at[j] = nl_seg[k][j]; end[j] = nl_seg[k][j + 1]; }
+		if (at[0] != 0 || end[3] != n || end[0] != at[1] || end[1] != at[2] || end[2] != at[3]) { at[0] = 0; end[0] = n; at[1] = end[1] = at[2] = end[2] = at[3] = end[3] = n; }   /* (not four runs: as one) */
+		while (left) for (int j = 0; j < 4; j++) {
+			uint32_t e = at[j] + 48 < end[j] ? at[j] + 48 : end[j];
+			volatile uint32_t *q = l + 2 * at[j];
+			for (uint32_t i = at[j]; i < e; i++, q += 2) *(volatile uint32_t *)q[0] = q[1];
+			left -= e - at[j]; at[j] = e;
+		}
+	}
+	nl_n[k] = 0; for (int j = 0; j < 5; j++) nl_seg[k][j] = 0;
 }
 void gm_name_put(uint32_t *p, uint32_t v)
 {
 	if (nl_big) { *(volatile uint32_t *)p = v; return; }
 	if (nl_n[nl_cur] == NL_MAX) { nl_flush(nl_cur ^ 1); nl_flush(nl_cur); nl_big = 1; gm_nl_big++; *(volatile uint32_t *)p = v; return; }
-	volatile uint32_t *l = NLOG(nl_cur) + 2 * nl_n[nl_cur]++; l[0] = (uint32_t)p; l[1] = v;
+	uint32_t i = nl_n[nl_cur]++;
+	/* (the layer by the name's place: the maps are 16 KB each from VDP2 VRAM 0x40000, two a layer; a layer's names
+	   come together, NBG0's first - the starts of the layers after it move up with each name) */
+	{ uint32_t nb = ((uint32_t)p >> 15) & 3; uint16_t *sg = nl_seg[nl_cur]; for (uint32_t j = nb + 1; j < 5; j++) sg[j] = (uint16_t)(i + 1); }
+	volatile uint32_t *l = NLOG(nl_cur) + 2 * i; l[0] = (uint32_t)p; l[1] = v;
 }
 /* ---- the picture (the slave) */
 #define V33MEM ((const uint8_t *)NC(GM_V33))
@@ -408,6 +429,14 @@ static void vdp2_regs(void)
 	/* (docs/33: NBG1's special priority - by the dot, or by the character for a picture of PF2's group 2: satconv.c) */
 	{ static uint16_t sf_set = 0x0009; if (pv_sfpr != sf_set) { sf_set = pv_sfpr; VDP2_REG(0x0EA) = pv_sfpr; } }
 }
+/* (the kept part of a picture: its names, then its registers - docs/33. docs/40: a whole screen of names, area 3's demo
+   3,567, is not written in a blank; the registers first then - the scroll and the maps of the new picture from its
+   first line, the names racing the raster down the screen - not the old scroll over new names until the list ends) */
+static void pv_write(void)
+{
+	int k = nl_cur ^ 1;
+	if (nl_n[k] > 512) { vdp2_regs(); nl_flush(k); } else { nl_flush(k); vdp2_regs(); }
+}
 static void vdp2_rest(void)
 {
 	pv_on = 0;
@@ -460,7 +489,7 @@ static void upload(void)
 	struct sc_out *o = &SC;
 	int dirty = *(volatile int *)NC(&gm_vdp1_dirty);                  /* (the menu or the stop report was over the picture: the colours sent too) */
 	vdp1_flip();                                /* (first: before the blank's end, whatever else is late) */
-	if (pv_on) { nl_flush(nl_cur ^ 1); vdp2_regs(); }   /* (the picture before's names and registers, if the slave did not write them while it waited) */
+	if (pv_on) { pv_write(); }   /* (the picture before's names and registers, if the slave did not write them while it waited) */
 	/* NBG2's scroll, and its second part's from the first line where it differs (the master's interrupts: above) */
 	{
 		const struct sc_layer *ly = &o->nbg[2];
@@ -644,7 +673,83 @@ volatile uint32_t gm_slow_log[12 * 160] __attribute__((used)), gm_slow_n __attri
 #endif
 volatile uint32_t gm_cell_stat[6];              /* (docs/37: pictures with no cell for a tile, for a sprite; rows of unseen names let go; the most new tile cells in a picture) */
 void gm_abus_lock(void); void gm_abus_unlock(void);
-static uint16_t ht_cell_h[8192];                /* (satconv's hash table's cells - RAM-H: the cart had no room left, docs/22) */
+/* (docs/40: satconv's hash table is cells only, 16,384 x 2 bytes where its keys were - GM_HT_KEY, the low work RAM;
+   the 16 KB its cells had here hold the tiles' index, 12 KB: in VDP1 VRAM since docs/37, read a byte at a time past
+   the cache - six reads on the B-bus for each new tile) */
+static uint32_t tidx_h[(8192 + 4096) / 4];
+/* The sprite list (docs/33). The slave read it from the V33's sprite RAM as it converted - 2 to 6 ms after the
+   vblank - while the master, a frame ahead, was already building the next list into the same RAM: a sprite read
+   in neither state was gone for that picture (V14's capture: letters of BEST PILOTS in half its frames, where the
+   game's frame is short and the builder starts early). The M92 draws from a copy made at the vblank. So: a copy
+   here, at once, unless the builder is at work (bit 7 of the byte at E0051, set by the main loop around it:
+   3000:075D-0781) before or after the copy - then the last good copy stands, as the board's would.
+   nc: 0x20000000 to read the V33's memory past the cache (gm_yield: the cache is purged only as a picture starts). */
+static void take_sprites(const volatile struct gm_frame *fr, uint32_t nc)
+{
+	extern uint8_t v33_e[]; static uint16_t sb[2][0x400]; static uint8_t sbi; static int sb_list = 0x400;
+	const volatile uint8_t *busy = (const volatile uint8_t *)NC(&v33_e[0x51 ^ 1]);
+	const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
+	uint32_t spr = fr->spr;
+	if (spr & 1) {          /* (the master's copy, made as the frame ended: the slave was at the picture before - glue.c publish) */
+		int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
+		const volatile uint32_t *sp = (const volatile uint32_t *)((GM_SSNAP + 0x800u * (spr >> 1 & 1)) | nc); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
+		for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
+		sbi ^= 1; sb_list = n;
+	} else if (!(*busy & 0x80)) {
+		int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
+		const volatile uint32_t *sp = (const volatile uint32_t *)((uint32_t)(V33MEMC + 0xf8000) | nc); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
+		for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
+		if (!(*busy & 0x80)) { sbi ^= 1; sb_list = n; } else gm_spr_kept++;
+	} else gm_spr_kept++;
+	IN.sbuf = sb[sbi]; IN.sprite_list = sb_list;
+#ifdef GM_SPR_LAG                                /* (a test, docs/37: the picture's sprites those of the frame before) */
+	{ static int pl = 0x400, cl = 0x400; static uint8_t pi; if (pi != sbi) { pl = cl; cl = sb_list; pi = sbi; } IN.sbuf = sb[sbi ^ 1]; IN.sprite_list = pl; }
+#endif
+}
+/* Sprite pictures while the layers are made (docs/40). Where the game changes a whole screen's names at once - area
+   3's demo 423 frames in: PF1 and PF2 change maps, 3,567 names and 415 tiles - the layers' part of a picture takes the
+   slave five frames in the console model and 8-12 on the console, and all that time the screen stood: the picture
+   before, sprites and all. satconv calls here before each name it makes again (SC_YIELD). At a blank's start - the
+   master's count of blanks moved:
+   - the sprite list made in the blank before goes to VDP1 (one word), the kept VDP2 part of the picture before is
+     written (it waited for the pass's end), the colours, the sound board's commands;
+   - the pass a frame and a half old - or most of a frame, and still at NBG0 or NBG1: it will not end in this frame -
+     the newest frame's sprites are converted and listed for the next blank.
+   So the sprites move every frame over the layers of the picture before, and the layers follow whole when their pass
+   ends. A pass with one blank in it (a late picture, 30 a second) is as it was: sprites a frame ahead of their layers
+   at every second picture would shake against the ground. */
+static uint32_t y_vbl, y_f, y_blanks, y_made, y_t; static uint16_t y_last; static uint8_t y_own, y_want;
+volatile uint32_t gm_ysp[4];                    /* (sprite pictures made in a pass, shown; blanks found too late; passes with any) */
+void gm_snd_service(void);
+void gm_yield(int nbg)
+{
+	uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl);
+	if (vb != y_vbl) {
+		y_vbl = vb; y_blanks++; y_want = 0;
+		if (*(volatile uint32_t *)NC(&gm_where_m) >= 7) return;          /* (the menu, a disc read: the picture stands) */
+		if (VDP2_TVSTAT & 8) {
+			if (y_made && vt_new) { vdp1_flip(); gm_ysp[1]++; }
+			if (pv_on && vb != pv_vbl) { pv_write(); vdp2_rest(); }
+			else pal_apply();
+		} else gm_ysp[2]++;
+		gm_snd_service();
+		/* (the pass's own time: over a frame and a half, or most of a frame with the first two layers not done. A pass
+		   that began late in a frame - the game late with its frame - sees a blank early: not a long pass) */
+		{ uint16_t t = frt(); y_t += (uint16_t)(t - y_last); y_last = t; }
+		y_want = y_t > 5270u || (y_t > 2800u && nbg <= 1);
+	}
+	if (!y_want) return;
+	/* (the game's frame comes some time into the blank - the master gives it when its program takes the vblank: asked
+	   for at each call until it is there) */
+	uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
+	if (f == y_f) return;
+	y_want = 0; y_f = f;
+	take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f & 1]), 0x20000000u);
+	sc_sprites(&SC, &IN, !vt_new);
+	vdp1_list();
+	if (!y_made++) gm_ysp[3]++;
+	gm_ysp[0]++;
+}
 static void slave_main(void)
 {
 	*(volatile uint8_t *)0xfffffe16 = (uint8_t)((*(volatile uint8_t *)0xfffffe16 & ~3) | 2);
@@ -660,19 +765,18 @@ static void slave_main(void)
 	   sprite codes' bitmap, ranks, map and offsets in VDP2 VRAM (G2.BIN) */
 	(void)ns;
 	IN.tbm = g + 16; IN.trk = g + 16 + 8192; IN.tiles = g + 16 + 8192 + 4096; IN.sprs = IN.tiles + nt * 32;
-	/* (docs/37) The tiles' index - the codes' bitmap and ranks, 12 KB - out of the cart, to VDP1 VRAM 0x60000 (free: the
-	   sprite cells end there, the font is at 0x70000). A tile's place in the pack is its rank; a read of the index that
-	   is not right gives another tile's graphics, and the console's reads of the cart are now and then not right (CELL
-	   BAD: 5-7 a half hour). Each long read until two reads agree, written, read back. */
-	{ const volatile uint32_t *sn = (const volatile uint32_t *)NC(g + 16); volatile uint32_t *d = (volatile uint32_t *)(VDP1_VRAM + TIDX_AT);
+	/* (docs/37, docs/40) The tiles' index - the codes' bitmap and ranks, 12 KB - out of the cart, to RAM-H. A tile's
+	   place in the pack is its rank; a read of the index that is not right gives another tile's graphics. Each long
+	   read from the cart until two reads agree. */
+	{ const volatile uint32_t *sn = (const volatile uint32_t *)NC(g + 16); volatile uint32_t *d = (volatile uint32_t *)NC(tidx_h);
 	  for (int i = 0; i < (8192 + 4096) / 4; i++) {
 		gm_abus_lock();
 		uint32_t a = sn[i], b = sn[i];
 		for (int t = 0; a != b && t < 8; t++) { a = b; b = sn[i]; }
 		gm_abus_unlock();
-		for (int t = 0; t < 4; t++) { d[i] = a; if (d[i] == a) break; }
+		d[i] = a;
 	  }
-	  IN.tbm = (const uint8_t *)(VDP1_VRAM + TIDX_AT); IN.trk = IN.tbm + 8192; }
+	  IN.tbm = (const uint8_t *)tidx_h; IN.trk = IN.tbm + 8192; }
 	{ const uint8_t *g2 = (const uint8_t *)GM_G2_VRAM; uint32_t nsc = 0;
 	  for (int i = 0; i < 1024; i++) { uint32_t w = *(const volatile uint32_t *)(g2 + 4 * i); while (w) { w &= w - 1; nsc++; } }
 	  IN.sbm = g2; IN.srk = g2 + 4096; IN.smap = g2 + 6144; IN.soff2 = g2 + ((6144 + 2 * nsc + 3) & ~3u); }
@@ -681,7 +785,7 @@ static void slave_main(void)
 #ifdef GM_VGEN
 	{ extern volatile uint32_t gm_vgen[256], gm_vall; IN.vgen = (const volatile uint32_t *)NC(gm_vgen); IN.vall = (const volatile uint32_t *)NC(&gm_vall); }   /* (docs/27: read past the cache) */
 #endif
-	sc_tables((uint32_t *)GM_HT_KEY, ht_cell_h);   /* (the slave's alone: the keys through its cache, the cells in RAM-H) */
+	sc_tables((uint16_t *)GM_HT_KEY);               /* (the slave's alone, through its cache) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].name[m] = (uint32_t *)(VDP2_VRAM + MAP_INDEX(n, m) * 0x4000);
 	/* (what each name was made from - names made again only where the M92's map changed: the slave's alone, through
@@ -704,7 +808,7 @@ static void slave_main(void)
 		  if (f > 600 && !menu && v_t > 55000u && v_t < 3u * 223000u) revive();
 		  if (f > 600 && !menu && ((vb - f_vbl > 180) || v_t > 3u * 223000u) && (uint32_t)(vb - rep_t) > 60) { rep_t = vb; int nb = v_t > 3u * 223000u; if (nb) v_t = 0; report(0, nb ? 2 : 1); } }
 		/* (the last picture's VDP2 part, when no new picture comes with the next blank: written here, in that blank - docs/31) */
-		if (pv_on && *(volatile uint32_t *)NC(&gm_vbl) != pv_vbl && (VDP2_TVSTAT & 8)) { SWHERE(4); nl_flush(nl_cur ^ 1); vdp2_regs(); vdp2_rest(); SWHERE(1); }
+		if (pv_on && *(volatile uint32_t *)NC(&gm_vbl) != pv_vbl && (VDP2_TVSTAT & 8)) { SWHERE(4); pv_write(); vdp2_rest(); SWHERE(1); }
 		/* (and the colours, each blank the slave is not at a picture: the frame after the one shown may have ended since) */
 		{ static uint32_t pal_vbl; uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl); if (vb != pal_vbl && (VDP2_TVSTAT & 8)) { pal_vbl = vb; pal_apply(); } }
 		if (f == done) continue;
@@ -725,37 +829,23 @@ static void slave_main(void)
 		IN.vram = (const uint16_t *)(V33MEMC + 0xd0000); IN.pal = (const uint16_t *)(V33MEMC + 0xf8800);
 		{ uint32_t rs = fr->rs;                               /* (the frame's rowscroll tables, the master's copies - through the cache just purged: docs/33) */
 		  for (int L = 0; L < 2; L++) IN.rs[L] = rs >> L & 1 ? (const uint16_t *)(GM_RSNAP + 0x400u * (2 * L + (rs >> (4 + L) & 1))) : 0; }
-		/* The sprite list (docs/33). The slave read it from the V33's sprite RAM as it converted - 2 to 6 ms after the
-		   vblank - while the master, a frame ahead, was already building the next list into the same RAM: a sprite read
-		   in neither state was gone for that picture (V14's capture: letters of BEST PILOTS in half its frames, where the
-		   game's frame is short and the builder starts early). The M92 draws from a copy made at the vblank. So: a copy
-		   here, at once, unless the builder is at work (bit 7 of the byte at E0051, set by the main loop around it:
-		   3000:075D-0781) before or after the copy - then the last good copy stands, as the board's would. */
-		{ extern uint8_t v33_e[]; static uint16_t sb[2][0x400]; static uint8_t sbi; static int sb_list = 0x400;
-		  const volatile uint8_t *busy = (const volatile uint8_t *)NC(&v33_e[0x51 ^ 1]);
-		  const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
-		  uint32_t spr = fr->spr;
-		  if (spr & 1) {          /* (the master's copy, made as the frame ended: the slave was at the picture before - glue.c publish) */
-		    int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
-		    const uint32_t *sp = (const uint32_t *)(GM_SSNAP + 0x800u * (spr >> 1 & 1)); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
-		    for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
-		    sbi ^= 1; sb_list = n;
-		  } else if (!(*busy & 0x80)) {
-		    int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
-		    const uint32_t *sp = (const uint32_t *)(V33MEMC + 0xf8000); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
-		    for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
-		    if (!(*busy & 0x80)) { sbi ^= 1; sb_list = n; } else gm_spr_kept++;
-		  } else gm_spr_kept++;
-		  IN.sbuf = sb[sbi]; IN.sprite_list = sb_list;
-#ifdef GM_SPR_LAG                                /* (a test, docs/37: the picture's sprites those of the frame before) */
-		  { static int pl = 0x400, cl = 0x400; static uint8_t pi; if (pi != sbi) { pl = cl; cl = sb_list; pi = sbi; } IN.sbuf = sb[sbi ^ 1]; IN.sprite_list = pl; }
-#endif
-		}
+		take_sprites(fr, 0);
 		uint16_t t0 = frt();
 		SWHERE(2);
-		sc_frame(&SC, &IN);
+		y_vbl = *(volatile uint32_t *)NC(&gm_vbl); y_f = f; y_blanks = 0; y_made = 0; y_t = 0; y_last = t0; y_want = 0;
+		sc_layers(&SC, &IN);
+		/* (docs/40: sprite pictures were shown while the layers were made - gm_yield: the sprites of the newest frame go
+		   with them, not this frame's, which would be a step back; none if the last such list is the newest frame's) */
+		{ int own = 1;
+		  if (y_made) {
+			uint32_t f2 = *(volatile uint32_t *)NC(&gm_frame_no);
+			if (f2 == y_f) own = 0;
+			else take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f2 & 1]), 0x20000000u);
+		  }
+		  if (own) sc_sprites(&SC, &IN, !vt_new);
+		  y_own = (uint8_t)own; }
 		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = SC.smiss_pics; cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; cs[4] = (uint32_t)SC.vbad; cs[5] = SC.rderr << 16 | (SC.rdbad & 0xffff); }
-		vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
+		if (y_own) vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
 		uint16_t t1 = frt();
 		SWHERE(3);
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
@@ -779,7 +869,15 @@ static void slave_main(void)
 		gm_stat[14] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128;
 		{ volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); uint32_t ct = (uint16_t)(t1 - t0); ch[ct >> 8 < 15 ? ct >> 8 : 15]++; if (ct * 128 > ch[17]) ch[17] = ct * 128;
 #ifdef SLOWLOG                                   /* (docs/39, a test build: the pictures over 400,000 cycles - the blank, the cycles, the new tile and sprite cells; pgrun.py) */
-		  { extern volatile uint32_t gm_slow_log[12 * 160], gm_slow_n; if (ct * 128 > 400000 && gm_slow_n < 160) { volatile uint32_t *sl = (volatile uint32_t *)NC(&gm_slow_log[12 * gm_slow_n]); sl[0] = *(volatile uint32_t *)NC(&gm_vbl); sl[1] = ct * 128; sl[2] = (uint32_t)SC.tnew << 16 | ((uint32_t)SC.snew & 0xffff); sl[3] = SC.dbg[0] << 16 | (SC.dbg[1] & 0xffff); sl[4] = SC.dbg[2] << 16 | (SC.dbg[3] & 0xffff); sl[5] = SC.dbg[5]; for (int i = 0; i < 4; i++) sl[6 + i] = (uint32_t)(uint16_t)(sc_prof[i + 1] - sc_prof[i]) * 128; sl[10] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128; sl[11] = 0; gm_slow_n++; } for (int i = 0; i < 6; i++) SC.dbg[i] = 0; }
+		  { extern volatile uint32_t gm_slow_log[12 * 160], gm_slow_n; if (ct * 128 > 400000 && gm_slow_n < 160) { volatile uint32_t *sl = (volatile uint32_t *)NC(&gm_slow_log[12 * gm_slow_n]); sl[0] = *(volatile uint32_t *)NC(&gm_vbl); sl[1] = ct * 128; sl[2] = (uint32_t)SC.tnew << 16 | ((uint32_t)SC.snew & 0xffff); sl[3] = SC.dbg[0] << 16 | (SC.dbg[1] & 0xffff); sl[4] = SC.dbg[2] << 16 | (SC.dbg[3] & 0xffff); sl[5] = SC.dbg[5]; for (int i = 0; i < 4; i++) sl[6 + i] = (uint32_t)(uint16_t)(sc_prof[i + 1] - sc_prof[i]) * 128; sl[10] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128; sl[11] = 0;
+#if defined(SC_DBGT) || defined(SC_DBGN)
+		    sl[6] = SC.dbgt[0] * 128; sl[7] = SC.dbgt[1] * 128; sl[8] = SC.dbgt[2] * 128; sl[9] = SC.dbgt[3] * 128;
+#endif
+		    gm_slow_n++; }
+#if defined(SC_DBGT) || defined(SC_DBGN)
+		  for (int i = 0; i < 4; i++) SC.dbgt[i] = 0;
+#endif
+		   for (int i = 0; i < 6; i++) SC.dbg[i] = 0; }
 #endif
 		}
 		gm_stat[5] += (uint32_t)(uint16_t)(t1 - t0); gm_stat[15] += (uint32_t)(uint16_t)(t3 - t2);   /* (ticks of 128 cycles, run totals: convert, upload) */

@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -32,6 +32,10 @@ print('pg: ' + '  '.join('%s %d' % (a, W('_pg_stat', i)) for i, a in enumerate(n
 if '_gm_cell_stat' in sym: print('cells: pictures with no tile cell %d, no sprite cell %d; rows of unseen names let go %d; most new tile cells in a picture %d; fallback %d, longest %d; frames with cheats poked %d' % (W('_gm_cell_stat', 0), W('_gm_cell_stat', 1), W('_gm_cell_stat', 2), W('_gm_cell_stat', 3), W('_gm_fallbacks'), W('_gm_fb_long'), W('_gm_cheat_n')))
 if '_gm_cell_stat' in sym and sym['_gm_cell_stat'][1] >= 24: print('rows changed with no write counted (vbad) %d; reads of a cell\'s source made again %d, cells from a source not its sum\'s %d' % (W('_gm_cell_stat', 4), W('_gm_cell_stat', 5) >> 16, W('_gm_cell_stat', 5) & 0xffff))
 if '_gm_conv_hist' in sym: print('the slave: pictures by the conversion\'s time, steps of 32,768 cycles (a frame is ~13.6): ' + ' '.join(str(W('_gm_conv_hist', i)) for i in range(16)) + '; frames with no picture taken %d; the longest %d k cycles; convert %d k cycles a picture, upload %d k' % (W('_gm_conv_hist', 16), W('_gm_conv_hist', 17) // 1000, g(5) * 128 // max(1, g(1)) // 1000, g(15) * 128 // max(1, g(1)) // 1000))
+if '_gm_ysp' in sym: print('sprite pictures made while the layers were (docs/40): %d, shown %d; blanks found too late %d; passes with any %d' % (W('_gm_ysp', 0), W('_gm_ysp', 1), W('_gm_ysp', 2), W('_gm_ysp', 3)))
+if '_gm_fbl' in sym:      # (EXTRA=-DGM_FBLOG: where the fallback was entered - PS:IP, times, instructions on the core)
+    fb = sorted(((W('_gm_fbl', 3 * i + 2), W('_gm_fbl', 3 * i + 1), W('_gm_fbl', 3 * i)) for i in range(256) if W('_gm_fbl', 3 * i + 1)), reverse=True)
+    print('fallback entries (%d places): ' % len(fb) + '  '.join('%04x:%04x x%d %d ins' % (a >> 16, a & 0xffff, n, ins) for ins, n, a in fb[:16]))
 if '_gm_snd_log' in sym:
     n = W('_gm_snd_logn', 0); b = b''.join(W('_gm_snd_log', i).to_bytes(4, 'big') for i in range(512))[:min(n, 2048)]
     open('snd_%s.txt' % name, 'w').write(' '.join('%02x' % x for x in b) + '\n')

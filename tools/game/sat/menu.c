@@ -1,7 +1,7 @@
 /* menu.c - R-Type Leo Saturn, the game build (docs/21): the pad, and the options menu (R-Type Leo 32X MD+FX's, its
    docs/08, 41, 48-50). On the master, in the program's frame hook (main.c):
-   - the pad: A / C fire (button 1), B the force (button 2), X / Y / Z a coin; START tapped = player 1's start (sent
-     when let go); START held half a second = the menu, the game paused (the master waits in its hook; the picture
+   - the pad: A / C fire (button 1), B the force (button 2); START tapped = a coin (as X / Y / Z), a press of A, B or
+     C = player 1's start as well (docs/40); START held half a second = the menu, the game paused (the master waits in its hook; the picture
      stands, the music's level down, the effects off).
    - the menu: RESUME, LIVES / DIFFICULTY / CONTINUE / DEMO SOUNDS (the board's DIP switches, MAME's settings, read by
      the game when it starts one), the cheats of MiSTer's R-Type Leo (World).mra (poked each frame of a game a player
@@ -140,13 +140,18 @@ COLD static void draw(int sel, int credits)
 		   times the blanks stopped and came back) */
 		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long, gm_speed, gm_speed_min, gm_irq_held, gm_revive;
 		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
-		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6); put_text(48, 152, b, BANK_G);
+		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6);
+		  /* (docs/40: Y - the sprite pictures shown while a long picture's layers were made; Z, below - the blanks such a pass found too late) */
+		  { extern volatile uint32_t gm_ysp[4]; q = cat(q, " Y "); q = hx(q, *NCV(&gm_ysp[1]), 4); }
+		  put_text(48, 152, b, BANK_G);
 		  /* (docs/39: S - the pictures the slave took over 491,000 cycles to convert, a frame and a tenth, and its longest in ms) */
 		  { extern volatile uint32_t gm_conv_hist[18]; q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6);
 		    q = cat(q, " S "); q = hx(q, *NCV(&gm_conv_hist[15]), 4); *q++ = ' '; q = dc(q, *NCV(&gm_conv_hist[17]) / 26874); put_text(48, 162, b, BANK_G); }
 		  uint32_t sp = *NCV(&gm_speed), lo = *NCV(&gm_speed_min); if (sp > 99) sp = 99; if (lo > 99) lo = 99;
 		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
-		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2); put_text(48, 172, b, BANK_Y); }
+		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2);
+		  { extern volatile uint32_t gm_ysp[4]; uint32_t z = *NCV(&gm_ysp[2]); q = cat(q, " Z "); q = hx(q, z > 255 ? 255 : z, 2); }
+		  put_text(48, 172, b, BANK_Y); }
 		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
 		{ extern volatile uint32_t gm_cell_stat[6]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
 		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
@@ -277,21 +282,22 @@ void gm_pad_frame(void)
 	if ((keys & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x80;   /* (button 1: fire; AUTOFIRE: 7.5 a second) */
 	/* (a coin: X, Y or Z - held six of the program's frames from the press, however short the tap; docs/29: on the
 	   console a tap in a slow frame lasted one frame and the game did not count it) */
-	static int coin_send, st_wait;
+	/* (docs/40, the owner: "Start should add coins and A B or C start." A tap of START is a coin, every tap; a press of
+	   A, B or C is player 1's start as well as what the button does in play - the board takes a start only with a credit
+	   and no game of that player's running, MAME. Up to V20 a tap of START was the coin and then the start.) */
+	static int coin_send;
 	if (PRESSED(K_X | K_Y | K_Z)) coin_send = 6;
+	if (PRESSED(K_A | K_B | K_C)) st_send = 6;
 	if (keys & K_START) {
 		if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
 	} else {
-		/* (a tap: player 1's start, six frames - with no credit (the game's count at 0xE003D, MD+FX docs/49) a coin
-		   first and the start half a second after it: START alone begins a game) */
-		if (st_held > 0 && st_held < 30) { if (gm_peek(CREDITS) == 0) { coin_send = 6; st_wait = 30; } else st_send = 6; }
+		if (st_held > 0 && st_held < 30) coin_send = 6;      /* (a tap: a coin, six frames) */
 		st_held = 0;
 	}
 	if (coin_send) { coin_send--; c &= ~0x04; }
-	if (st_wait && !--st_wait) st_send = 6;
 	if (st_send) { st_send--; c &= ~0x01; }
 	/* (pad 2, MAME's P1_P2 high byte: right 0100h, left 0200h, down 0400h, up 0800h, button 2 4000h, button 1 8000h;
-	   COINS_DSW3 coin 2 08h, 2 Players Start 02h - a tap of its START; the menu is pad 1's alone) */
+	   COINS_DSW3 coin 2 08h - its START, X, Y, Z; 2 Players Start 02h - its A, B, C; the menu is pad 1's alone) */
 	{ static uint32_t k2_was; static int st2_send; uint32_t k2 = read_keys2();
 	  if (k2 & K_RIGHT) p &= ~0x0100;
 	  if (k2 & K_LEFT) p &= ~0x0200;
@@ -299,11 +305,10 @@ void gm_pad_frame(void)
 	  if (k2 & K_UP) p &= ~0x0800;
 	  if (k2 & K_B) p &= ~0x4000;
 	  if ((k2 & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x8000;
-	  static int coin2_send, st2_wait;
-	  if ((k2 & (K_X | K_Y | K_Z)) && !(k2_was & (K_X | K_Y | K_Z))) coin2_send = 6;
-	  if ((k2 & K_START) && !(k2_was & K_START)) { if (gm_peek(CREDITS) == 0) { coin2_send = 6; st2_wait = 30; } else st2_send = 6; }
+	  static int coin2_send;
+	  if ((k2 & (K_X | K_Y | K_Z | K_START)) && !(k2_was & (K_X | K_Y | K_Z | K_START))) coin2_send = 6;   /* (pad 2: START a coin too) */
+	  if ((k2 & (K_A | K_B | K_C)) && !(k2_was & (K_A | K_B | K_C))) st2_send = 6;
 	  if (coin2_send) { coin2_send--; c &= ~0x08; }
-	  if (st2_wait && !--st2_wait) st2_send = 6;
 	  if (st2_send) { st2_send--; c &= ~0x02; }
 	  k2_was = k2; }
 	gm_pad1 = p; gm_coins = c;

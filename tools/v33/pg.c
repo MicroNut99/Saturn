@@ -273,11 +273,15 @@ uint32_t pg_find_res(uint32_t ps, uint32_t ip)
 {
 	uint32_t k = ps << 16 | ip, val;
 	unsigned c = (k ^ k >> 7 ^ k >> 16) & 255;
-	if (rc[c].key == k && rc[c].val) val = rc[c].val;
+	/* (docs/40: an answer of "none" is kept too, as 1 - no address is odd. Code the translation lacks runs on the
+	   core an instruction at a time, and the dispatcher asks here after each: every such question read a block of
+	   the table from the store, 256 bytes with their sums - 30,000 blocks in one launch scene, the game at a quarter
+	   of its speed for seven seconds) */
+	if (rc[c].key == k && rc[c].val) { if (rc[c].val == 1) return 0; val = rc[c].val; }
 	else {
 		unsigned h = hash_res(k);
 		for (;;) {
-			int i = PG_HRES[h]; if (i < 0) return 0;
+			int i = PG_HRES[h]; if (i < 0) { rc[c].key = k; rc[c].val = 1; return 0; }
 			const uint32_t *e = res_block((uint32_t)i / 31) + 2 * ((uint32_t)i % 31);
 			if (e[0] == k) { val = e[1]; break; }
 			h = (h + 1) & ((1 << PG_HRES_BITS) - 1);
