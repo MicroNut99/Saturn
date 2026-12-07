@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -36,6 +36,12 @@ if '_gm_ysp' in sym: print('sprite pictures made while the layers were (docs/40)
 if '_gm_fbl' in sym:      # (EXTRA=-DGM_FBLOG: where the fallback was entered - PS:IP, times, instructions on the core)
     fb = sorted(((W('_gm_fbl', 3 * i + 2), W('_gm_fbl', 3 * i + 1), W('_gm_fbl', 3 * i)) for i in range(256) if W('_gm_fbl', 3 * i + 1)), reverse=True)
     print('fallback entries (%d places): ' % len(fb) + '  '.join('%04x:%04x x%d %d ins' % (a >> 16, a & 0xffff, n, ins) for ins, n, a in fb[:16]))
+if '_gm_lprof' in sym:    # (EXTRA="-DSC_LPROF -DLPROF_FROM=n": the slave's time a picture by part from blank n, cycles a picture)
+    n = max(W('_gm_lprof', 0), 1); L = lambda i: W('_gm_lprof', i) * 128 // n
+    print('slave a picture from LPROF_FROM (%d pictures): all %d k (convert to the list), upload %d k, layers %d k' % (n, L(1) // 1000, L(2) // 1000, L(3) // 1000))
+    print('  before it (the sprite copy and the rest): %d k' % (L(40) // 1000))
+    print('  sprites: the list %d k, cells and commands %d k, VDP1 list and the rest %d k; commands %d' % (L(36) // 1000, L(37) // 1000, L(38) // 1000, L(39)))
+    for l in range(4): print('  NBG%d: lines %d k, names %d k, purge %d k; rows needed %.1f, gone through %.1f, entries %.1f, in those rows %d k' % (l, L(4 + 4 * l) // 1000, L(5 + 4 * l) // 1000, L(6 + 4 * l) // 1000, W('_gm_lprof', 20 + 4 * l) / n, W('_gm_lprof', 21 + 4 * l) / n, W('_gm_lprof', 22 + 4 * l) / n, L(23 + 4 * l) // 1000))
 if '_gm_snd_log' in sym:
     n = W('_gm_snd_logn', 0); b = b''.join(W('_gm_snd_log', i).to_bytes(4, 'big') for i in range(512))[:min(n, 2048)]
     open('snd_%s.txt' % name, 'w').write(' '.join('%02x' % x for x in b) + '\n')

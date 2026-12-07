@@ -223,10 +223,20 @@ static void commit(void)
 	   here, 2 KB, two places in turn. f->spr: bit 0 a copy, bit 1 which) */
 	{ static uint8_t ss_idx; uint32_t ws = *(volatile uint32_t *)((uint32_t)&gm_where_s | 0x20000000u), spr = 0;
 	  if (ws != 1 && ws != 5) {
-	    ss_idx ^= 1; spr = 1u | (uint32_t)ss_idx << 1;
+	    /* (docs/44: only the entries with a row on the screen - the game parks the unused ones above or below it; the
+	       test satconv's list makes. Up to V23 all 2 KB, 512 writes past the cache to RAM-L each frame. The words
+	       copied: spr's high half) */
+	    ss_idx ^= 1;
 	    volatile uint32_t *d = (volatile uint32_t *)((GM_SSNAP + 0x800u * ss_idx) | 0x20000000u);
-	    const uint32_t *sp = (const uint32_t *)(v33_mem + 0xf8000);
-	    for (int i = 0; i < 512; i += 4) { d[i] = sp[i]; d[i + 1] = sp[i + 1]; d[i + 2] = sp[i + 2]; d[i + 3] = sp[i + 3]; }
+	    const uint16_t *sp = (const uint16_t *)(v33_mem + 0xf8000), *sctl = (const uint16_t *)(v33_mem + 0xf9000);
+	    int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400, got = 0;
+	    for (int offs = 0; offs < n;) {
+	      uint16_t w = sp[offs]; int len = 4 << ((w >> 11) & 3), y0 = 384 - 16 - (w & 0x1ff) - 8, nrow = 1 << ((w >> 9) & 3);
+	      if (offs + len > n) len = n - offs;
+	      if (!(y0 <= -16 || y0 - 16 * (nrow - 1) >= 224)) { const uint32_t *s32 = (const uint32_t *)(sp + offs); for (int i = 0; i < len / 2; i++) d[got / 2 + i] = s32[i]; got += len & ~1; }
+	      offs += len;
+	    }
+	    spr = 1u | (uint32_t)ss_idx << 1 | (uint32_t)got << 16;
 	  }
 	  f->spr = spr; }
 	gm_frame_no = gm_frame_no + 1;              /* (through the cache, as it is read here: see WHERE) */

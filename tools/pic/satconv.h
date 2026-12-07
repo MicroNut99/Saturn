@@ -65,6 +65,7 @@ struct sc_layer {
 	struct sc_line line[SC_LINES];
 	int lchg;                          /* (line[] not as at the last picture: docs/28) */
 	int lnp; int16_t lpart[8][5];
+	uint8_t lfill;                     /* (docs/44: line[] written this picture - else only lpart is, sc_fill_lines) */
 	/* (with src: each map row's last look - the columns shown, the base and two checksums of their entries; a row
 	   whose look is the same is not gone through again) */
 	uint32_t sig[SC_MAPS][64][3];
@@ -109,4 +110,5 @@ void sc_frame(struct sc_out *o, const struct sc_in *in);
 /* (docs/40) sc_frame's two parts: the layers, then the sprites (adv: 1 unless the list made before was never shown) */
 void sc_layers(struct sc_out *o, const struct sc_in *in);
 void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv);
+void sc_fill_lines(struct sc_layer *ly);    /* (docs/44: line[] from lpart, for a layer with lfill 0) */
 #endif

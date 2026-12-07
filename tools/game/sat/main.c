@@ -510,7 +510,21 @@ static void upload(void)
 	/* NBG2's scroll, and its second part's from the first line where it differs (the master's interrupts: above) */
 	{
 		const struct sc_layer *ly = &o->nbg[2];
-		if (ly->lchg) {
+		if (ly->lchg && !ly->lfill) {          /* (docs/44: from the raster parts - in line order, none over another) */
+		uint16_t x0 = 0, y0 = 0, m0 = 0; int split = 0; uint16_t x1 = 0, y1 = 0, m1 = 0;
+		if (ly->lnp > 0) {
+			const int16_t *q = ly->lpart[0];
+			x0 = (uint16_t)(q[3] & 511); y0 = (uint16_t)((q[4] - q[0]) & 511); m0 = MP4(MAP_INDEX(2, q[2]));
+			for (int i = 1; i < ly->lnp && i < 8; i++) {
+				const int16_t *r = ly->lpart[i];
+				uint16_t x = (uint16_t)(r[3] & 511), y = (uint16_t)((r[4] - r[0]) & 511), mp = MP4(MAP_INDEX(2, r[2]));
+				if (x != x0 || y != y0 || mp != m0) { x1 = x; y1 = (uint16_t)(r[4] & 511); m1 = mp; split = r[0]; break; }
+			}
+		}
+		*(volatile uint16_t *)NC(&nbg2_x[0]) = x0; *(volatile uint16_t *)NC(&nbg2_y[0]) = y0; *(volatile uint16_t *)NC(&nbg2_mp[0]) = m0;
+		*(volatile uint16_t *)NC(&nbg2_x[1]) = x1; *(volatile uint16_t *)NC(&nbg2_y[1]) = y1; *(volatile uint16_t *)NC(&nbg2_mp[1]) = m1;
+		*(volatile int *)NC(&nbg2_split) = split;
+		} else if (ly->lchg) {
 		int k0 = 0; while (k0 < SC_LINES - 1 && !ly->line[k0].on) k0++;
 		uint16_t x0 = (uint16_t)(ly->line[k0].x & 511), y0 = (uint16_t)((ly->line[k0].y - k0) & 511), m0 = MP4(MAP_INDEX(2, ly->line[k0].map));
 		int split = 0; uint16_t x1 = 0, y1 = 0, m1 = 0;
@@ -542,11 +556,18 @@ static void upload(void)
 		if (n < 2) {
 			lt_show[n] ^= 1; PV[n].flip = 1;
 			volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0) + 0x800u * lt_show[n]);
-			for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
+			if (ly->lfill)
+				for (int k = 0; k < SC_LINES; k++) { lt[2 * k] = (uint32_t)(ly->line[k].x & 1023) << 16; lt[2 * k + 1] = (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16; }
+			else for (int i = 0; i < ly->lnp && i < 8; i++) {   /* (docs/44: from the raster parts; a line in none is hidden - its words as they were) */
+				const int16_t *q = ly->lpart[i];
+				uint32_t xw = (uint32_t)(q[3] & 1023) << 16, y = (uint32_t)(q[4] & 511), mo = 512u * (uint32_t)q[2];
+				volatile uint32_t *w = lt + 2 * q[0];
+				for (int k = q[0]; k <= q[1]; k++, w += 2) { w[0] = xw; w[1] = ((y + mo) & 1023) << 16; y = (y + 1) & 511; }
+			}
 		}
 	}
 #ifdef UPCHECK                                  /* (a test: the tables not written read back and compared - gm_sprprof[15]) */
-	for (int n = 0; n < 2; n++) if (!o->nbg[n].lchg) {
+	for (int n = 0; n < 2; n++) if (!o->nbg[n].lchg && o->nbg[n].lfill) {   /* (docs/44: a layer of parts only - not checked) */
 		const struct sc_layer *ly = &o->nbg[n]; volatile uint32_t *lt = (volatile uint32_t *)(VDP2_VRAM + (n ? LST1 : LST0) + 0x800u * lt_show[n]);
 		for (int k = 0; k < SC_LINES; k++) if (lt[2 * k] != (uint32_t)(ly->line[k].x & 1023) << 16 || lt[2 * k + 1] != (uint32_t)((ly->line[k].y + 512 * ly->line[k].map) & 1023) << 16) gm_sprprof[15]++;
 	}
@@ -685,6 +706,9 @@ uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 |
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static int gm_g3_len, gm_g4_len;                 /* (G4.BIN: the cells' sums, after G3.BIN's bytes in VDP2 VRAM - docs/39) */
 volatile uint32_t gm_pavg[3];
+#ifdef SC_LPROF
+volatile uint32_t gm_lprof[42] __attribute__((used));
+#endif
 volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
 #ifdef SLOWLOG
 volatile uint32_t gm_slow_log[12 * 160] __attribute__((used)), gm_slow_n __attribute__((used));
@@ -702,6 +726,19 @@ static uint32_t tidx_h[(8192 + 4096) / 4];
    here, at once, unless the builder is at work (bit 7 of the byte at E0051, set by the main loop around it:
    3000:075D-0781) before or after the copy - then the last good copy stands, as the board's would.
    nc: 0x20000000 to read the V33's memory past the cache (gm_yield: the cache is purged only as a picture starts). */
+/* (docs/44: only the entries with a row on the screen, the test satconv's list makes - the game parks the unused ones
+   above or below it; up to V23 all 2 KB were copied each picture. An entry keeps its words: 4 for each column) */
+static int spr_copy(uint16_t *d, const volatile uint16_t *sp, int n)
+{
+	int got = 0;
+	for (int offs = 0; offs < n;) {
+		uint16_t w = sp[offs]; int len = 4 << ((w >> 11) & 3), y0 = 384 - 16 - (w & 0x1ff) - 8, nrow = 1 << ((w >> 9) & 3);
+		if (offs + len > n) len = n - offs;
+		if (!(y0 <= -16 || y0 - 16 * (nrow - 1) >= SC_LINES)) { for (int i = 0; i < len; i++) d[got + i] = sp[offs + i]; got += len; }
+		offs += len;
+	}
+	return got;
+}
 static void take_sprites(const volatile struct gm_frame *fr, uint32_t nc)
 {
 	extern uint8_t v33_e[]; static uint16_t sb[2][0x400]; static uint8_t sbi; static int sb_list = 0x400;
@@ -709,15 +746,14 @@ static void take_sprites(const volatile struct gm_frame *fr, uint32_t nc)
 	const uint16_t *sctl = (const uint16_t *)(V33MEM + 0xf9000);
 	uint32_t spr = fr->spr;
 	if (spr & 1) {          /* (the master's copy, made as the frame ended: the slave was at the picture before - glue.c publish) */
-		int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
+		int got = (int)(spr >> 16);             /* (docs/44: the master copied only the entries on the screen - glue.c commit) */
 		const volatile uint32_t *sp = (const volatile uint32_t *)((GM_SSNAP + 0x800u * (spr >> 1 & 1)) | nc); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
-		for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
-		sbi ^= 1; sb_list = n;
+		for (int i = 0; i < got / 2; i++) d[i] = sp[i];
+		sbi ^= 1; sb_list = got;
 	} else if (!(*busy & 0x80)) {
 		int n = (sctl[2] & 0xff) == 8 ? ((0x100 - sctl[0]) & 0xff) * 4 : 0x400;
-		const volatile uint32_t *sp = (const volatile uint32_t *)((uint32_t)(V33MEMC + 0xf8000) | nc); uint32_t *d = (uint32_t *)sb[sbi ^ 1];
-		for (int i = 0; i < (n + 1) >> 1; i++) d[i] = sp[i];
-		if (!(*busy & 0x80)) { sbi ^= 1; sb_list = n; } else gm_spr_kept++;
+		int got = spr_copy(sb[sbi ^ 1], (const volatile uint16_t *)((uint32_t)(V33MEMC + 0xf8000) | nc), n);
+		if (!(*busy & 0x80)) { sbi ^= 1; sb_list = got; } else gm_spr_kept++;
 	} else gm_spr_kept++;
 	IN.sbuf = sb[sbi]; IN.sprite_list = sb_list;
 #ifdef GM_SPR_LAG                                /* (a test, docs/37: the picture's sprites those of the frame before) */
@@ -855,6 +891,7 @@ static void slave_main(void)
 		IN.vram = (const uint16_t *)(V33MEMC + 0xd0000); IN.pal = (const uint16_t *)(V33MEMC + 0xf8800);
 		{ uint32_t rs = fr->rs;                               /* (the frame's rowscroll tables, the master's copies - through the cache just purged: docs/33) */
 		  for (int L = 0; L < 2; L++) IN.rs[L] = rs >> L & 1 ? (const uint16_t *)(GM_RSNAP + 0x400u * (2 * L + (rs >> (4 + L) & 1))) : 0; }
+		uint16_t tsp = frt();
 		take_sprites(fr, 0);
 		uint16_t t0 = frt();
 		SWHERE(2);
@@ -894,6 +931,12 @@ static void slave_main(void)
 		{ static uint32_t pa[3], pn; extern volatile uint32_t gm_pavg[3];
 		  pa[0] += (uint16_t)(sc_prof[4] - sc_prof[0]); pa[1] += (uint16_t)(t1 - sc_prof[4]); pa[2] += (uint16_t)(t3 - t2);
 		  if (++pn == 64) { volatile uint32_t *g = (volatile uint32_t *)NC(gm_pavg); for (int i = 0; i < 3; i++) { g[i] = pa[i] * 2 / 1000; pa[i] = 0; } pn = 0; } }   /* (ticks of 128 cycles, 64 pictures: x 128 / 64 / 1000) */
+#ifdef SC_LPROF                                  /* (a test, docs/44: satconv's phases from LPROF_FROM on; pgrun.py) */
+		{ extern uint32_t sc_lprof[4][4], sc_lprof2[4][4]; if (*(volatile uint32_t *)NC(&gm_vbl) < LPROF_FROM) for (int i = 0; i < 16; i++) (&sc_lprof[0][0])[i] = (&sc_lprof2[0][0])[i] = 0;
+		  else { gm_lprof[0]++; gm_lprof[1] += (uint16_t)(t1 - t0); gm_lprof[2] += (uint16_t)(t3 - t2); gm_lprof[3] += (uint16_t)(sc_prof[4] - sc_prof[0]);
+		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp); }
+		  for (int i = 0; i < 16; i++) { gm_lprof[4 + i] = (&sc_lprof[0][0])[i]; gm_lprof[20 + i] = (&sc_lprof2[0][0])[i]; } }
+#endif
 		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;

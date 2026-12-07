@@ -282,6 +282,7 @@ static void spr_unpack(const uint32_t *z, uint32_t *out)
 }
 /* (docs/42: the block counts each row was last seen with, and a row's columns to go through) */
 static uint32_t vbs[4][SC_MAPS][64][2];
+static uint32_t vrr_pic;                    /* (docs/44: pictures, for the row read anyway) */
 /* (docs/40: the sprites' own picture count - a sprite picture can be made while a layer pass runs, sc_sprites) */
 static uint16_t sfr = 1;
 __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
@@ -401,8 +402,20 @@ static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
    a map no part uses - kept their cells for as long as the game left them alone: over a few minutes every one of the
    4,095 cells was held by names nobody saw, and a new tile found none. They are let go: a row a layer a picture, in
    turn (every row, in the picture after one that found no cell); a row let go is made again when it is next shown. */
+#ifdef SC_LPROF                        /* (a test, docs/44: a layer's time by phase - the lines, the names, the purge; summed) */
+uint32_t sc_lprof[4][4];
+uint32_t sc_lprof2[4][4];              /* (rows needed, rows gone through, entries gone through, ticks in those rows) */
+#define LPR_SKIP do { } while (0)
+#define LPT(k) do { uint32_t t_ = sc_prof_clock(); sc_lprof[nbg][k] += (uint16_t)(t_ - lp_t); lp_t = t_; } while (0)
+#else
+#define LPT(k) do { } while (0)
+#define LPR_SKIP do { } while (0)
+#endif
 static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 {
+#ifdef SC_LPROF
+	uint32_t lp_t = sc_prof_clock(); sc_lprof[nbg][3]++;
+#endif
 	struct sc_layer *ly = &o->nbg[nbg];
 	int L = nbg_pf[nbg];
 	ly->prio = (uint8_t)(nbg == 2 ? P_BASE + 2 : P_BASE);
@@ -424,7 +437,30 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		ly->base[m] = (uint8_t)b; ly->bound[m] = 1; lv[m] = 1;
 	  } }
 	ly->nmap = 0; for (int m = 0; m < SC_MAPS; m++) ly->nmap += lv[m];
-	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
+	/* (docs/44) The lines: up to V23 all 224 of line[] were cleared and written again for every layer in every
+	   picture - 14 k cycles a layer in the console model, a fifth of a picture in the ruins (the SH-2's cache writes
+	   through: each store is a write to memory). With SC_LAZY_LINES only the raster parts are kept (lpart: first
+	   line, last line, map, X, Y at the first line - at most 8, one a part of the frame) and line[] is written only
+	   where the parts cannot say it: rowscroll (a line's X of its own - the title's logo) or parts that overlap or
+	   come out of line order. lfill says which; sc_fill_lines() makes line[] from the parts for a reader that wants
+	   it (m92ref on the PC). */
+	int eager = 1;
+#ifdef SC_LAZY_LINES
+	{ int lastk1 = -1; eager = 0;
+	  for (int s = 0; s < in->nseg; s++) {
+		uint16_t mc = in->seg[s].ports[12 + L];
+		if (mc & 0x10) continue;
+		if ((mc & 0x40) && nbg < 2) eager = 1;
+		int k0 = in->seg[s].y0 - 8, k1 = in->seg[s].y1 - 8;
+		if (k0 < 0) k0 = 0;
+		if (k1 > SC_LINES - 1) k1 = SC_LINES - 1;
+		if (k0 > k1) continue;
+		if (k0 <= lastk1) eager = 1;
+		lastk1 = k1;
+	  } }
+#endif
+	ly->lfill = (uint8_t)eager;
+	if (eager) for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
 	/* the rows of each map the lines show (to build only those) */
 	uint8_t need[SC_MAPS][64]; sc_set(need, 0, sizeof need);
 	int xm[SC_MAPS]; for (int m = 0; m < SC_MAPS; m++) xm[m] = -1;
@@ -454,10 +490,10 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		int x = (80 - 2 * L + scrollx) & 511, y = (k0 + 8 + 128 + scrolly) & 511, y0 = y;
 		if (np < 8) { int16_t *q = cur[np++]; q[0] = (int16_t)k0; q[1] = (int16_t)k1; q[2] = (int16_t)m; q[3] = (int16_t)x; q[4] = (int16_t)y; }
 		else np = 9;
-		for (struct sc_line *ln = &ly->line[k0], *le = &ly->line[k1]; ln <= le; ln++) {
+		if (eager) for (struct sc_line *ln = &ly->line[k0], *le = &ly->line[k1]; ln <= le; ln++) {
 			ly->non += !ln->on; ln->on = 1; ln->map = (uint8_t)m; ln->x = (int16_t)(rows ? (80 - 2 * L + rs[y]) & 511 : x); ln->y = (int16_t)y;
 			y = (y + 1) & 511;
-		}
+		} else ly->non += k1 - k0 + 1;              /* (the parts in order, none over another: a line is in one part) */
 		if (rows) rowsany = 1;                        /* (the lines not as their parts say: written every picture) */
 		for (int r = 0, nr = ((y0 & 7) + (k1 - k0 + 1) + 7) >> 3; r < nr; r++) need[m][((y0 >> 3) + r) & 63] = 1;
 		if (rtop[m] < 0) rtop[m] = (y0 >> 3) & 63;
@@ -467,7 +503,11 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	{ int same = np <= 8 && np == ly->lnp; for (int i = 0; i < np && same; i++) for (int j = 0; j < 5 && same; j++) same = cur[i][j] == ly->lpart[i][j];
 	  ly->lchg = !same || rowsany; ly->lnp = np; for (int i = 0; i < np && i < 8; i++) for (int j = 0; j < 5; j++) ly->lpart[i][j] = cur[i][j]; }
 	const volatile uint32_t *vgen = in->vgen && !vgen_off ? in->vgen : 0;
-	static uint8_t vrr_a[4]; int vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);   /* (the row read anyway this time) */
+	/* (the row read anyway this time - docs/44: one layer's a picture, in turn; up to V23 each layer's every picture,
+	   ~3 k cycles each in the console model. A missed write is found within 256 pictures, not 64) */
+	static uint8_t vrr_a[4]; int vrr = -1;
+	if ((vrr_pic & 3) == nbg) vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);
+	LPT(0);
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
 	for (int m = 0; m < SC_MAPS; m++) {
 		if (!lv[m]) continue;
@@ -476,9 +516,28 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		uint32_t tag = 0x80000000u | (uint32_t)ly->base[m] << 8 | (uint32_t)(nc == 64 ? 64 : c0);
 		/* (docs/40: the rows from the top of the screen down - the names go to the caller in the order the raster meets
 		   them: a whole screen of names is not written in one blank, main.c nl_flush) */
-		for (int rr = 0; rr < 64; rr++) {
-			int r = ((rtop[m] < 0 ? 0 : rtop[m]) + rr) & 63;
-			if (!need[m][r]) continue;
+		/* (docs/44: the rows to visit, picked first in a tight loop - a row the counts say is as it was, at the same
+		   columns, is not this picture's re-read row: not visited. Up to V23 each needed row came into the loop below,
+		   ~300 cycles in the console model before it was let go; ~27 of a layer's 30 in the ruins) */
+		uint8_t vis[64]; int nvis = 0;
+		{ int rt = rtop[m] < 0 ? 0 : rtop[m];
+		  if (refmode && vgen) {
+			uint32_t va = *in->vall; const volatile uint32_t *vg = vgen + (base >> 7);
+			for (int rr = 0; rr < 64; rr++) {
+				int r = (rt + rr) & 63;
+				if (!need[m][r]) continue;
+				const uint32_t *sg = ly->sig[m][r];
+#ifndef SC_VGEN_CHECKALL
+				if (sg[0] == tag && sg[1] == vg[r] + va && r != vrr) continue;
+#endif
+				vis[nvis++] = (uint8_t)r;
+			}
+		  } else for (int rr = 0; rr < 64; rr++) { int r = (rt + rr) & 63; if (need[m][r]) vis[nvis++] = (uint8_t)r; } }
+		for (int iv = 0; iv < nvis; iv++) {
+			int r = vis[iv];
+#ifdef SC_LPROF
+			sc_lprof2[nbg][0]++; uint32_t lr_t = sc_prof_clock();
+#endif
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
 #ifdef SC_DBGB
 			uint32_t b0 = sc_prof_clock(), b1 = b0;
@@ -496,7 +555,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_VGEN_CHECKALL                 /* (a test: every row the counts let go read anyway, docs/27) */
 				if (sg[0] == tag && sg[1] == g) vchk = 1;
 #else
-				if (sg[0] == tag && sg[1] == g) { if (r != vrr) continue; vchk = 1; }
+				if (sg[0] == tag && sg[1] == g) { if (r != vrr) { LPR_SKIP; continue; } vchk = 1; }
 				/* (docs/39) Not written, and the lines' left edge a few columns on: the columns that came into the 41
 				   are the only ones to go through. Up to V19 every row of the layer was gone through whole each time
 				   the scroll passed 8 pixels - 250,000 cycles, a picture lost every 32 frames of a slow scroll. */
@@ -581,6 +640,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_DBGCNT
 			o->dbg[pi0 || pi1 != nc || ng >= 0 ? 1 : 0]++; o->dbg[2] += (uint32_t)(ng >= 0 ? ng : pi1 - pi0);
 #endif
+#ifdef SC_LPROF
+			sc_lprof2[nbg][2] += (uint32_t)(ng >= 0 ? ng : pi1 - pi0);
+#endif
 			SC_YIELD(nbg);                    /* (and before each row gone through) */
 #ifdef SC_DBGB
 			b1 = sc_prof_clock();
@@ -650,8 +712,12 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_DBGB
 			SC_DBGB_END;
 #endif
+#ifdef SC_LPROF
+			sc_lprof2[nbg][1]++; sc_lprof2[nbg][3] += (uint16_t)(sc_prof_clock() - lr_t);
+#endif
 		}
 	}
+	LPT(1);
 #ifndef SC_NO_PURGE                 /* (a test: the unseen entries keep their cells, as up to V17) */
 	if (refmode) {
 		static uint8_t prr_a[4]; int pr = prr_a[nbg] = (uint8_t)((prr_a[nbg] + 1) & 63);
@@ -691,6 +757,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 		ly->special = (uint8_t)(g2 && !g1 ? 1 : 2);
 		if (g1 && g2) o->warn |= 4;                  /* (both in one picture: group 2's pens 1-7 behind the sprites) */
 	}
+	LPT(2);
 }
 
 /* A picture in two parts (docs/40): the layers - the names and tile cells, sc_layers - and the sprites, sc_sprites.
@@ -700,7 +767,7 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
    list made before was never shown (its cells and the shown list's stay safe from a new sprite). */
 void sc_layers(struct sc_out *o, const struct sc_in *in)
 {
-	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->tmiss_full = 0; o->warn = 0;
+	o->frame++; if (!o->frame) o->frame = 1; o->tnew = o->tmiss_full = 0; o->warn = 0; vrr_pic++;
 #ifdef SC_NAME_PUT
 	quar_i ^= 1; for (int i = 0; i < SC_TCELLS / 32; i++) quar[quar_i][i] = 0;   /* (the cells freed two pictures ago: free again) */
 #endif
@@ -719,6 +786,19 @@ void sc_layers(struct sc_out *o, const struct sc_in *in)
 	if (o->vbad && !vgen_off) { vgen_off = 1; for (int l = 0; l < 4; l++) for (int m = 0; m < SC_MAPS; m++) for (int r = 0; r < 64; r++) o->nbg[l].sig[m][r][0] = 0; }
 }
 
+/* (docs/44) line[] from the raster parts, for a layer whose lines were not written (lfill 0): a line in no part off,
+   its other fields as they were */
+void sc_fill_lines(struct sc_layer *ly)
+{
+	if (ly->lfill) return;
+	for (int k = 0; k < SC_LINES; k++) ly->line[k].on = 0;
+	for (int i = 0; i < ly->lnp && i < 8; i++) {
+		const int16_t *q = ly->lpart[i]; int y = q[4];
+		for (int k = q[0]; k <= q[1]; k++) { struct sc_line *ln = &ly->line[k]; ln->on = 1; ln->map = (uint8_t)q[2]; ln->x = q[3]; ln->y = (int16_t)y; y = (y + 1) & 511; }
+	}
+	ly->lfill = 1;
+}
+
 void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv)
 {
 	if (adv) { sfr++; if (!sfr) sfr = 1; }
@@ -731,9 +811,17 @@ void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv)
 	const uint16_t *src = in->sbuf;
 	/* (the list once: each entry's place, by layer in the list's order) */
 	static uint16_t ent[256]; int nent[8] = { 0 }, first[9], ne = 0;
-	for (int offs = 0; offs < in->sprite_list && ne < 256;) { uint16_t w = src[offs]; ent[ne++] = (uint16_t)offs; nent[(w >> 13) & 7]++; offs += 4 << ((w >> 11) & 3); }
-	static uint16_t ord[256]; first[0] = 0; for (int l = 0; l < 8; l++) first[l + 1] = first[l] + nent[l];
-	{ int at[8]; for (int l = 0; l < 8; l++) at[l] = first[l]; for (int i = 0; i < ne; i++) ord[at[(src[ent[i]] >> 13) & 7]++] = ent[i]; }
+	/* (docs/44: an entry whose rows are all above or below the screen - the game parks unused ones there - is left out
+	   here, by the test the loop below makes; up to V23 every entry of the list was sorted and gone through) */
+	for (int offs = 0; offs < in->sprite_list && ne < 256;) {
+		uint16_t w = src[offs]; int y0 = 384 - 16 - (w & 0x1ff) - 8, nrow = 1 << ((w >> 9) & 3);
+		if (!(y0 <= -16 || y0 - 16 * (nrow - 1) >= SC_LINES)) { ent[ne++] = (uint16_t)offs; nent[(w >> 13) & 7]++; }
+		offs += 4 << ((w >> 11) & 3);
+	}
+	static uint16_t ordb[256]; const uint16_t *ord = ordb; first[0] = 0; for (int l = 0; l < 8; l++) first[l + 1] = first[l] + nent[l];
+	{ int used = 0; for (int l = 0; l < 8; l++) used += nent[l] != 0;
+	  if (used <= 1) ord = ent;                 /* (docs/44: one layer - the list's own order) */
+	  else { int at[8]; for (int l = 0; l < 8; l++) at[l] = first[l]; for (int i = 0; i < ne; i++) ordb[at[(src[ent[i]] >> 13) & 7]++] = ent[i]; } }
 #ifdef SC_PROF
 	sc_prof[5] = sc_prof_clock();
 #endif

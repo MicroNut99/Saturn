@@ -168,6 +168,7 @@ static uint16_t sat_idx[SC_LINES][320];         // colour RAM index a pixel (0x8
 static uint16_t sat_fb[SC_LINES][320];          // VDP1's frame buffer (sprite type 0: priority bit 14, colour 10-0)
 static void sat_draw(const sc_out *o)
 {
+	for (int n = 0; n < 4; n++) sc_fill_lines(const_cast<sc_layer *>(&o->nbg[n]));   // (docs/44: lazy lines - the parts made into lines)
 	memset(sat_fb, 0, sizeof sat_fb);
 	for (int i = 0; i < o->ncmd; i++) {          // VDP1: in order, the last pixel stays; pen 0 not drawn; clipped to 320 x 240
 		const sc_cmd &c = o->cmds[i];

@@ -65,6 +65,15 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (6 Dec 2026, 23:30)
+
+- docs/44: **V24** (kit `work_claude\game_v24`; built by Claude Opus 5.5 after the handoff). **Neither V23 nor V24 has
+  been on the console.** The ruins: the slave's picture ~243 k -> ~132 k cycles in the model (lazy lines
+  `SC_LAZY_LINES` in the makefile, rows picked first, the re-read row one layer's a picture, the master's sprite
+  snapshot only the on-screen entries). Measure with `EXTRA="-DSC_LPROF -DLPROF_FROM=15400"` + `pgrun.py 19700`.
+  3 lives the default; CREDITS `PIC L / S / U` (the console's own figures - ask for a photograph in the ruins).
+- docs/43 (the handoff) still holds for the rest: its open list, how the owner works.
+
 ## Pick up here (6 Dec 2026, 22:00) - a handoff: read docs/43 first
 
 - **docs/43 is the handoff**: the last kit V23 (untested by the owner), the repository one step past it and not built

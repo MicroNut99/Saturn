@@ -126,12 +126,12 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 60, "IREM 1992 - THE ARCADE GAME", BANK_W);
 		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
 		put_text(48, 86, "THE SATURN SH-2", BANK_W);
-		put_text(48, 106, "PORTED BY MICRONUT99", BANK_Y);
+		put_text(48, 96, "PORTED BY MICRONUT99", BANK_Y);
 		put_text(48, 126, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
 		/* (docs/43: the slave's time a picture, the last 64 - layers, sprites, upload, thousands of cycles; a frame is 447) */
 		{ extern volatile uint32_t gm_pavg[3]; char *q = cat(b, "PIC L "); q = dc(q, *NCV(&gm_pavg[0])); q = cat(q, " S "); q = dc(q, *NCV(&gm_pavg[1])); q = cat(q, " U "); q = dc(q, *NCV(&gm_pavg[2])); put_text(48, 116, b, BANK_G); }
 		/* (docs/38: the SCSP's sample clock in Hz - at the load, the slave's last count, its counts off by over a tenth) */
-		{ extern volatile uint32_t gm_snd_hz[4]; char *q = cat(b, "SND "); q = dc(q, *NCV(&gm_snd_hz[0])); q = cat(q, " NOW "); q = dc(q, *NCV(&gm_snd_hz[1])); q = cat(q, " BAD "); q = hx(q, *NCV(&gm_snd_hz[2]), 2); put_text(48, 116, b, BANK_G); }
+		{ extern volatile uint32_t gm_snd_hz[4]; char *q = cat(b, "SND "); q = dc(q, *NCV(&gm_snd_hz[0])); q = cat(q, " NOW "); q = dc(q, *NCV(&gm_snd_hz[1])); q = cat(q, " BAD "); q = hx(q, *NCV(&gm_snd_hz[2]), 2); put_text(48, 106, b, BANK_G); }
 		/* (docs/35, the paged code: pieces brought into RAM, their KB, the times the cache was gone through, reads of
 		   the cart made again, pieces read again from the CD - bad ones after the slash) */
 		{ extern struct pg_stat pg_stat; extern volatile uint32_t gm_repairs, gm_repair_bad; const volatile struct pg_stat *ps = (const volatile struct pg_stat *)NCV(&pg_stat);
