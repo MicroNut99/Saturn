@@ -65,6 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 13:45)
+
+- docs/46 section 6: **V27** (kit `work_claude\game_v27`): palette by pieces, the block columns, SCREEN DIAGS `N Q V K`.
+  V26 on the console: Area 5 P60 but ~0:44-0:59 of 12-10-12 (P45-55, L 181-281). The last boss's bar: intermittent on
+  the console only (Ymir draws it right) - not found; the owner is NOT to be asked to reproduce it.
+- Profile by cycles and source line: `YMIR_PROF_CYC=1` + `EXTRA=-g` + scratch `bysrc.py` (addr2line).
+
 ## Pick up here (7 Dec 2026, 11:00)
 
 - docs/46: **V26** (kit `work_claude\game_v26`). V25 on the console: Area 5 at 55-60 most of the way; two lower

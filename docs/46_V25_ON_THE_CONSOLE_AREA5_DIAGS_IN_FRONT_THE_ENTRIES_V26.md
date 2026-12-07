@@ -57,3 +57,27 @@ on the board; on the console (09-55-54, 3:14) it shows on 2 frames in 36, at ~60
 
 Kit `work_claude\game_v26` (`GM_VER` 26; `build\game.iso` md5 `f9da2378...`): sections 2-3. **What it will not do:**
 the two lower stretches of Area 5 will be lower still, not gone; the upload's overrun; the boss's bar.
+
+## 6. V26 on the console; V27
+
+The owner's V26 captures `2026-12-07_12-10-12.mp4` (Area 5) and `12-13-06.mp4` (the last area, "the final boss played
+ok this time ... SOMETIMES its a problem"). SCREEN DIAGS readable throughout: Area 5 at P60 but for ~0:44-0:59
+(P45-55; L 181-281, S 42-73, U 41-53, B 107-208); Z 28-45 in every second of play; in the ending U 6, Z 0.
+
+A profile by source line (`EXTRA=-g` now reaches the LTO link: `makefile`; scratch `bysrc.py`, addr2line) of the
+platforms in the model: **37 % of layer() in building a row's list of columns from its changed blocks** (a loop of 8
+columns a block, the condition each time), 5 % in `sc_set` (a byte at a time), and `pal_apply` 16 k a frame - all 2 KB
+of the palette read back from the low work RAM each frame the game turns a colour (every frame in Area 5).
+
+V27 (`GM_VER` 27, kit `work_claude\game_v27`, `build\game.iso` md5 `def90265...`):
+- a block wholly in the 41 columns gives its 8 at once (checked against the old loop for all 64 x 8 cases); `sc_set`
+  by words;
+- **the palette by 64-byte pieces** (`glue.c commit`): the master compares with its own copy (2 KB), writes only the
+  pieces that differ (this copy's and the one before's), `gm_frame.pal_mask`; the slave reads only those pieces when it
+  holds the copy before (`main.c pal_apply`). Model: upload 25 -> 16 k a picture in Area 5; BEST PILOTS' fade now 0
+  pixels off MAME (was 10-16 k pixels a colour step off);
+- SCREEN DIAGS' second line: `N` names a picture, `Q` their writes and the VDP2 registers (k cycles), `V` the most
+  sprite commands in a list (the last boss: ~360 in the model, Area 5 ~120), `K` blanks VDP1 was still drawing at
+  (EDSR's CEF) - the last boss's bar is the console's alone, the model draws it on every second frame as MAME.
+Model: `fullpad` 14,000 frames vbad 0, no picture short of a cell, no span under 50; demos against MAME 60 pictures, 30
+equal, none over 10,000 (demo 1 a few thousand off: the demo's own score differs - the run, not the colours).

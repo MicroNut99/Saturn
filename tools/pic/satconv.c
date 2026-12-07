@@ -16,7 +16,17 @@
    report of the console since V15's VRAM cycle patterns) unless SC_WRCHECK. Two reads and a read back of every new
    cell were most of a new cell's time: a screen of new tiles stood the picture still for 12 frames on the console,
    a scene of new sprites every frame ran at half the pictures. */
-static void sc_set(void *d, int v, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)v; }
+static void sc_set(void *d, int v, unsigned long n)
+{
+	unsigned char *p = d;
+	if (!((unsigned long)p & 3)) {                /* (docs/46: by words when it can - 5 % of the layers' time was this, a byte at a time) */
+		uint32_t w = (uint32_t)(v & 0xff) * 0x01010101u, *q = (uint32_t *)(void *)p;
+		for (; n >= 16; n -= 16, q += 4) { q[0] = w; q[1] = w; q[2] = w; q[3] = w; }
+		for (; n >= 4; n -= 4) *q++ = w;
+		p = (unsigned char *)q;
+	}
+	while (n--) *p++ = (unsigned char)v;
+}
 #ifndef SC_PURGE                     /* (the caller's: the CPU cache's lines of n bytes at p thrown away) */
 #define SC_PURGE(p, n) ((void)0)
 #endif
@@ -671,12 +681,24 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 						if (d >= 1 && d <= 8) { for (int i = 41 - d; i < 41; i++) gl[ng++] = (uint8_t)((c0 + i) & 63); SC_ROW_FRESH(row, 256); }
 						else if (d >= 56) { for (int i = 0; i < 64 - d; i++) gl[ng++] = (uint8_t)((c0 + i) & 63); SC_ROW_FRESH(row, 256); }
 						uint32_t x0 = w0 ^ bs[0], x1 = w1 ^ bs[1];
-						for (int k = 0; k < 8 && (x0 | x1); k++) {
-							uint32_t x = k < 4 ? x0 : x1; int sh = 24 - 8 * (k & 3);        /* (the SH-2's order: block k the k-th byte) */
-							if (!((sh == 24 ? x >> 24 : sh == 16 ? x >> 16 : sh == 8 ? x >> 8 : x) & 0xff)) continue;
-							int any = 0;
-							for (int c = 8 * k; c < 8 * k + 8; c++) if (((c - c0) & 63) < 41) { gl[ng++] = (uint8_t)c; any = 1; }
-							if (any && !d) SC_ROW_FRESH(row + 16 * k, 32);
+						if (x0 | x1) {
+							/* (the SH-2's order: block k the k-th byte. docs/46: a block wholly in the 41 - most of them -
+							   its eight columns at once; this loop was over a third of the layers' time) */
+							const uint8_t xb[8] = { (uint8_t)(x0 >> 24), (uint8_t)(x0 >> 16), (uint8_t)(x0 >> 8), (uint8_t)x0,
+							                        (uint8_t)(x1 >> 24), (uint8_t)(x1 >> 16), (uint8_t)(x1 >> 8), (uint8_t)x1 };
+							for (int k = 0; k < 8; k++) {
+								if (!xb[k]) continue;
+								int c = 8 * k, p = (c - c0) & 63, any = 1;
+								if (p <= 33) {
+									uint8_t *g = gl + ng; ng += 8;
+									g[0] = (uint8_t)c; g[1] = (uint8_t)(c + 1); g[2] = (uint8_t)(c + 2); g[3] = (uint8_t)(c + 3);
+									g[4] = (uint8_t)(c + 4); g[5] = (uint8_t)(c + 5); g[6] = (uint8_t)(c + 6); g[7] = (uint8_t)(c + 7);
+								} else if (p <= 40 || p >= 57) {
+									any = 0;
+									for (int j = 0; j < 8; j++) if (((p + j) & 63) < 41) { gl[ng++] = (uint8_t)(c + j); any = 1; }
+								} else any = 0;
+								if (any && !d) SC_ROW_FRESH(row + 16 * k, 32);
+							}
 						}
 					}
 				}

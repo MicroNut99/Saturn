@@ -6,7 +6,7 @@
 
 /* a frame for the picture: the video ports (80h-9Fh) of each raster part, lines y0-y1 (MAME's lines 0-247) */
 struct gm_seg { int16_t y0, y1; uint16_t ports[16]; };
-struct gm_frame { int nseg; struct gm_seg seg[8]; uint32_t pal_seq, pal_idx, no, rs, spr; };   /* (the palette's copy that goes with it: GM_PSNAP, docs/33) */
+struct gm_frame { int nseg; struct gm_seg seg[8]; uint32_t pal_seq, pal_idx, no, rs, spr, pal_mask; };   /* (pal_mask, docs/46: the 64-byte pieces of the palette that differ from the copy before) */   /* (the palette's copy that goes with it: GM_PSNAP, docs/33) */
 extern volatile struct gm_frame gm_frames[2];      /* (the master writes gm_frames[gm_frame_no & 1], cache-through) */
 extern volatile uint32_t gm_frame_no;
 extern volatile uint32_t gm_vbl;                   /* the Saturn's VBLANK-INs (main.c) */
@@ -39,7 +39,7 @@ void gm_menu_init(void);
 void gm_pad_frame(void);
 uint16_t gm_dsw(void);
 
-#define GM_VER "26"                                /* (the loading screen, the stop report) */
+#define GM_VER "27"                                /* (the loading screen, the stop report) */
 #define GM_V33 0x00200000u
 #define GM_G_AT 0x025A8000u                        /* (V18: 120 KB down - the store is 200 KB smaller, the ending's sprites are in the pack: docs/37) */
 /* What each map name was made from (4 layers x 2 maps x 16 KB) in the V33's memory where R-Type Leo has nothing:

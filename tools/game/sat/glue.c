@@ -188,7 +188,7 @@ static void commit(void)
 	pub_pend = 0;
 	/* (docs/33: the palette as this frame ends - a copy when a colour was written, and each 32nd frame for a writer the
 	   list of them lacks; two places in turn, the place's number 0 while it is written) */
-	{ static uint32_t ps_gen = 0xffffffffu, ps_seq; static uint8_t ps_idx, ps_n;
+	{ static uint32_t ps_gen = 0xffffffffu, ps_seq, ps_prev = 0xffffffffu; static uint8_t ps_idx, ps_n;
 #ifdef GM_PGEN
 	  if (gm_pgen != ps_gen || !(++ps_n & 31))
 #else
@@ -199,11 +199,24 @@ static void commit(void)
 	    volatile uint32_t *mark = (volatile uint32_t *)((GM_PSNAP + 0x1000u + 4u * ps_idx) | 0x20000000u);
 	    volatile uint32_t *d = (volatile uint32_t *)((GM_PSNAP + 0x800u * ps_idx) | 0x20000000u);
 	    const uint32_t *sp = (const uint32_t *)(v33_mem + 0xf8800);
+	    /* (docs/46: by 64-byte pieces against the master's own copy - only the pieces that differ are written, those of
+	       this copy and of the one before (the place holds the copy two before); the slave reads only this copy's, when
+	       it took the one before. Up to V26 all 2 KB each time, and the slave read all 2 KB back: 16 k cycles a frame in
+	       the model in Area 5, where a few colours turn every frame) */
+	    static uint32_t ps_sh[512]; static uint8_t ps_full = 2;
+	    uint32_t now = 0, bit = 1;
 	    *mark = 0;
-	    for (int i = 0; i < 512; i += 4) { d[i] = sp[i]; d[i + 1] = sp[i + 1]; d[i + 2] = sp[i + 2]; d[i + 3] = sp[i + 3]; }
+	    for (int ch = 0; ch < 32; ch++, bit <<= 1) {
+	      const uint32_t *s = sp + 16 * ch; uint32_t *h = ps_sh + 16 * ch; uint32_t x = 0;
+	      for (int j = 0; j < 16; j++) x |= s[j] ^ h[j];
+	      if (x) { now |= bit; for (int j = 0; j < 16; j++) h[j] = s[j]; }
+	      if (ps_full || ((now | ps_prev) & bit)) { volatile uint32_t *q = d + 16 * ch; for (int j = 0; j < 16; j++) q[j] = s[j]; }
+	    }
+	    if (ps_full) { ps_full--; now = 0xffffffffu; }
+	    ps_prev = now;
 	    *mark = ps_seq;
 	  }
-	  f->pal_seq = ps_seq; f->pal_idx = ps_idx; f->no = gm_frame_no + 1; }
+	  f->pal_mask = ps_prev; f->pal_seq = ps_seq; f->pal_idx = ps_idx; f->no = gm_frame_no + 1; }   /* (the mask of the copy pal_seq names) */
 	/* (docs/33: a playfield with rowscroll - its control's bit 6, the title's logo - has its table copied too, 512 words,
 	   two places in turn: the slave read it as the master wrote the next frame's, the picture's lower lines a frame old.
 	   f->rs: bit L the table is there, bit 4 + L which of the two) */

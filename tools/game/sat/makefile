@@ -19,3 +19,4 @@ include $(COMPILER_DIR)/COMMON/jo_engine_makefile
 LIBS := gen_sat.o $(LIBS)
 comma := ,
 LDFLAGS += -Wl,--defsym,_v33_mem=0x00200000 -Wl,--defsym,_v33_irq_flag=_v33+81 -Wl,--defsym,_v33_unwind=_v33+82 -Wl,--defsym,_gen_ssb=_v33_e -Wl,--defsym,_gen_sbk=_v33_mem-_v33_e
+LDFLAGS += $(filter -g,$(EXTRA))                 # (docs/46: -g in EXTRA reaches the LTO link too - the profile by source line)

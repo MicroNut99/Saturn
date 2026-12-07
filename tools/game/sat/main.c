@@ -366,7 +366,12 @@ static void pal_apply(void)
 	/* (its 128 cache lines purged one by one - the associative purge area - then read through the cache: a read without
 	   the cache costs ~60 cycles a word) */
 	uint32_t at = GM_PSNAP + 0x800u * idx;
-	for (uint32_t a = at; a < at + 0x800u; a += 16) *(volatile uint32_t *)(0x40000000u | a) = 0;
+	/* (docs/46: only the pieces that differ from the copy before, when that is the copy the colour RAM holds - and piece
+	   0, colour 0 the back screen's) */
+	uint32_t mask = (seq == ps_seq_done + 1 && !pal_dirty) ? (fr->pal_mask | 1u) : 0xffffffffu;
+	{ uint32_t bit = 1; for (uint32_t a = at; a < at + 0x800u; a += 64, bit <<= 1) if (mask & bit) {
+		*(volatile uint32_t *)(0x40000000u | a) = 0; *(volatile uint32_t *)(0x40000000u | (a + 16)) = 0;
+		*(volatile uint32_t *)(0x40000000u | (a + 32)) = 0; *(volatile uint32_t *)(0x40000000u | (a + 48)) = 0; } }
 	const uint32_t *pal = (const uint32_t *)at;
 	/* (docs/36: V16 on the console - dots on the picture's first two lines every 32 frames and in every fade. A write
 	   to the colour RAM while the picture is drawn shows as a dot, and all 1,024 colours were written at each copy, the
@@ -383,12 +388,16 @@ static void pal_apply(void)
 	  if (back_want != back_now) return; }     /* (and the other colours wait with it: the new scene's colours on the old scene's names were the rest of the flash) */
 	if (pal_dirty == 1) { for (int i = 0; i < 512; i++) cram_sh[i] = 0xffffffffu; pal_dirty = 2; }
 	int whole = 1, nw = 0;
-	for (int i = 0; i < 512; i++) {
-		uint32_t w = pal[i] & 0x7fff7fffu;
-		if (w == cram_sh[i]) continue;
-		if (!(nw++ & 3)) { uint16_t st = VDP2_TVSTAT; unsigned ln = (VDP2_VCNT >> 1) & 0x1ffu; if (!(st & 8) || ln >= 261) { whole = 0; break; } }   /* (TVSTAT read: the counters latched; VCNT bits 9-1: the line) */
-		VDP2_CRAM[2 * i] = (uint16_t)(w >> 16); VDP2_CRAM[2 * i + 1] = (uint16_t)w; cram_sh[i] = w;
-	}
+	{ uint32_t bit = 1;
+	  for (int ch = 0; ch < 32 && whole; ch++, bit <<= 1) {
+		if (!(mask & bit)) continue;                   /* (a piece as it was) */
+		for (int i = 16 * ch; i < 16 * ch + 16; i++) {
+			uint32_t w = pal[i] & 0x7fff7fffu;
+			if (w == cram_sh[i]) continue;
+			if (!(nw++ & 3)) { uint16_t st = VDP2_TVSTAT; unsigned ln = (VDP2_VCNT >> 1) & 0x1ffu; if (!(st & 8) || ln >= 261) { whole = 0; break; } }   /* (TVSTAT read: the counters latched; VCNT bits 9-1: the line) */
+			VDP2_CRAM[2 * i] = (uint16_t)(w >> 16); VDP2_CRAM[2 * i + 1] = (uint16_t)w; cram_sh[i] = w;
+		}
+	  } }
 	/* (docs/41: the back screen's colour, the M92's colour 0. As BEST PILOTS gives way to the title the game sets it grey
 	   a frame before the title's black layer covers it: one grey frame on the board (MAME's 3836), two on the console,
 	   the layers coming a picture later - the owner: "an annoying set of flashes". A colour that comes after black
@@ -449,10 +458,14 @@ static void vdp2_regs(void)
 /* (the kept part of a picture: its names, then its registers - docs/33. docs/40: a whole screen of names, area 3's demo
    3,567, is not written in a blank; the registers first then - the scroll and the maps of the new picture from its
    first line, the names racing the raster down the screen - not the old scroll over new names until the list ends) */
+static uint16_t frt(void);
+static uint32_t dg_qt, dg_qn;                         /* (docs/46: the names' writes in the blank - ticks, names - for SCREEN DIAGS' N and Q) */
 static void pv_write(void)
 {
 	int k = nl_cur ^ 1;
+	uint16_t t = frt(); dg_qn += nl_n[k];
 	if (nl_n[k] > 512) { vdp2_regs(); nl_flush(k); } else { nl_flush(k); vdp2_regs(); }
+	dg_qt += (uint16_t)(frt() - t);
 }
 static void vdp2_rest(void)
 {
@@ -477,12 +490,15 @@ void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; *(volatile uint
      F  V33 instructions on MAME's core (code the translation lacks)
      X  the slave waiting for the master's next frame, C  the frame taken to the layers' start (the sprite copy),
      B  waiting for the blank, O  the sound, the colours, a kept VDP2 part - thousands of cycles a picture: with L S U
-     they make up the whole second (447 x 60 / P a picture);  Z  uploads that ran past the blank
+     they make up the whole second (447 x 60 / P a picture);  Z  uploads that ran past the blank;  N  names written a
+     picture, Q  their writes and the VDP2 registers in the blank - thousands of cycles, part of U or O;  V  the most
+     sprite commands in a list, K  blanks VDP1 was still drawing at - its list cut there (docs/46)
    Drawn as VDP1 sprites in RGB (SPCLMD: bit 15 set) from a font made at the start from the menu's, on a black box. */
 #define DFONT_AT 0x71000                              /* (VDP1 VRAM: 46 characters of 8 x 8 RGB, 128 bytes each) */
 static uint32_t dg_ot;                                /* (the slave's time in the sound, the colours, a kept VDP2 part since the last picture: ticks) */
+static uint32_t dg_k, dg_v;                           /* (docs/46: SCREEN DIAGS' K - blanks VDP1 was still drawing at, its list then cut; V - most commands in a list) */
 static volatile uint32_t dg_val[16];                  /* (P G L S U W F, then X C B O Z: made by the slave each second) */
-static char dg_txt[2][40]; static uint8_t dg_len[2], dg_font;
+static char dg_txt[2][48]; static uint8_t dg_len[2], dg_font;
 static void dg_font_make(void)
 {
 	/* (from the menu's 4-bit font at 0x70000 - its pens 1: the glyph - yellow; 0 transparent) */
@@ -496,10 +512,10 @@ static int dg_idx(char c) { return c >= '0' && c <= '9' ? c - '0' + 1 : c >= 'A'
 static char *dg_num(char *p, uint32_t v) { char t[10]; int n = 0; if (v > 99999) v = 99999; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *p++ = t[--n]; return p; }
 static void dg_text(void)
 {
-	static const char nm[12] = { 'P', 'G', 'L', 'S', 'U', 'W', 'F', 'X', 'C', 'B', 'O', 'Z' };
+	static const char nm[16] = { 'P', 'G', 'L', 'S', 'U', 'W', 'F', 'X', 'C', 'B', 'O', 'Z', 'N', 'Q', 'V', 'K' };
 	for (int l = 0; l < 2; l++) {
 		char *p = dg_txt[l];
-		for (int i = l ? 7 : 0, e = l ? 12 : 7; i < e; i++) { if (p != dg_txt[l]) *p++ = ' '; *p++ = nm[i]; p = dg_num(p, dg_val[i]); }
+		for (int i = l ? 7 : 0, e = l ? 16 : 7; i < e; i++) { if (p != dg_txt[l]) *p++ = ' '; *p++ = nm[i]; p = dg_num(p, dg_val[i]); }
 		dg_len[l] = (uint8_t)(p - dg_txt[l]);
 	}
 }
@@ -526,6 +542,7 @@ static void vdp1_list(void)
 	static int cmax[2];
 	if (*(volatile int *)NC(&gm_vdp1_dirty)) cmax[0] = cmax[1] = 0;   /* (the master's word: past the cache) */
 	int t = vt_cur ^ 1, n = o->ncmd > VT_MAX ? VT_MAX : o->ncmd;
+	if ((uint32_t)n > dg_v) dg_v = (uint32_t)n;
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + VT_AT(t);
 	const struct sc_cmd *k0 = o->cmds + (o->ncmd - n);   /* (more than a list holds: the M92's first sprites - drawn last, in front - kept) */
 	for (int i = 0; i < n; i++, c += 16) {
@@ -542,6 +559,7 @@ static void vdp1_list(void)
 }
 static inline void vdp1_flip(void)
 {
+	if (!(VDP1_REG(0x10) & 2)) dg_k++;             /* (EDSR's CEF: the list being drawn has not reached its end) */
 	if (!vt_new) return;
 	int t = vt_cur ^ 1;
 	((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(t);
@@ -995,7 +1013,7 @@ static void slave_main(void)
 			dg_val[0] = s_n * 60 / (vb - s_v); dg_val[1] = (g - s_g0) * 60 / (vb - s_v);
 			dg_val[2] = s_l * 128 / s_n / 1000; dg_val[3] = s_s * 128 / s_n / 1000; dg_val[4] = s_u * 128 / s_n / 1000; dg_val[5] = s_w * 128 / 1000;
 			dg_val[6] = f - s_f0;
-			dg_val[7] = s_x * 128 / s_n / 1000; dg_val[8] = s_c * 128 / s_n / 1000; dg_val[9] = s_b * 128 / s_n / 1000; dg_val[10] = s_o * 128 / s_n / 1000; dg_val[11] = s_z;
+			dg_val[7] = s_x * 128 / s_n / 1000; dg_val[8] = s_c * 128 / s_n / 1000; dg_val[9] = s_b * 128 / s_n / 1000; dg_val[10] = s_o * 128 / s_n / 1000; dg_val[11] = s_z; dg_val[12] = dg_qn / s_n; dg_val[13] = dg_qt * 128 / s_n / 1000; dg_qn = dg_qt = 0; dg_val[14] = dg_v; dg_val[15] = dg_k; dg_v = dg_k = 0;
 			dg_text();
 			s_v = vb; s_g0 = g; s_f0 = f; s_n = s_l = s_s = s_u = s_w = s_x = s_c = s_b = s_o = s_z = 0;
 		  } }
