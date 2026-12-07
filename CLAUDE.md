@@ -65,7 +65,21 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 19:15)
+## Pick up here (6 Dec 2026, 21:30)
+
+- docs/42: **V23** (kit `work_claude\game_v23`, coverage `game2k`). **Not on the console yet.** V22 on the console:
+  INVULNERABLE by the game's switch is right (no second ship, the score counts).
+  - **The ruins' hitch**: every 64 pixels the game writes the map's strip, every row's count moves. V23: `gm_vblk[]`
+    (a count per 8 entries, raised BEFORE the row's - all three writers) and satconv's list of columns (`in->vblk`;
+    check `-DSC_BLK_CHECK`, `vbad` 0). Model: those pictures 450-580 k -> 400-440 k: **~1,100 cycles a row before its
+    entries are not explained (`-DSC_DBGB`) - the next thing there.** Whether the game itself is slow in the ruins on
+    the console is not known (CREDITS in the ruins: SPEED, FB).
+  - Defaults: 5 lives, CONTINUE on, AUTOFIRE on. **Open: with 5 lives 93,295 instructions on the core in `late.sh`
+    (3 lives: 8,618) - `-DGM_FBLOG`, then a MAME trace with that DIP, coverage `game2l`.**
+  - ENTER YOUR NAME (state 5): A / B / C = button 1, up = right, down = left, START = finish (`menu.c`). Not run in
+    the emulator.
+- (19:15, V22:)
+
 
 - docs/41: **V22** (kit `work_claude\game_v22`, coverage **`rtwork/sat/game2k`**). **Not on the console yet.**
   - **The owner's words about a capture come first: he saw purple shots along the top of the screen in five captures

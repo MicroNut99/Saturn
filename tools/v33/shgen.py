@@ -463,6 +463,8 @@ class Gen:
         # (the host address is r0 + the base register; the V33's, that less v33_mem - page E's own array lies far outside)
         a.I('stc.l\tsr,@-r15', 'mov.l\tr1,@-r15', 'mov.l\tr2,@-r15', 'mov\tr0,r2', 'add\t%s,r2' % base)
         a.lit('r1', '_v33_mem+0xd0000'); a.I('sub\tr1,r2'); a.lit('r1', 0x10000); a.I('cmp/hs\tr1,r2'); a.br('bt', skip)
+        # (docs/42: first the count of the write's 32 bytes - 8 entries of the row - in gm_vblk[], a byte each; then the row's)
+        a.I('mov.l\tr2,@-r15', 'shlr2\tr2', 'shlr2\tr2', 'shlr\tr2'); a.lit('r1', '_gm_vblk'); a.I('add\tr1,r2', 'mov.b\t@r2,r1', 'add\t#1,r1', 'mov.b\tr1,@r2', 'mov.l\t@r15+,r2')
         a.I('shlr8\tr2', 'shll2\tr2'); a.lit('r1', '_gm_vgen'); a.I('add\tr1,r2', 'mov.l\t@r2,r1', 'add\t#1,r1', 'mov.l\tr1,@r2')
         a.lab(skip)
         a.I('mov.l\t@r15+,r2', 'mov.l\t@r15+,r1', 'ldc.l\t@r15+,sr')

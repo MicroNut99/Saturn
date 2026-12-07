@@ -280,6 +280,8 @@ static void spr_unpack(const uint32_t *z, uint32_t *out)
 		z += (n + 3) >> 2;
 	}
 }
+/* (docs/42: the block counts each row was last seen with, and a row's columns to go through) */
+static uint32_t vbs[4][SC_MAPS][64][2];
 /* (docs/40: the sprites' own picture count - a sprite picture can be made while a layer pass runs, sc_sprites) */
 static uint16_t sfr = 1;
 __attribute__((noinline)) static int spr_cell(struct sc_out *o, const struct sc_in *in, int code)
@@ -478,9 +480,14 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 			int r = ((rtop[m] < 0 ? 0 : rtop[m]) + rr) & 63;
 			if (!need[m][r]) continue;
 			const uint16_t *row = in->vram + ((base + 128 * r) & 0x7fff);   /* (a row's 64 entries: code, attribute) */
+#ifdef SC_DBGB
+			uint32_t b0 = sc_prof_clock(), b1 = b0;
+#define SC_DBGB_END o->dbgt[0] += (uint16_t)(b1 - b0), o->dbgt[1] += (uint16_t)(sc_prof_clock() - b1), o->dbgt[2]++
+#endif
 			uint32_t *srow = refmode ? ly->src[m] + r * 64 : 0;
 			int vchk = 0;
 			int pi0 = 0, pi1 = nc;              /* (the columns gone through, of the nc from c0: all of them, or - below - the new ones) */
+			int ng = -1; uint8_t gl[80];        /* (docs/42: or the columns listed in gl[]) */
 			if (nbg == 1 && !srow) pf2_grp[0][m][r] = pf2_grp[1][m][r] = 0;   /* (the row made whole: counted again) */
 			if (srow && vgen) {     /* (the master's count of its writes to the row's 256 bytes: the same, and the same columns -
 			                           the row as it was, not read; one row a layer a picture read anyway - docs/27) */
@@ -499,8 +506,57 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 					else if (d >= 56) pi1 = 64 - d;                      /* (to the left: the first 64 - d) */
 				}
 #endif
+				/* (docs/42) Written - and by the counts of its eight 8-entry blocks, where. The ruins' scroll: every 64
+				   pixels the game writes the map's next strip, 8 columns of every row, ahead of the picture; each row's
+				   count moved and all three layers were gone through whole, 3,700 entries for 86 changed - a picture of
+				   1.2 frames in the model each 64 frames, 2-4 on the console: the ruins' hitch about once a second.
+				   Now only the columns of the blocks written, and those the scroll brought in. The writer raises a
+				   block's count before the row's and this side reads them after the row's: a write counted in g has
+				   its block's count here; one whose block is counted and its row not yet is in the data read now and
+				   leaves the blocks as stored at the row's next count - nothing to go through then. Byte counts: only
+				   when the row's count moved by under 200. */
+				const volatile uint32_t *vb = in->vblk ? (const volatile uint32_t *)(const void *)(in->vblk + (((base + 128 * r) & 0x7fff) >> 4)) : 0;
+				uint32_t *bs = vbs[nbg][m][r];
+				uint32_t w0 = 0, w1 = 0;
+				if (vb) { w0 = vb[0]; w1 = vb[1]; }             /* (the row's eight counts, two reads past the cache) */
+				if (vb && !vchk && sg[1] != g && g - sg[1] < 200u && nc == 41 && r != vrr && (sg[0] & 0xffffff00u) == (tag & 0xffffff00u) && (sg[0] & 0xff) < 64) {
+					int d = (c0 - (int)(sg[0] & 0xff)) & 63;
+					if (d <= 8 || d >= 56) {
+						/* (the columns as a list - the scroll's, then the changed blocks' in the 41: the row's loop goes
+						   through these alone, and only their bytes are read fresh) */
+						ng = 0;
+						if (d >= 1 && d <= 8) { for (int i = 41 - d; i < 41; i++) gl[ng++] = (uint8_t)((c0 + i) & 63); SC_ROW_FRESH(row, 256); }
+						else if (d >= 56) { for (int i = 0; i < 64 - d; i++) gl[ng++] = (uint8_t)((c0 + i) & 63); SC_ROW_FRESH(row, 256); }
+						uint32_t x0 = w0 ^ bs[0], x1 = w1 ^ bs[1];
+						for (int k = 0; k < 8 && (x0 | x1); k++) {
+							uint32_t x = k < 4 ? x0 : x1; int sh = 24 - 8 * (k & 3);        /* (the SH-2's order: block k the k-th byte) */
+							if (!((sh == 24 ? x >> 24 : sh == 16 ? x >> 16 : sh == 8 ? x >> 8 : x) & 0xff)) continue;
+							int any = 0;
+							for (int c = 8 * k; c < 8 * k + 8; c++) if (((c - c0) & 63) < 41) { gl[ng++] = (uint8_t)c; any = 1; }
+							if (any && !d) SC_ROW_FRESH(row + 16 * k, 32);
+						}
+					}
+				}
+				if (vb) { bs[0] = w0; bs[1] = w1; }
+#ifdef SC_DBGB
+				{ uint32_t bA = sc_prof_clock(); o->dbgt[3] += (uint16_t)(bA - b0); b0 = bA; }
+#endif
 				sg[0] = tag; sg[1] = g;
-				SC_ROW_FRESH(row, 256);   /* (the row's data no older than its count: the cache may hold it from another layer) */
+				if (ng < 0) SC_ROW_FRESH(row, 256);   /* (the row's data no older than its count: the cache may hold it from another layer) */
+#ifdef SC_BLK_CHECK                     /* (a test, docs/42: the columns not gone through must be as they were) */
+				if (ng >= 0) {
+					uint8_t gk[64]; for (int i = 0; i < 64; i++) gk[i] = 0;
+					for (int i = 0; i < ng; i++) gk[gl[i]] = 1;
+					SC_ROW_FRESH(row, 256);
+					for (int i = 0, c = c0; i < nc; i++, c = (c + 1) & 63)
+						if (!gk[c] && srow[c] != SC_PAIR(row + 2 * c)) {
+							const volatile uint32_t *gp = &vgen[((base + 128 * r) & 0x7fff) >> 7]; int t = 20000;
+							while (t && *gp + *in->vall == g) t--;
+							if (!t && !o->vbad++) o->vbad_row = ((base + 128 * r) & 0x7fff) >> 7;
+							ng = -1; break;
+						}
+				}
+#endif
 #ifdef SC_PART_CHECK                    /* (a test, docs/39: the columns not gone through must be as they were - vbad counts one that is not) */
 				if (pi0 || pi1 != nc) for (int i = 0, c = c0; i < nc; i++, c = (c + 1) & 63)
 					if ((i < pi0 || i >= pi1) && srow[c] != SC_PAIR(row + 2 * c)) {
@@ -523,10 +579,14 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				sg[0] = tag; sg[1] = s1; sg[2] = s2;
 			}
 #ifdef SC_DBGCNT
-			o->dbg[pi0 || pi1 != nc ? 1 : 0]++; o->dbg[2] += (uint32_t)(pi1 - pi0);
+			o->dbg[pi0 || pi1 != nc || ng >= 0 ? 1 : 0]++; o->dbg[2] += (uint32_t)(ng >= 0 ? ng : pi1 - pi0);
 #endif
 			SC_YIELD(nbg);                    /* (and before each row gone through) */
-			for (int i = pi0, c = (c0 + pi0) & 63; i < pi1; i++, c = (c + 1) & 63) {
+#ifdef SC_DBGB
+			b1 = sc_prof_clock();
+#endif
+			for (int i = ng >= 0 ? 0 : pi0, ie = ng >= 0 ? ng : pi1, c = (c0 + pi0) & 63; i < ie; i++, c = (c + 1) & 63) {
+				if (ng >= 0) c = gl[i];
 				uint32_t key = SC_PAIR(row + 2 * c);   /* code << 16 | attribute */
 				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
 					uint32_t old = srow[c];
@@ -587,6 +647,9 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 				o->dbgt[2] += (uint16_t)(sc_prof_clock() - n3);
 #endif
 			}
+#ifdef SC_DBGB
+			SC_DBGB_END;
+#endif
 		}
 	}
 #ifndef SC_NO_PURGE                 /* (a test: the unseen entries keep their cells, as up to V17) */

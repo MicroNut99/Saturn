@@ -26,7 +26,8 @@ extern volatile uint32_t gm_stat[16];
 #define BANK_G 61
 
 /* ---- the options (save.c keeps them) */
-uint8_t gm_opt[8];                          /* lives, difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
+/* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
+uint8_t gm_opt[8] = { 3, 0, 0, 0, 0, 1, 0, 0 };   /* lives (3 = "5"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
 enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_NOFLASH };
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
@@ -273,6 +274,33 @@ void gm_pad_frame(void)
 	keys = read_keys();
 	if (key_hold) { key_hold &= keys; keys &= ~key_hold; }
 	uint16_t p = 0xffff, c = 0xffff;
+	/* (docs/42, the owner: "When entering initials the A, B and C buttons select the character. The Start Button
+	   finishes the Initial entry. Up on the D pad is the same as Pressing Right and Down ... the same as Pressing left."
+	   The game's state 5 is ENTER YOUR NAME (MAME): right and left go through the letters, button 1 takes one, three
+	   and a pilot is done. There: A, B or C a press of button 1 (four frames, whatever AUTOFIRE says; no start, no
+	   force), up with right and down with left, a tap of START button 1 again and again until the state is left - no
+	   coin. Both pads.) */
+	if (gm_save_ready() && gm_peek(GAME_STATE) == 5) {
+		static int b_send[2], fin[2]; static uint32_t was2;
+		uint32_t k2 = read_keys2(), kk[2] = { keys, k2 }, ww[2] = { keys_was, was2 };
+		for (int j = 0; j < 2; j++) {
+			uint32_t k = kk[j], w = ww[j]; int sh = 8 * j;
+			if (k & (K_RIGHT | K_UP)) p &= (uint16_t)~(0x01 << sh);
+			if (k & (K_LEFT | K_DOWN)) p &= (uint16_t)~(0x02 << sh);
+			if ((k & (K_A | K_B | K_C)) && !(w & (K_A | K_B | K_C))) { b_send[j] = 4; fin[j] = 0; }
+			if (j == 1 && (k & K_START) && !(w & K_START)) fin[j] = 6 * 12;
+			if (fin[j]) { if (fin[j]-- % 12 >= 8) p &= (uint16_t)~(0x80 << sh); }
+			if (b_send[j]) { b_send[j]--; p &= (uint16_t)~(0x80 << sh); }
+		}
+		if (keys & K_START) {
+			if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
+		} else {
+			if (st_held > 0 && st_held < 30) fin[0] = 6 * 12;
+			st_held = 0;
+		}
+		gm_pad1 = p; gm_coins = c; keys_was = keys; was2 = k2;
+		return;
+	}
 	if (keys & K_RIGHT) p &= ~0x01;
 	if (keys & K_LEFT) p &= ~0x02;
 	if (keys & K_DOWN) p &= ~0x04;

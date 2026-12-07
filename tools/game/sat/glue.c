@@ -26,8 +26,9 @@ uint16_t v33c_rw(uint32_t a) { return (uint16_t)(*mb(a) | *mb(a + 1) << 8); }
 /* the M92's VRAM written: a count for each 256 bytes, raised after the write, read by the slave before it reads the row
    (satconv in->vgen, docs/27); gm_vall for a write that cannot be placed */
 volatile uint32_t gm_vgen[256], gm_vall;
+volatile uint8_t gm_vblk[2048] __attribute__((aligned(4)));                 /* (docs/42: a count for each 8 entries of a row, raised before the row's) */
 volatile uint32_t gm_pgen;                    /* (the palette written: docs/28) */
-void v33c_wb(uint32_t a, uint8_t d) { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; *mb(a) = d; if (a - 0xd0000 < 0x10000) gm_vgen[(a - 0xd0000) >> 8]++; else if (a - 0xf8800 < 0x800) gm_pgen++; }
+void v33c_wb(uint32_t a, uint8_t d) { a &= 0xfffff; if (a < 0xc0000 || a >= 0xffff0) return; *mb(a) = d; if (a - 0xd0000 < 0x10000) { gm_vblk[(a - 0xd0000) >> 5]++; gm_vgen[(a - 0xd0000) >> 8]++; } else if (a - 0xf8800 < 0x800) gm_pgen++; }
 void v33c_ww(uint32_t a, uint16_t d) { v33c_wb(a, (uint8_t)d); v33c_wb(a + 1, (uint8_t)(d >> 8)); }
 void v33_wb_slow(uint32_t a, uint8_t d) { v33c_wb(a, d); }
 

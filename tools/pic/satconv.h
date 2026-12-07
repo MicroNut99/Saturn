@@ -41,6 +41,8 @@ struct sc_in {
 	const volatile uint32_t *vgen;     /* (optional: 256 counts, one per 256 bytes of the M92's VRAM, each raised by the
 	                                      writer after a write there; vall raised for a write it could not place - docs/27) */
 	const volatile uint32_t *vall;
+	const volatile uint8_t *vblk;      /* (optional, docs/42: 2,048 counts, one per 32 bytes - 8 entries of a row - raised by the
+	                                      writer before the row's count in vgen) */
 	const uint8_t *sprs_over; long sprs_cut;   /* (packed sprites at sprs + cut and on are at sprs_over: G3.BIN, docs/25) */
 	const uint8_t *tsum, *ssum;     /* (docs/39, optional: the sum of each tile's 32 bytes, by its rank; of each packed
 	                                   sprite's 128, by its place - modulo 256. A new cell's source is held against it) */
@@ -85,7 +87,7 @@ struct sc_out {
 	uint16_t frame;                    /* (a cell used this frame has its use = frame: never 0, so 0 is never in use) */
 	/* this frame's figures */
 	int tnew, snew, tmiss_full, smiss_full, warn;
-#if defined(SC_DBGT) || defined(SC_DBGN)
+#if defined(SC_DBGT) || defined(SC_DBGN) || defined(SC_DBGB)
 	uint32_t dbgt[4];                  /* (a test, docs/40: a picture's new tile cells - ticks finding a cell and taking its key out, reading, making and writing, putting the key in) */
 #endif
 #ifdef SC_DBGCNT

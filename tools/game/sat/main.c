@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "22"
+#define GM_VER "23"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -808,7 +808,7 @@ static void slave_main(void)
 	if (gm_g3_len) { IN.sprs_over = (const uint8_t *)GM_G3_VRAM; IN.sprs_cut = (long)(GM_G_END - GM_G_AT) - (long)(IN.sprs - g); }
 	if (gm_g4_len >= (int)((nt + 3) & ~3u) + (int)ns) { IN.tsum = (const uint8_t *)(GM_G3_VRAM + ((uint32_t)(gm_g3_len + 3) & ~3u)); IN.ssum = IN.tsum + ((nt + 3) & ~3u); }
 #ifdef GM_VGEN
-	{ extern volatile uint32_t gm_vgen[256], gm_vall; IN.vgen = (const volatile uint32_t *)NC(gm_vgen); IN.vall = (const volatile uint32_t *)NC(&gm_vall); }   /* (docs/27: read past the cache) */
+	{ extern volatile uint32_t gm_vgen[256], gm_vall; IN.vgen = (const volatile uint32_t *)NC(gm_vgen); IN.vall = (const volatile uint32_t *)NC(&gm_vall); { extern volatile uint8_t gm_vblk[2048]; IN.vblk = (const volatile uint8_t *)NC(gm_vblk); } }   /* (docs/27: read past the cache) */
 #endif
 	sc_tables((uint16_t *)GM_HT_KEY);               /* (the slave's alone, through its cache) */
 	SC.tcell = (uint8_t *)VDP2_VRAM; SC.scell = (uint8_t *)(VDP1_VRAM + SCELL);
@@ -895,11 +895,11 @@ static void slave_main(void)
 		{ volatile uint32_t *ch = (volatile uint32_t *)NC(gm_conv_hist); uint32_t ct = (uint16_t)(t1 - t0); ch[ct >> 8 < 15 ? ct >> 8 : 15]++; if (ct * 128 > ch[17]) ch[17] = ct * 128;
 #ifdef SLOWLOG                                   /* (docs/39, a test build: the pictures over 400,000 cycles - the blank, the cycles, the new tile and sprite cells; pgrun.py) */
 		  { extern volatile uint32_t gm_slow_log[12 * 160], gm_slow_n; if (ct * 128 > 400000 && gm_slow_n < 160) { volatile uint32_t *sl = (volatile uint32_t *)NC(&gm_slow_log[12 * gm_slow_n]); sl[0] = *(volatile uint32_t *)NC(&gm_vbl); sl[1] = ct * 128; sl[2] = (uint32_t)SC.tnew << 16 | ((uint32_t)SC.snew & 0xffff); sl[3] = SC.dbg[0] << 16 | (SC.dbg[1] & 0xffff); sl[4] = SC.dbg[2] << 16 | (SC.dbg[3] & 0xffff); sl[5] = SC.dbg[5]; for (int i = 0; i < 4; i++) sl[6 + i] = (uint32_t)(uint16_t)(sc_prof[i + 1] - sc_prof[i]) * 128; sl[10] = (uint32_t)(uint16_t)(t1 - sc_prof[4]) * 128; sl[11] = 0;
-#if defined(SC_DBGT) || defined(SC_DBGN)
+#if defined(SC_DBGT) || defined(SC_DBGN) || defined(SC_DBGB)
 		    sl[6] = SC.dbgt[0] * 128; sl[7] = SC.dbgt[1] * 128; sl[8] = SC.dbgt[2] * 128; sl[9] = SC.dbgt[3] * 128;
 #endif
 		    gm_slow_n++; }
-#if defined(SC_DBGT) || defined(SC_DBGN)
+#if defined(SC_DBGT) || defined(SC_DBGN) || defined(SC_DBGB)
 		  for (int i = 0; i < 4; i++) SC.dbgt[i] = 0;
 #endif
 		   for (int i = 0; i < 6; i++) SC.dbg[i] = 0; }
