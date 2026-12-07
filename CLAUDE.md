@@ -65,7 +65,23 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 17:00)
+## Pick up here (6 Dec 2026, 19:15)
+
+- docs/41: **V22** (kit `work_claude\game_v22`, coverage **`rtwork/sat/game2k`**). **Not on the console yet.**
+  - **The owner's words about a capture come first: he saw purple shots along the top of the screen in five captures
+    (a second ship above the screen, HI counting, 1P standing) that the tools never look for. Look at the played
+    picture itself, at the place and time he names, before anything else.**
+  - **INVULNERABLE is the game's own switch now: bit 7 of the word at E0000** (0000:0C65: a hit does not kill), set
+    in a player's game, cleared outside it (`menu.c gm_cheats`). No poke of the ship's record (E286A / E27FD held
+    it in the new-ship state and cleared its flags). What made the second ship on the console: not found.
+  - `gm_yield`: a sprite picture only in a pass over 3.5 frames old (`GM_YIELD_T`) - V21's 1.5 shook area 2's blocks
+    on the console, where a picture there takes two frames.
+  - The backdrop's colour out of a black screen waits 20 blanks with the colour RAM (`back_tick`): the grey frame
+    between BEST PILOTS and the title (the board's own; two on the console).
+  - Build: `COVER=/home/claude/rtwork/sat/game2k GAMECD=/home/claude/rtwork/gamecd10 sh bp.sh .../core_v1.txt <frames> <name>`.
+  - The disk: ~650 MB free; `hurwork/ares` (7 GB, another project's runs) needs the owner's word.
+- (17:00, V21:)
+
 
 - docs/40: **V21** (kit `work_claude\game_v21`, `GM_VER` 21; the owner: "fix this stall please", "Start should add coins
   and A B or C start"). **Not on the console yet.**

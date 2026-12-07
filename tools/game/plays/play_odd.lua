@@ -26,7 +26,9 @@ _G.f_play = emu.add_machine_frame_notifier(function()
       set(f[pl]["Right"], (g // 60) % 8 ~= 7 and 1 or 0); set(f[pl]["Left"], (g // 60) % 8 == 7 and 1 or 0)
     end
   end
-  if fr > 1200 then
+  if os.getenv("ODD_INV") == "1" then      -- (docs/41: the game's own switch - bit 7 of E0000: a hit does not kill)
+    if fr > 1200 then mem:write_u8(0xE0000, mem:read_u8(0xE0000) | 0x80); mem:write_u8(0xE2855, 0x38) end
+  elseif fr > 1200 then
     mem:write_u8(0xE229A, 6); mem:write_u8(0xE286A, 0x60); mem:write_u8(0xE27FD, 0x80)
     if two then mem:write_u8(0xE229B, 6); mem:write_u8(0xE28EA, 0x60); mem:write_u8(0xE287D, 0x80) end
   end

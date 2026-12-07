@@ -37,7 +37,7 @@ struct pk { uint32_t a; uint8_t v; };
 struct cheat { const char *name; struct pk p[2]; };
 static const struct cheat cheats[] = {
 	{ "INFINITE LIVES", { { 0xE229A, 0x06 }, { 0, 0 } } },
-	{ "INVULNERABLE", { { 0xE286A, 0x60 }, { 0xE27FD, 0x80 } } },
+	{ "INVULNERABLE", { { 0, 0 }, { 0, 0 } } },     /* (docs/41: not a poke of the ship - the game's own switch, gm_cheats) */
 	{ "MAXIMUM POWER", { { 0xE2855, 0x38 }, { 0, 0 } } },
 };
 #define N_CHEAT 3
@@ -319,6 +319,17 @@ void gm_pad_frame(void)
 	if (!gm_save_ready()) return;
 	int st = gm_peek(GAME_STATE);
 	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
+	/* (docs/41) INVULNERABLE. Up to V21 it was MiSTer's cheat: 60h into the ship's count of frames it cannot be hit
+	   (E286A) and 80h over the high byte of its flags (E27FD), each frame. That held the ship for good in the state it
+	   is in after a new ship comes - the white flash's - and wrote over six other flags: on the console a second ship
+	   above the screen, firing and scoring, and the 1P score standing (the owner's captures since V18; MAME with both
+	   pokes: the score never counts). The game has its own switch: where a hit kills the ship (0000:0C65) it goes
+	   back instead when bit 7 of the word at E0000 is set. That bit, set in a player's game and cleared outside it:
+	   the ship is in its ordinary state, no flash, the score and the weapons as in any game (MAME, 10,000 frames:
+	   no ship lost, 72,900 points). */
+	{ int inv = (gm_opt[O_CHEATS] >> 1) & 1 && st == 1 && real_game;
+	  uint8_t b = (uint8_t)gm_peek(0xE0000), w = inv ? (uint8_t)(b | 0x80) : (uint8_t)(b & ~0x80);
+	  if (w != b) gm_poke(0xE0000, w); }
 	if (st != 1 || !real_game) return;
 	/* (docs/39: V18's SHIP FLASH switch is gone - the owner: "Remove the toggle and make the arcade setting the default".
 	   The ship flashes white while it cannot be hit, as the board shows it; O_NOFLASH's byte of the save is not used) */
