@@ -65,7 +65,15 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
-## Pick up here (6 Dec 2026, 21:30)
+## Pick up here (6 Dec 2026, 22:00) - a handoff: read docs/43 first
+
+- **docs/43 is the handoff**: the last kit V23 (untested by the owner), the repository one step past it and not built
+  (`GM_VER` 24: 3 lives the default again, CREDITS `PIC L / S / U`), the open list in order, how the owner works, what
+  the container holds and does not keep.
+- **The owner's words about a capture come first; say what a fix will not do before he tests it.**
+- Next: build V24 and check it; the ruins' speed (docs/43 section 2.1); 5 lives' coverage.
+- (21:30, V23:)
+
 
 - docs/42: **V23** (kit `work_claude\game_v23`, coverage `game2k`). **Not on the console yet.** V22 on the console:
   INVULNERABLE by the game's switch is right (no second ship, the score counts).
