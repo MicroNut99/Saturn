@@ -26,7 +26,7 @@
 #define BACKC 0x62000
 #define LWT0 0x63000                              /* the line windows' tables (a layer's lines the M92 had off: docs/22) */
 #define LWT1 0x64000
-#define GM_VER "23"
+#define GM_VER "24"
 #define GM_STACK_LOW 0x060FDC00u                   /* (the master's stack's lowest address: build.sh's link script) */                         /* (the loading screen, the stop report) */
 #define SCELL 0x20000
 #define VT_AT(t) ((t) ? 0x8000 : 48)                  /* (a list's first word in VDP1 VRAM: 0x00060, 0x10000) */
@@ -684,6 +684,7 @@ static void report(int who, int why)
 uint32_t gm_cell_errs(void) { return *(volatile uint32_t *)NC(&SC.rderr) << 16 | (*(volatile uint32_t *)NC(&SC.rdbad) & 0xffff); }   /* (docs/39: reads made again, cells made from a source not its sum's) */   /* (the menu's CREDITS page) */
 #define SWHERE(w) (*(volatile uint32_t *)NC(&gm_where_s) = (w))
 static int gm_g3_len, gm_g4_len;                 /* (G4.BIN: the cells' sums, after G3.BIN's bytes in VDP2 VRAM - docs/39) */
+volatile uint32_t gm_pavg[3];
 volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
 #ifdef SLOWLOG
 volatile uint32_t gm_slow_log[12 * 160] __attribute__((used)), gm_slow_n __attribute__((used));
@@ -888,6 +889,11 @@ static void slave_main(void)
 #ifdef SPRPROF
 		gm_sprprof[11] += (uint16_t)(up_t[1] - up_t[0]); gm_sprprof[12] += (uint16_t)(up_t[2] - up_t[1]); gm_sprprof[13] += (uint16_t)(up_t[3] - up_t[2]); gm_sprprof[14] += (uint16_t)(t3 - up_t[3]);
 #endif
+		/* (docs/43: the slave's time a picture on the console, by part - the layers, the sprites, the upload - a mean of
+		   the last 64 pictures in thousands of cycles (a frame is 447): the CREDITS page's PIC line, opened in the scene) */
+		{ static uint32_t pa[3], pn; extern volatile uint32_t gm_pavg[3];
+		  pa[0] += (uint16_t)(sc_prof[4] - sc_prof[0]); pa[1] += (uint16_t)(t1 - sc_prof[4]); pa[2] += (uint16_t)(t3 - t2);
+		  if (++pn == 64) { volatile uint32_t *g = (volatile uint32_t *)NC(gm_pavg); for (int i = 0; i < 3; i++) { g[i] = pa[i] * 2 / 1000; pa[i] = 0; } pn = 0; } }   /* (ticks of 128 cycles, 64 pictures: x 128 / 64 / 1000) */
 		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;
 		gm_stat[4] = (uint32_t)(uint16_t)(sc_prof[3] - sc_prof[2]) * 128; gm_stat[7] = (uint32_t)(uint16_t)(sc_prof[4] - sc_prof[3]) * 128;

@@ -27,7 +27,7 @@ extern volatile uint32_t gm_stat[16];
 
 /* ---- the options (save.c keeps them) */
 /* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
-uint8_t gm_opt[8] = { 3, 0, 0, 0, 0, 1, 0, 0 };   /* lives (3 = "5"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
+uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, 0, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
 enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_NOFLASH };
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
@@ -128,6 +128,8 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 86, "THE SATURN SH-2", BANK_W);
 		put_text(48, 106, "PORTED BY MICRONUT99", BANK_Y);
 		put_text(48, 126, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
+		/* (docs/43: the slave's time a picture, the last 64 - layers, sprites, upload, thousands of cycles; a frame is 447) */
+		{ extern volatile uint32_t gm_pavg[3]; char *q = cat(b, "PIC L "); q = dc(q, *NCV(&gm_pavg[0])); q = cat(q, " S "); q = dc(q, *NCV(&gm_pavg[1])); q = cat(q, " U "); q = dc(q, *NCV(&gm_pavg[2])); put_text(48, 116, b, BANK_G); }
 		/* (docs/38: the SCSP's sample clock in Hz - at the load, the slave's last count, its counts off by over a tenth) */
 		{ extern volatile uint32_t gm_snd_hz[4]; char *q = cat(b, "SND "); q = dc(q, *NCV(&gm_snd_hz[0])); q = cat(q, " NOW "); q = dc(q, *NCV(&gm_snd_hz[1])); q = cat(q, " BAD "); q = hx(q, *NCV(&gm_snd_hz[2]), 2); put_text(48, 116, b, BANK_G); }
 		/* (docs/35, the paged code: pieces brought into RAM, their KB, the times the cache was gone through, reads of
