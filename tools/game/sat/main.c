@@ -708,6 +708,7 @@ static int gm_g3_len, gm_g4_len;                 /* (G4.BIN: the cells' sums, af
 volatile uint32_t gm_pavg[3];
 #ifdef SC_LPROF
 volatile uint32_t gm_lprof[42] __attribute__((used));
+volatile uint32_t gm_larea[24] __attribute__((used)), gm_ltl[320] __attribute__((used)); volatile uint8_t gm_ltl_ar[160] __attribute__((used));
 #endif
 volatile uint32_t gm_conv_hist[18];             /* (docs/37: the pictures by their conversion's time, in steps of 32,768 cycles - [15] the longer ones; [16] frames the slave took no picture of; [17] the longest, in cycles) */
 #ifdef SLOWLOG
@@ -936,6 +937,12 @@ static void slave_main(void)
 		  else { gm_lprof[0]++; gm_lprof[1] += (uint16_t)(t1 - t0); gm_lprof[2] += (uint16_t)(t3 - t2); gm_lprof[3] += (uint16_t)(sc_prof[4] - sc_prof[0]);
 		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp); }
 		  for (int i = 0; i < 16; i++) { gm_lprof[4 + i] = (&sc_lprof[0][0])[i]; gm_lprof[20 + i] = (&sc_lprof2[0][0])[i]; } }
+		{ /* (docs/45: the whole slave cycle a picture - the copy, the conversion, the upload's wait not counted - by the
+		     game's area byte and by 600 blanks; pgrun.py) */
+		  extern uint8_t v33_e[]; uint32_t tk = (uint16_t)(t1 - tsp) + (uint16_t)(t3 - t2);
+		  uint32_t ar = *(volatile uint8_t *)NC(&v33_e[(0xE21D7 - V33_HWLO) ^ 1]) & 7, st = *(volatile uint8_t *)NC(&v33_e[(0xE229D - V33_HWLO) ^ 1]);
+		  if (st == 1) { gm_larea[ar * 3]++; gm_larea[ar * 3 + 1] += tk; if (tk * 128 > 447000u) gm_larea[ar * 3 + 2]++; }
+		  uint32_t b = *(volatile uint32_t *)NC(&gm_vbl) / 600; if (b < 160) { gm_ltl[2 * b]++; gm_ltl[2 * b + 1] += tk; gm_ltl_ar[b] = (uint8_t)(ar | (st == 1 ? 0x10 : 0)); } }
 #endif
 		for (int i = 0; i < 4; i++) gm_stat[2 + (i < 3 ? i : 2)] = 0;
 		gm_stat[2] = (uint32_t)(uint16_t)(sc_prof[1] - sc_prof[0]) * 128; gm_stat[3] = (uint32_t)(uint16_t)(sc_prof[2] - sc_prof[1]) * 128;

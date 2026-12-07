@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof', '_gm_larea', '_gm_ltl', '_gm_ltl_ar'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -42,6 +42,17 @@ if '_gm_lprof' in sym:    # (EXTRA="-DSC_LPROF -DLPROF_FROM=n": the slave's time
     print('  before it (the sprite copy and the rest): %d k' % (L(40) // 1000))
     print('  sprites: the list %d k, cells and commands %d k, VDP1 list and the rest %d k; commands %d' % (L(36) // 1000, L(37) // 1000, L(38) // 1000, L(39)))
     for l in range(4): print('  NBG%d: lines %d k, names %d k, purge %d k; rows needed %.1f, gone through %.1f, entries %.1f, in those rows %d k' % (l, L(4 + 4 * l) // 1000, L(5 + 4 * l) // 1000, L(6 + 4 * l) // 1000, W('_gm_lprof', 20 + 4 * l) / n, W('_gm_lprof', 21 + 4 * l) / n, W('_gm_lprof', 22 + 4 * l) / n, L(23 + 4 * l) // 1000))
+if '_gm_larea' in sym:    # (docs/45: the slave's whole cycle a picture by the game's area byte, in play; and by 600 blanks)
+    for a in range(8):
+        n = W('_gm_larea', 3 * a)
+        if n: print('area byte %d in play: %d pictures, the slave %d k cycles a picture, %.1f %% over a frame' % (a, n, W('_gm_larea', 3 * a + 1) * 128 // n // 1000, 100.0 * W('_gm_larea', 3 * a + 2) / n))
+    tl = []
+    for b in range(160):
+        n = W('_gm_ltl', 2 * b)
+        if n:
+            ar = W('_gm_ltl_ar', b // 4) >> (8 * (3 - (b & 3))) & 0xff
+            tl.append('%d:%s%d %dk' % (b * 600, 'P' if ar & 0x10 else '', ar & 7, W('_gm_ltl', 2 * b + 1) * 128 // n // 1000))
+    print('by 600 blanks (blank:[P in play]area slave-k): ' + ' '.join(tl))
 if '_gm_snd_log' in sym:
     n = W('_gm_snd_logn', 0); b = b''.join(W('_gm_snd_log', i).to_bytes(4, 'big') for i in range(512))[:min(n, 2048)]
     open('snd_%s.txt' % name, 'w').write(' '.join('%02x' % x for x in b) + '\n')
