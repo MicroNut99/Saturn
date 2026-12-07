@@ -31,8 +31,9 @@ static void pad_report(ymir::peripheral::PeripheralReport &r, void *ctx) {
 // YMIR_PROF=<file>,<from frame>[,<to frame>]: the master SH-2's instructions counted by address from that frame (the
 // profile of the game build, docs/22; the picture: tools/ymir/prof.py)
 struct Prof : ymir::debug::ISH2Tracer {
-    std::unordered_map<uint32_t, uint64_t> n; bool on = false;
-    void ExecuteInstruction(uint32 pc, uint16, bool) override { if (on) n[pc]++; }
+    std::unordered_map<uint32_t, uint64_t> n; bool on = false; bool cyc = false; uint32_t last = 0;
+    void ExecuteInstruction(uint32 pc, uint16, bool) override { if (on) { if (cyc) last = pc; else n[pc]++; } }
+    void InstructionCycles(uint64 c) override { if (on && cyc) n[last] += c; }   // (YMIR_PROF_CYC=1: cycles by address, not instructions - docs/46)
 };
 static Prof prof; static long prof_from = -1, prof_to = 1L << 60; static std::string prof_file;
 static FILE *wav; static uint64_t wav_n;
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
     if (const char *t = getenv("YMIR_PROF")) {
         std::string s(t); size_t k = s.find(','); prof_file = s.substr(0, k);
         if (k != std::string::npos) { prof_from = atol(s.c_str() + k + 1); size_t k2 = s.find(',', k + 1); if (k2 != std::string::npos) prof_to = atol(s.c_str() + k2 + 1); }
-        sat->EnableDebugTracing(true); if (getenv("YMIR_PROF_SLAVE")) sat->slaveSH2.UseTracer(&prof); else sat->masterSH2.UseTracer(&prof);   // (YMIR_PROF_SLAVE=1: the slave instead)
+        sat->EnableDebugTracing(true); if (getenv("YMIR_PROF_SLAVE")) sat->slaveSH2.UseTracer(&prof); else sat->masterSH2.UseTracer(&prof); prof.cyc = getenv("YMIR_PROF_CYC") != nullptr;   // (YMIR_PROF_SLAVE=1: the slave instead)
     }
     sat->Reset(true);
     // YMIR_T="start-end:read:write,..." (hex addresses): access cycles of a region, to model the console's memory

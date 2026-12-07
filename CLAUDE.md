@@ -65,6 +65,14 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 11:00)
+
+- docs/46: **V26** (kit `work_claude\game_v26`). V25 on the console: Area 5 at 55-60 most of the way; two lower
+  stretches (L 205-290 k); **the upload overruns the blank on the console (U 44-56 k, Z 35-60)**. SCREEN DIAGS over
+  every layer now. `ymir_run YMIR_PROF_CYC=1` profiles by cycles (Ymir checkout change). Open: the last boss's colour
+  bar (every second frame on the board, 2 in 36 on the console) - reproduce at the end of a `fullpad` run.
+- **Never ask the owner for a test run to get data; work from his captures. Use the game's area names.**
+
 ## Pick up here (7 Dec 2026, 00:30)
 
 - **The owner's level: Area 5, INSIDE OF RUINS** (the area byte reads 4) - the stone platforms and blue flames, the

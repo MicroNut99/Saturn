@@ -27,7 +27,10 @@ extern volatile uint32_t gm_stat[16];
 
 /* ---- the options (save.c keeps them) */
 /* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
-uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, 1, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
+#ifndef DIAG_DEF                                     /* (a test build: -DDIAG_DEF=0, the pictures against MAME's without the figures) */
+#define DIAG_DEF 1
+#endif
+uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, DIAG_DEF, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
 enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG };   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
@@ -85,7 +88,7 @@ static volatile uint16_t *cmd0, *cmd;       /* (the game's end mark; where ours 
 COLD static void put_box(int x0, int y0, int x1, int y1)
 {
 	volatile uint16_t *c = cmd; cmd += 16;
-	c[0] = 0x0004; c[1] = 0; c[2] = 0x00C0; c[3] = (uint16_t)(0x4000 | (BANK_W << 4) | 2); c[4] = 0; c[5] = 0;
+	c[0] = 0x0004; c[1] = 0; c[2] = 0x00C0; c[3] = (uint16_t)((BANK_W << 4) | 2);   /* (register 0: over everything, docs/46) */ c[4] = 0; c[5] = 0;
 	c[6] = (uint16_t)x0; c[7] = (uint16_t)y0; c[8] = (uint16_t)x1; c[9] = (uint16_t)y0; c[10] = (uint16_t)x1; c[11] = (uint16_t)y1;
 	c[12] = (uint16_t)x0; c[13] = (uint16_t)y1;
 }
@@ -94,7 +97,7 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 	for (; *s; s++, x += 8) {
 		if (*s == ' ') continue;
 		volatile uint16_t *c = cmd; cmd += 16;
-		c[0] = 0; c[1] = 0; c[2] = 0x0080; c[3] = (uint16_t)(0x4000 | bank << 4);
+		c[0] = 0; c[1] = 0; c[2] = 0x0080; c[3] = (uint16_t)(bank << 4);
 		c[4] = (uint16_t)((FONT_AT + fidx(*s) * 32) >> 3); c[5] = 0x0108; c[6] = (uint16_t)x; c[7] = (uint16_t)y;
 	}
 }

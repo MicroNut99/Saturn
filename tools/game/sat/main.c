@@ -224,7 +224,7 @@ static void vdp_init(void)
 	VDP2_REG(0x0DC) = (uint16_t)(0x8000 | (LWT1 >> 17)); VDP2_REG(0x0DE) = (uint16_t)((LWT1 >> 1) & 0xFFFE);
 	VDP2_REG(0x0E0) = 0x0020;                 /* (docs/45: SPCLMD - a sprite pixel with bit 15 set is RGB: the diagnostics' text; the game's never set it) */ VDP2_REG(0x0E2) = 0; VDP2_REG(0x0E4) = 0; VDP2_REG(0x0E6) = 0; VDP2_REG(0x0E8) = 0;
 	VDP2_REG(0x0EA) = 0x0009; VDP2_REG(0x0EC) = 0; VDP2_REG(0x0EE) = 0;   /* (SFPRMD, special priority: NBG0 per character - PF1's group 2, docs/31 - NBG1 per dot) */
-	VDP2_REG(0x0F0) = 0x0502; VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;
+	VDP2_REG(0x0F0) = 0x0205;   /* (docs/46: sprite register 0 over everything, 1 the normal - satconv's bit 14 set for a normal sprite; an RGB pixel - SCREEN DIAGS - takes register 0) */ VDP2_REG(0x0F2) = 0; VDP2_REG(0x0F4) = 0; VDP2_REG(0x0F6) = 0;
 	VDP2_REG(0x0F8) = 0x0202; VDP2_REG(0x0FA) = 0x0204; VDP2_REG(0x0FC) = 0;
 	for (int o = 0x100; o <= 0x11E; o += 2) VDP2_REG(o) = 0;
 	VDP1_REG(0x00) = 0; VDP1_REG(0x02) = 0; VDP1_REG(0x04) = 2;

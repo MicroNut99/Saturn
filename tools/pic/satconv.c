@@ -118,14 +118,16 @@ static unsigned tvict = 1;
 #ifndef SC_TMEMO
 #define SC_TMEMO 1024
 #endif
-static uint32_t tm_key[SC_TMEMO]; static uint16_t tm_cell[SC_TMEMO];
+/* (docs/46: a key and its cell side by side - one cache line a look, was two: a changed name looks twice) */
+static struct { uint32_t k; uint32_t c; } tm[SC_TMEMO];
+#define tm_key(i) tm[i].k
 #define TM_AT(k) (((k) ^ (k) >> 10) & (SC_TMEMO - 1))
 static int tfind(const struct sc_out *o, uint32_t k)
 {
 	unsigned i = TM_AT(k);
-	if (tm_key[i] == k) return tm_cell[i];
+	if (tm[i].k == k) return (int)tm[i].c;
 	int c = ht_find(o, k);
-	if (c >= 0) { tm_key[i] = k; tm_cell[i] = (uint16_t)c; }
+	if (c >= 0) { tm[i].k = k; tm[i].c = (uint32_t)c; }
 	return c;
 }
 
@@ -176,7 +178,7 @@ static int tused;
 #define SC_PURGE_ROWS (SC_TCELLS / 2)
 #define SC_PURGE_COLS (SC_TCELLS * 5 / 8)
 #endif
-static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
+static int __attribute__((noinline)) tile_cell_slow(struct sc_out *o, const struct sc_in *in, int code, int var)
 {
 	if (var == V_NONE) return 0;
 	uint32_t k = (uint32_t)code << 2 | (uint32_t)var;
@@ -190,7 +192,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	int tries = 0;
 	while (refmode ? (o->tuse[tvict] != 0 || SC_QUAR(tvict)) : o->tuse[tvict] == o->frame) { tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1; if (++tries >= SC_TCELLS) { o->tmiss_full++; tfull_at = o->frame; return -1; } }
 	c = (int)tvict; tvict = tvict + 1 < SC_TCELLS ? tvict + 1 : 1;
-	if (o->tkey[c] != 0xffffffffu) { uint32_t ok = o->tkey[c]; ht_del(o, ok); if (tm_key[TM_AT(ok)] == ok) tm_key[TM_AT(ok)] = 0xffffffffu; }
+	if (o->tkey[c] != 0xffffffffu) { uint32_t ok = o->tkey[c]; ht_del(o, ok); if (tm[TM_AT(ok)].k == ok) tm[TM_AT(ok)].k = 0xffffffffu; }
 #ifdef SC_DBGT
 	uint32_t dt1 = sc_prof_clock();
 #endif
@@ -254,7 +256,7 @@ static int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var
 	{ uint32_t dt4 = sc_prof_clock(); o->dbgt[0] += (uint16_t)(dt1 - dt0); o->dbgt[1] += (uint16_t)(dt2 - dt1); o->dbgt[2] += (uint16_t)(dt3 - dt2); o->dbgt[3] += (uint16_t)(dt4 - dt3); }
 #endif
 	if (refmode) tused++;
-	tm_key[TM_AT(k)] = k; tm_cell[TM_AT(k)] = (uint16_t)c;
+	tm[TM_AT(k)].k = k; tm[TM_AT(k)].c = (uint32_t)c;
 	return c;
 }
 
@@ -357,7 +359,7 @@ void sc_init(struct sc_out *o)
 	/* (the blank cell 0) */
 	if (tc) for (int i = 0; i < 8; i++) ((volatile uint32_t *)tc)[i] = 0;
 	for (int i = 0; i < HT; i++) ht_cell[i] = HT_NONE;
-	for (int i = 0; i < SC_TMEMO; i++) tm_key[i] = 0xffffffffu;
+	for (int i = 0; i < SC_TMEMO; i++) tm[i].k = 0xffffffffu;
 	tused = 0;
 	for (int i = 0; i < SC_TCELLS; i++) { o->tkey[i] = 0xffffffffu; o->tuse[i] = 0; }
 	for (int i = 0; i < SC_SCELLS; i++) { o->skey[i] = 0xffffffffu; o->suse[i] = 0; }
@@ -390,13 +392,94 @@ static int vgen_off;               /* (the master's write counts found wrong onc
    by the dot as before. A row's count of each group is kept as its names are made. */
 static uint8_t pf2_grp[2][SC_MAPS][64];
 static int variant(int nbg, int grp);
+/* (docs/46) A tile's cell when the table of the last keys has it - the usual case - without a call; the rest as before */
+static inline __attribute__((always_inline)) int tile_cell(struct sc_out *o, const struct sc_in *in, int code, int var)
+{
+	if (var != V_NONE) {
+		uint32_t k = (uint32_t)code << 2 | (uint32_t)var; unsigned i = TM_AT(k);
+		if (tm[i].k == k) { int c = (int)tm[i].c; if (refmode) { if (!o->tuse[c]++) tused++; } else o->tuse[c] = o->frame; return c; }
+	}
+	return tile_cell_slow(o, in, code, var);
+}
+static inline __attribute__((always_inline)) int tfind_q(const struct sc_out *o, uint32_t k)
+{
+	unsigned i = TM_AT(k);
+	if (tm[i].k == k) return (int)tm[i].c;
+	return tfind(o, k);
+}
 /* a name's entry let go: its cell one reference less (none left: free once two pictures have passed) */
-static void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
+static inline __attribute__((always_inline)) void name_drop(struct sc_out *o, int nbg, int m, int r, uint32_t old)
 {
 	uint16_t oa = (uint16_t)old;
 	if (nbg == 1 && (oa & 0x180)) pf2_grp[(oa & 0x100) ? 1 : 0][m][r]--;
 	int ov = variant(nbg, (oa & 0x100) ? 2 : (oa & 0x80) ? 1 : 0);
-	if (ov != V_NONE) { int oc = tfind(o, (uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) { tused--; SC_QUAR_SET(oc); } } }
+	if (ov != V_NONE) { int oc = tfind_q(o, (uint32_t)((((old >> 16) + ((oa & 0x8000) << 1)) & 0xffff) << 2 | ov)); if (oc > 0 && o->tuse[oc]) { if (!--o->tuse[oc]) { tused--; SC_QUAR_SET(oc); } } }
+}
+#ifdef SC_LPROF
+extern uint32_t sc_lprof3[4][4];
+#endif
+/* (docs/46) A row's entries: what layer() hands on - see there */
+struct rx { struct sc_out *o; const struct sc_in *in; struct sc_layer *ly; int nbg, m, r; uint32_t *srow; int vchk; int vrow; const volatile uint32_t *vgen; };
+/* an entry's name made (its cell, the name word, put) */
+static inline __attribute__((always_inline)) void name_make(struct rx *x, int c, uint32_t key)
+{
+	uint16_t attr = (uint16_t)key;
+	int code = (int)(((key >> 16) + ((attr & 0x8000) << 1)) & 0xffff);
+	int grp = (attr & 0x100) ? 2 : (attr & 0x80) ? 1 : 0;
+	int nbg = x->nbg;
+	int cell = tile_cell(x->o, x->in, code, variant(nbg, grp));
+	uint32_t nm;
+	if (cell < 0) {         /* (no cell free: the blank one, and the entry asked again with the next picture - docs/37) */
+		nm = 0;
+		if (x->srow) { x->srow[c] = 0xffffffffu; x->ly->sig[x->m][x->r][0] = 0; }
+	} else {
+		nm = (uint32_t)cell | (uint32_t)(attr & 0x3f) << 16;
+		if (attr & 0x200) nm |= 1u << 30;
+		if (attr & 0x400) nm |= 1u << 31;
+		if (nbg == 1 && grp) { nm |= 1u << 29; pf2_grp[grp - 1][x->m][x->r]++; }
+		if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
+	}
+#ifdef SC_NAME_PUT
+	SC_NAME_PUT(&x->ly->name[x->m][x->r * 64 + c], nm);
+#else
+	x->ly->name[x->m][x->r * 64 + c] = nm;
+#endif
+}
+/* an entry not as it was: the old name's cell let go, the new one made */
+static void __attribute__((noinline)) row_chg(struct rx *x, int c, uint32_t key)
+{
+	struct sc_out *o = x->o; const struct sc_in *in = x->in; (void)in;
+	if (x->vchk) {
+		/* (changed, the count not: a missed write, or the master between its write and its count - that comes within a
+		   few instructions; waited for a while before it is taken as missed) */
+		const volatile uint32_t *gp = &x->vgen[x->vrow]; int t = 20000;   /* (~120 k cycles at most: a master interrupt can fall between the two) */
+		while (t && *gp + *in->vall == x->ly->sig[x->m][x->r][1]) t--;
+		if (!t && !o->vbad++) o->vbad_row = x->vrow;
+		x->vchk = 0;
+	}
+#ifdef SC_DBGCNT
+	o->dbg[3]++;
+#endif
+	{ static uint8_t yc; if (!(++yc & 7)) SC_YIELD(x->nbg); }   /* (docs/40: the caller's look at the clock - docs/46: every 8th name made again, ~2 k cycles) */
+#ifdef SC_LPROF
+	uint32_t lt = sc_prof_clock(), ln = o->tnew; sc_lprof3[x->nbg][0]++;
+#endif
+	uint32_t old = x->srow[c];
+	x->srow[c] = key; pclean[x->nbg][x->m][x->r] = 0xff;
+	if (old != 0xffffffffu) name_drop(o, x->nbg, x->m, x->r, old);
+	name_make(x, c, key);
+#ifdef SC_LPROF
+	sc_lprof3[x->nbg][1] += (uint32_t)(o->tnew - ln); sc_lprof3[x->nbg][2] += (uint16_t)(sc_prof_clock() - lt);
+#endif
+}
+/* the entries gone through: the listed columns (ng >= 0), or i0..i1 from column c */
+static void __attribute__((noinline)) row_scan(struct rx *x, const uint16_t *row, const uint8_t *gl, int ng, int i0, int i1, int c)
+{
+	const uint32_t *srow = x->srow;
+	if (ng >= 0) {
+		for (int i = 0; i < ng; i++) { int cc = gl[i]; uint32_t key = SC_PAIR(row + 2 * cc); if (srow[cc] != key) row_chg(x, cc, key); }
+	} else
+		for (int i = i0; i < i1; i++, c = (c + 1) & 63) { uint32_t key = SC_PAIR(row + 2 * c); if (srow[c] != key) row_chg(x, c, key); }
 }
 /* (docs/37) The entries a picture does not show - a row no line shows, the columns outside the 41 its lines start at,
    a map no part uses - kept their cells for as long as the game left them alone: over a few minutes every one of the
@@ -508,9 +591,6 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 	   ~3 k cycles each in the console model. A missed write is found within 256 pictures, not 64) */
 	static uint8_t vrr_a[4]; int vrr = -1;
 	if ((vrr_pic & 3) == nbg) vrr = vrr_a[nbg] = (uint8_t)((vrr_a[nbg] + 1) & 63);
-#ifdef SC_LPROF
-	uint32_t lc_t = 0, lc_n = 0; int lc_on = 0;
-#endif
 	LPT(0);
 	/* the names: only the rows shown, only the 41 columns from the lines' left edge (all 64 if their X differ) */
 	for (int m = 0; m < SC_MAPS; m++) {
@@ -651,74 +731,13 @@ static void layer(struct sc_out *o, const struct sc_in *in, int nbg)
 #ifdef SC_DBGB
 			b1 = sc_prof_clock();
 #endif
-			for (int i = ng >= 0 ? 0 : pi0, ie = ng >= 0 ? ng : pi1, c = (c0 + pi0) & 63; i < ie; i++, c = (c + 1) & 63) {
-#ifdef SC_LPROF
-				if (lc_on) { sc_lprof3[nbg][1] += (uint32_t)(o->tnew - lc_n); sc_lprof3[nbg][2] += (uint16_t)(sc_prof_clock() - lc_t); lc_on = 0; }
-#endif
-				if (ng >= 0) c = gl[i];
-				uint32_t key = SC_PAIR(row + 2 * c);   /* code << 16 | attribute */
-				if (srow) {             /* (an entry as it was: its name stands; else the old one's cell let go) */
-					uint32_t old = srow[c];
-					if (old == key) continue;
-					if (vchk) {
-						/* (changed, the count not: a missed write, or the master between its write and its count - that
-						   comes within a few instructions; waited for a while before it is taken as missed) */
-						const volatile uint32_t *gp = &vgen[((base + 128 * r) & 0x7fff) >> 7]; int t = 20000;   /* (~120 k cycles at most: a master interrupt can fall between the two) */
-						while (t && *gp + *in->vall == ly->sig[m][r][1]) t--;
-						if (!t && !o->vbad++) o->vbad_row = ((base + 128 * r) & 0x7fff) >> 7;
-						vchk = 0;
-					}
-					                        /* (changed with no write counted - the count read again: a write while the row was
-					                           read is counted and caught next time - counting is off from here, sc_frame) */
-#ifdef SC_DBGCNT
-					o->dbg[3]++;
-#endif
-					SC_YIELD(nbg);            /* (docs/40: the caller's look at the clock, before a name is made again) */
-#ifdef SC_LPROF
-					sc_lprof3[nbg][0]++; lc_t = sc_prof_clock(); lc_n = o->tnew; lc_on = 1;
-#endif
-					srow[c] = key; pclean[nbg][m][r] = 0xff;
-#ifdef SC_DBGN
-					uint32_t n0 = sc_prof_clock();
-#endif
-					if (old != 0xffffffffu) name_drop(o, nbg, m, r, old);
-#ifdef SC_DBGN
-					o->dbgt[0] += (uint16_t)(sc_prof_clock() - n0);
-#endif
-				}
-				uint16_t attr = (uint16_t)key;
-				int code = (int)(((key >> 16) + ((attr & 0x8000) << 1)) & 0xffff);
-				int grp = (attr & 0x100) ? 2 : (attr & 0x80) ? 1 : 0;
-#ifdef SC_DBGN
-				uint32_t n1 = sc_prof_clock();
-#endif
-				int cell = tile_cell(o, in, code, variant(nbg, grp));
-#ifdef SC_DBGN
-				uint32_t n2 = sc_prof_clock(); o->dbgt[1] += (uint16_t)(n2 - n1);
-#endif
-				uint32_t nm;
-				if (cell < 0) {         /* (no cell free: the blank one, and the entry asked again with the next picture - docs/37) */
-					nm = 0;
-					if (srow) { srow[c] = 0xffffffffu; ly->sig[m][r][0] = 0; }
-				} else {
-				nm = (uint32_t)cell | (uint32_t)(attr & 0x3f) << 16;
-				if (attr & 0x200) nm |= 1u << 30;
-				if (attr & 0x400) nm |= 1u << 31;
-				if (nbg == 1 && grp) { nm |= 1u << 29; pf2_grp[grp - 1][m][r]++; }
-				if (nbg == 0 && grp == 2) nm |= 1u << 29;   /* (PF1's group 2: the whole character a priority up - docs/31) */
-				}
-#ifdef SC_DBGN
-				uint32_t n3 = sc_prof_clock(); o->dbgt[3] += (uint16_t)(n3 - n2);
-#endif
-#ifdef SC_NAME_PUT
-				SC_NAME_PUT(&ly->name[m][r * 64 + c], nm);
-#else
-				ly->name[m][r * 64 + c] = nm;
-#endif
-#ifdef SC_DBGN
-				o->dbgt[2] += (uint16_t)(sc_prof_clock() - n3);
-#endif
-			}
+			/* (docs/46: the entries in two small functions - row_scan, row_chg - so the loop keeps its values in registers:
+			   in the one function, an entry gone through was ~40 instructions, most of them the loop's values to and from
+			   the stack; a changed one ~285, two of its three lookups calls) */
+			{ struct rx x; x.o = o; x.in = in; x.ly = ly; x.nbg = nbg; x.m = m; x.r = r; x.srow = srow; x.vchk = vchk;
+			  x.vrow = ((base + 128 * r) & 0x7fff) >> 7; x.vgen = vgen;
+			  if (srow) row_scan(&x, row, gl, ng, pi0, pi1, (c0 + pi0) & 63);
+			  else for (int i = pi0, c = (c0 + pi0) & 63; i < pi1; i++, c = (c + 1) & 63) name_make(&x, c, SC_PAIR(row + 2 * c)); }
 #ifdef SC_DBGB
 			SC_DBGB_END;
 #endif
@@ -814,7 +833,7 @@ void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv)
 	if (adv) { sfr++; if (!sfr) sfr = 1; }
 	o->snew = o->smiss_full = 0; o->warn &= ~8;
 	/* the sprites: the M92's order (layer 0-7, the list, a sprite's columns and rows), sent in reverse */
-	o->sprio[0] = P_BASE; o->sprio[1] = P_BASE + 3;
+	o->sprio[0] = P_BASE + 3; o->sprio[1] = P_BASE;
 	/* (the commands are written from the top of cmd[] down: the M92's first sprite ends last, as VDP1 must draw it -
 	   no copy in reverse, docs/26) */
 	struct sc_cmd *const top = o->cmd + SC_MAXCMD; struct sc_cmd *cp = top;
@@ -844,7 +863,7 @@ void sc_sprites(struct sc_out *o, const struct sc_in *in, int adv)
 		int y0 = 384 - 16 - (w0 & 0x1ff) - 8;
 		if (y0 <= -16 || y0 - 16 * (nrow - 1) >= SC_LINES) continue;
 		int flipx = (w2 >> 8) & 1, flipy = (w2 >> 9) & 1;
-		uint16_t colr = (uint16_t)(((w2 >> 7) & 1) << 14 | (w2 & 0x3f) << 4); uint8_t flip = (uint8_t)(flipx | flipy << 1);
+		uint16_t colr = (uint16_t)((((w2 >> 7) & 1) ^ 1) << 14 | (w2 & 0x3f) << 4);   /* (docs/46: bit 14 clear - register 0 - over everything: an RGB pixel takes register 0, the diagnostics' text) */ uint8_t flip = (uint8_t)(flipx | flipy << 1);
 		int x = ((e[3] & 0x1ff) - 16) & 0x1ff;
 		if (flipx) x += 16 * (ncol - 1);
 		for (int col = 0; col < ncol; col++, x += flipx ? -16 : 16) {
