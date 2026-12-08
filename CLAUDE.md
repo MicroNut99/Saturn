@@ -65,6 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 05:10)
+
+- docs/51: **V33** (kit `work_claude\game_v33`): on SAROO the A-bus timing is SAROO's own (0x38803880) - found by
+  0x25807000 = 0x5253; never write 0x23301FF0 there (it broke the cart and SAROO's save code). A failed load says why.
+
 ## Pick up here (8 Dec 2026, 12:30)
 
 - **V32** (kit `work_claude\game_v32`, docs/50 section 4): V31 + SCREEN DIAGS off by default (the owner). Keep it off.
