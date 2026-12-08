@@ -67,6 +67,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 
 ## Pick up here (8 Dec 2026, 12:30)
 
+- **V32** (kit `work_claude\game_v32`, docs/50 section 4): V31 + SCREEN DIAGS off by default (the owner). Keep it off.
+
 - docs/50: **V31** (kit `work_claude\game_v31`): the owner runs it on **SAROO** too (the cart-slot ODE: CD block and
   RAM cart from one FPGA; its Saturn program at 0x02000000 replaces the BIOS's backup library). The cart is loaded
   disc -> work RAM -> cart by the CPU (`main.c cart_load`, `pgs.c gm_cart_repair`), never the CD port straight into the

@@ -28,7 +28,7 @@ extern volatile uint32_t gm_stat[16];
 /* ---- the options (save.c keeps them) */
 /* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
 #ifndef DIAG_DEF                                     /* (a test build: -DDIAG_DEF=0, the pictures against MAME's without the figures) */
-#define DIAG_DEF 1
+#define DIAG_DEF 0
 #endif
 uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, DIAG_DEF, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
 enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG };   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */

@@ -41,3 +41,9 @@ Ymir: the attract mode 12,000 frames as V30 (56.1 game frames a second, the load
 **What it will not do / not known:** whether SAROO's save works with the cart loaded this way - if the save's crash
 has another cause, V31 stops there the same (the report will say `AT M S 0006`). On the Fenrir V31 is V30 with a
 slower load (the cart copied by the CPU).
+
+## 4. V32 - SCREEN DIAGS off by default
+
+The owner, of the BEST PILOTS photograph's top line: "It should be switch off by default." `menu.c DIAG_DEF` 0 (on
+since V25). A saved choice still wins: a console whose save has it on keeps it on until it is switched off in
+OPTIONS. Kit `work_claude\game_v32` (`GM_VER` 32, `build\game.iso` md5 `501b9904...`): V31 + this.
