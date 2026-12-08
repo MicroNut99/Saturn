@@ -1180,7 +1180,7 @@ void jo_main(void)
 		jo_vdp2_set_nbg1_image(&img, 0, 0);
 	}
 	jo_set_printf_color_index(JO_COLOR_INDEX_Blue);
-	jo_printf(2, 2, "R-Type Leo Loading v." GM_VER);
+	jo_printf(2, 2, "Loading...");                    /* (the owner, 7 Dec, for the final build; the version is on the stop report and CREDITS) */
 	len = 0;
 	/* the effects first, through the V33's memory (before PRG.BIN): to the SCSP's RAM (snd.c) */
 	jo_printf(2, 3, "READING SND.BIN ");
@@ -1189,7 +1189,7 @@ void jo_main(void)
 	/* (docs/38: the SCSP's sample clock - V18 on the console had it at an eighth. Not 44,100 Hz within 2 %: said, 10 s
 	   for a photograph - every sound will be slow and low, and the program cannot set it) */
 	{ uint32_t gm_snd_clock(void); uint32_t hz = gm_snd_clock();
-	  jo_printf(2, 5, "SOUND CLOCK %d ", (int)hz);
+	  /* (the owner, 7 Dec: the clock line off the loading screen; the warning below stays - shown only when it is wrong) */
 	  if (hz < 43218 || hz > 44982) { jo_printf(2, 6, "SOUND CLOCK WRONG: 44100 EXPECTED"); for (int w = 0; w < 600; w++) { while (!(VDP2_TVSTAT & 8)) { } while (VDP2_TVSTAT & 8) { } } jo_printf(2, 6, "                                 "); } }
 	/* the sprites' index to VDP2 VRAM, through the V33's memory too (G2.BIN, pack_game.py) */
 	jo_printf(2, 3, "READING PRG.BIN ");

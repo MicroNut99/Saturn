@@ -65,6 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 17:00)
+
+- **V30 is the owner's final build** (kit `work_claude\game_v30`, docs/49 section 5): V29 + the loading screen's
+  `Loading...`, no sound clock line.
+
 ## Pick up here (7 Dec 2026, 16:30)
 
 - docs/49: **V29** (kit `work_claude\game_v29`): the owner chose docs/48's option 2 - the master makes the sprites'

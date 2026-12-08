@@ -61,3 +61,10 @@ V28 + this + sprite commands written as longs (docs/48).
 is ~1.4 x fast for the slave; the master's figure on the console is not known): if `G` drops below 60 where V28 held
 60, the master is paying for the lists. `M` high in a stretch means the master had no time there and the slave made
 them as before. The layers (`L`) are as V28.
+
+## 5. V30 - the final build's loading screen
+
+The owner: "For the final build please change the top line of the splash screen to say: Loading... Remove the bottom
+line regarding: Sound 44099". `main.c`: the first line `Loading...`; the `SOUND CLOCK` line gone (its warning stays,
+shown only when the clock is wrong). The version is on the stop report (`GM_VER` 30). Otherwise V29. Kit
+`work_claude\game_v30` (`build\game.iso` md5 `31b9dcc8...`).
