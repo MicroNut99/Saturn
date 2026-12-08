@@ -1141,6 +1141,33 @@ static void slave_main(void)
 }
 
 uint32_t gm_load_bad;                           /* (the blocks not as SUMS.BIN has them, at the load: << 16 | the first's address >> 16) */
+/* (docs/50) A file into the cart through work RAM: read from the disc a chunk at a time into tmp (64 KB of the V33's
+   page C, the slave's tables later), copied into the cart by the CPU and read back, written again if not the same (3
+   tries). Up to V30 the disc's sectors went straight from the CD block's port into the cart by the SH-2's DMA - on
+   SAROO, which answers for the CD block and the cart from one FPGA, 56 of the cart's 64 KB blocks were not as loaded.
+   The file's size, or -1. gm_cart_rewrites: chunks written again (the CREDITS page's CART line) */
+volatile uint32_t gm_cart_rewrites;
+static int cart_load(const char *name, uint32_t dst, uint32_t room, uint8_t *tmp, uint32_t tsz)
+{
+	jo_file f;
+	if (!jo_fs_open(&f, name)) return -1;
+	uint32_t size = (uint32_t)f.size; int ok = size > 0 && size <= room;
+	for (uint32_t off = 0; ok && off < size; ) {
+		uint32_t n = size - off > tsz ? tsz : size - off, nw = (n + 3) >> 2;
+		if (jo_fs_read_next_bytes(&f, (char *)tmp, n) != (int)n) { ok = 0; break; }
+		const uint32_t *s = (const uint32_t *)tmp; volatile uint32_t *d = (volatile uint32_t *)NC(dst + off);
+		for (int tries = 0; ; tries++) {
+			for (uint32_t i = 0; i < nw; i++) d[i] = s[i];
+			uint32_t i = 0; while (i < nw && d[i] == s[i]) i++;
+			if (i == nw) break;
+			gm_cart_rewrites++;
+			if (tries == 3) { ok = 0; break; }
+		}
+		off += n;
+	}
+	jo_fs_close(&f);
+	return ok ? (int)size : -1;
+}
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 /* (the pad and the menu, the high scores: as each of the program's frames starts - glue.c; menu.c, save.c) */
 void gm_frame_hook(void) { static uint32_t n;
@@ -1211,10 +1238,10 @@ void jo_main(void)
 	int g2_len = 0;
 	if (!jo_fs_read_file_ptr("G2.BIN", v + 0xe0000, &g2_len) || g2_len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
 	jo_printf(2, 3, "READING COLD.BIN");
-	if (!jo_fs_read_file_ptr("COLD.BIN", (void *)NC(0x02400000), &len) || (uint32_t)len > GM_G_AT - 0x02400000u) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
+	if ((len = cart_load("COLD.BIN", 0x02400000u, GM_G_AT - 0x02400000u, v + 0xc0000, 0x10000)) < 0) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
 	int cold_len = len;
 	jo_printf(2, 3, "READING G.BIN   ");
-	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732 || (uint32_t)len > GM_G_END - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
+	if ((len = cart_load("G.BIN", GM_G_AT, GM_G_END - GM_G_AT, v + 0xc0000, 0x10000)) < 0 || be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
 	int g_len = len;
 	jo_printf(2, 4, "FILES READ");
 	/* (the memory's sums, docs/31: kept, and held against the build's - SUMS.BIN, for the ROM and the cart's two files) */

@@ -65,6 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 12:30)
+
+- docs/50: **V31** (kit `work_claude\game_v31`): the owner runs it on **SAROO** too (the cart-slot ODE: CD block and
+  RAM cart from one FPGA; its Saturn program at 0x02000000 replaces the BIOS's backup library). The cart is loaded
+  disc -> work RAM -> cart by the CPU (`main.c cart_load`, `pgs.c gm_cart_repair`), never the CD port straight into the
+  cart. Open: whether SAROO's save still crashes (report `AT M S 0006`, `EXC PC 0200xxxx`).
+
 ## Pick up here (7 Dec 2026, 17:00)
 
 - **V30 is the owner's final build** (kit `work_claude\game_v30`, docs/49 section 5): V29 + the loading screen's
