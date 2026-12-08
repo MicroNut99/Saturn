@@ -76,39 +76,44 @@ void sc_tables(uint16_t *cell)
 {
 	ht_cell = cell ? cell : ht_cell_a;
 }
-static unsigned hsh(uint32_t k) { return (k * 2654435761u) >> 18; }
 #define HT_NONE 0xffffu
 #define HT_KEY(o, v) (((v) & 0x8000u) ? SKEY((o)->skey[(v) & 0x7fffu]) : (o)->tkey[v])
+/* (docs/49) Two tables in the one place: the tiles' in its first 8,192, the sprites' in the other 8,192 - the master
+   makes the sprites' cells now, the slave the tiles': neither touches the other's half (open addressing in one table
+   moved entries of both kinds). At most 4,095 tile cells in 8,192 places, 2,048 sprite cells in 8,192. */
+#define HTH (HT / 2)
+static inline uint16_t *ht_half(uint32_t k) { return ht_cell + ((k & 0x80000000u) ? HTH : 0); }
+static unsigned hsh2(uint32_t k) { return (k * 2654435761u) >> 19; }
 static int ht_find(const struct sc_out *o, uint32_t k)
 {
-	unsigned h = hsh(k), v;
-	while ((v = ht_cell[h]) != HT_NONE) { if (HT_KEY(o, v) == k) return (int)(v & 0x7fffu); h = (h + 1) & (HT - 1); }
+	uint16_t *t = ht_half(k); unsigned h = hsh2(k), v;
+	while ((v = t[h]) != HT_NONE) { if (HT_KEY(o, v) == k) return (int)(v & 0x7fffu); h = (h + 1) & (HTH - 1); }
 	return -1;
 }
 static void ht_put(uint32_t k, int cell)
 {
-	unsigned h = hsh(k);
-	while (ht_cell[h] != HT_NONE) h = (h + 1) & (HT - 1);
-	ht_cell[h] = (uint16_t)((unsigned)cell | ((k & 0x80000000u) ? 0x8000u : 0));
+	uint16_t *t = ht_half(k); unsigned h = hsh2(k);
+	while (t[h] != HT_NONE) h = (h + 1) & (HTH - 1);
+	t[h] = (uint16_t)((unsigned)cell | ((k & 0x80000000u) ? 0x8000u : 0));
 }
 /* (the key's cell still holds the key: called before the cell is given its new one) */
 static void ht_del(const struct sc_out *o, uint32_t k)
 {
-	unsigned h = hsh(k), v;
-	for (;;) { v = ht_cell[h]; if (v == HT_NONE) return; if (HT_KEY(o, v) == k) break; h = (h + 1) & (HT - 1); }
+	uint16_t *t = ht_half(k); unsigned h = hsh2(k), v;
+	for (;;) { v = t[h]; if (v == HT_NONE) return; if (HT_KEY(o, v) == k) break; h = (h + 1) & (HTH - 1); }
 	/* (backward-shift deletion: the entries after it that belong before it move up) */
 	unsigned j = h;
 	for (;;) {
-		ht_cell[h] = HT_NONE;
+		t[h] = HT_NONE;
 		for (;;) {
-			j = (j + 1) & (HT - 1);
-			v = ht_cell[j];
+			j = (j + 1) & (HTH - 1);
+			v = t[j];
 			if (v == HT_NONE) return;
-			unsigned i = hsh(HT_KEY(o, v));
+			unsigned i = hsh2(HT_KEY(o, v));
 			if ((h <= j) ? (h < i && i <= j) : (h < i || i <= j)) continue;
 			break;
 		}
-		ht_cell[h] = (uint16_t)v; h = j;
+		t[h] = (uint16_t)v; h = j;
 	}
 }
 /* (a code's rank in an RTG2 bitmap: -1 if the pack has it not) */

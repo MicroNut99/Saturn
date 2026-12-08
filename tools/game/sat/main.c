@@ -479,10 +479,29 @@ static void vdp2_rest(void)
    lists: a picture's goes to the one VDP1 is not on, as soon as it is converted, and one word - the link of the local
    coordinates' command before them - names it, the upload's first write in the blank (vdp1_flip). On the screen a
    frame later, with the picture's VDP2 part (kept a blank: above). */
+#ifndef SPR_LINE
+#define SPR_LINE 176                                   /* (docs/49: the line from which the slave makes the sprites' list itself) */
+#endif
 #define VT_MAX 1600                                    /* (commands a list: 2,045 fit, the menu's go after them) */
-static volatile uint8_t vt_cur, vt_new;         /* (the list VDP1 is given; the other one holds a new picture) */
+static volatile uint8_t vt_cur;                 /* (the list VDP1 is given - the slave's word: it flips) */
+/* (docs/49, the owner's choice of docs/48's second way) The sprites' list is made by the master, in its wait loop -
+   the time it has left of a frame - or, when the master has not made it by late in the slave's frame, by the slave as
+   before. One maker at a time (spr_lk); the list goes to the list VDP1 is not on and is ready (gm_spr_ready one past
+   gm_spr_done) until the slave's upload names it in the blank (vdp1_flip: gm_spr_done = gm_spr_ready). A maker that
+   is not the one before purges its cache first: the sprites' state (satconv's sprite cells, their half of the hash
+   table, its statics) is read fresh. Each word below has one writer; the other CPU reads it past its cache. */
+volatile uint32_t gm_spr_go;                    /* (the slave: its satconv is set up) */
+volatile uint32_t gm_spr_ready, gm_spr_f, gm_spr_who, gm_spr_nc;   /* (the maker: lists made, the frame of the last, who, its commands) */
+volatile uint32_t gm_spr_done;                  /* (the slave: lists named to VDP1) */
+volatile uint32_t gm_spr_t, gm_spr_n;           /* (the master: ticks making lists, lists made) */
+volatile uint32_t gm_spr_sn;                    /* (the slave: lists it made itself) */
+static uint8_t spr_lk;
+static int spr_trylock(void) { volatile uint8_t *l = (volatile uint8_t *)NC(&spr_lk); int got; __asm__ volatile ("tas.b\t@%1\n\tmovt\t%0" : "=r"(got) : "r"(l) : "t", "memory"); return got; }
+static void spr_unlock(void) { *(volatile uint8_t *)NC(&spr_lk) = 0; }
+#define NCW(v) (*(volatile uint32_t *)NC(&(v)))
 volatile uint16_t *gm_vdp1_cur(void) { return (volatile uint16_t *)VDP1_VRAM + VT_AT(*(volatile uint8_t *)NC(&vt_cur)); }   /* (menu.c: its commands after that list's) */
-void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; *(volatile uint8_t *)NC(&vt_new) = 0; ((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(0); }   /* (the stop report: the first list) */
+int gm_spr_pending(void) { return NCW(gm_spr_ready) != NCW(gm_spr_done); }   /* (menu.c: a list not yet named) */
+void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; NCW(gm_spr_done) = NCW(gm_spr_ready); ((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(0); }   /* (the stop report: the first list) */
 /* ---- docs/45: SCREEN DIAGS (the options screen; on by default) - two lines over the picture's top left, the last
    second's figures, so one recording of a played scene says where the time goes:
      P  pictures shown          G  the game's frames (the master)      L S U  the slave a picture: layers, sprites
@@ -497,7 +516,7 @@ void gm_vdp1_first(void) { *(volatile uint8_t *)NC(&vt_cur) = 0; *(volatile uint
 #define DFONT_AT 0x71000                              /* (VDP1 VRAM: 46 characters of 8 x 8 RGB, 128 bytes each) */
 static uint32_t dg_ot;                                /* (the slave's time in the sound, the colours, a kept VDP2 part since the last picture: ticks) */
 static uint32_t dg_k, dg_v;                           /* (docs/46: SCREEN DIAGS' K - blanks VDP1 was still drawing at, its list then cut; V - most commands in a list) */
-static volatile uint32_t dg_val[16];                  /* (P G L S U W F, then X C B O Z: made by the slave each second) */
+static volatile uint32_t dg_val[18];                  /* (P G L S U W F, then X C B O Z: made by the slave each second) */
 static char dg_txt[2][48]; static uint8_t dg_len[2], dg_font;
 static void dg_font_make(void)
 {
@@ -512,10 +531,10 @@ static int dg_idx(char c) { return c >= '0' && c <= '9' ? c - '0' + 1 : c >= 'A'
 static char *dg_num(char *p, uint32_t v) { char t[10]; int n = 0; if (v > 99999) v = 99999; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *p++ = t[--n]; return p; }
 static void dg_text(void)
 {
-	static const char nm[16] = { 'P', 'G', 'L', 'S', 'U', 'W', 'F', 'X', 'C', 'B', 'O', 'Z', 'N', 'Q', 'V', 'K' };
+	static const char nm[18] = { 'P', 'G', 'L', 'S', 'U', 'W', 'F', 'X', 'C', 'B', 'O', 'Z', 'N', 'Q', 'V', 'K', 0, 'M' };
 	for (int l = 0; l < 2; l++) {
 		char *p = dg_txt[l];
-		for (int i = l ? 7 : 0, e = l ? 16 : 7; i < e; i++) { if (p != dg_txt[l]) *p++ = ' '; *p++ = nm[i]; p = dg_num(p, dg_val[i]); }
+		for (int i = l ? 7 : 0, e = l ? 18 : 7; i < e; i++) { if (!nm[i]) continue; if (p != dg_txt[l]) *p++ = ' '; *p++ = nm[i]; p = dg_num(p, dg_val[i]); }
 		dg_len[l] = (uint8_t)(p - dg_txt[l]);
 	}
 }
@@ -524,12 +543,15 @@ static int dg_cmds(volatile uint16_t *c)            /* (the box and the characte
 	extern uint8_t gm_opt[8];
 	if (!*(volatile uint8_t *)NC(&gm_opt[6])) return 0;
 	if (!dg_font) dg_font_make();
-	int n = 0, w = 8 * (dg_len[0] > dg_len[1] ? dg_len[0] : dg_len[1]) + 4;
+	/* (docs/49: the text is the slave's, the list may be the master's - read past the cache) */
+	const volatile uint8_t *ln = (const volatile uint8_t *)NC(dg_len); const volatile char (*tx)[48] = (const volatile char (*)[48])NC(dg_txt);
+	int n = 0, w = 8 * (ln[0] > ln[1] ? ln[0] : ln[1]) + 4;
 	c[0] = 0x0004; c[1] = 0; c[2] = 0x00C0; c[3] = 0x8000; c[4] = 0; c[5] = 0;
 	c[6] = 0; c[7] = 0; c[8] = (uint16_t)w; c[9] = 0; c[10] = (uint16_t)w; c[11] = 19; c[12] = 0; c[13] = 19; c += 16; n++;
-	for (int l = 0; l < 2; l++) for (int i = 0; i < dg_len[l]; i++) {
-		if (dg_txt[l][i] == ' ') continue;
-		c[0] = 0; c[1] = 0; c[2] = 0x00A8; c[3] = 0; c[4] = (uint16_t)((DFONT_AT + dg_idx(dg_txt[l][i]) * 128) >> 3); c[5] = 0x0108;
+	for (int l = 0; l < 2; l++) for (int i = 0, e = ln[l] > 47 ? 47 : ln[l]; i < e; i++) {
+		char ch = tx[l][i];
+		if (ch == ' ') continue;
+		c[0] = 0; c[1] = 0; c[2] = 0x00A8; c[3] = 0; c[4] = (uint16_t)((DFONT_AT + dg_idx(ch) * 128) >> 3); c[5] = 0x0108;
 		c[6] = (uint16_t)(2 + 8 * i); c[7] = (uint16_t)(1 + 9 * l); c += 16; n++;
 	}
 	return n;
@@ -541,8 +563,8 @@ static void vdp1_list(void)
 	   or the stop report drew over the list, gm_vdp1_dirty; docs/24) */
 	static int cmax[2];
 	if (*(volatile int *)NC(&gm_vdp1_dirty)) cmax[0] = cmax[1] = 0;   /* (the master's word: past the cache) */
-	int t = vt_cur ^ 1, n = o->ncmd > VT_MAX ? VT_MAX : o->ncmd;
-	if ((uint32_t)n > dg_v) dg_v = (uint32_t)n;
+	int t = *(volatile uint8_t *)NC(&vt_cur) ^ 1, n = o->ncmd > VT_MAX ? VT_MAX : o->ncmd;
+	NCW(gm_spr_nc) = (uint32_t)n;
 	volatile uint16_t *c = (volatile uint16_t *)VDP1_VRAM + VT_AT(t);
 	const struct sc_cmd *k0 = o->cmds + (o->ncmd - n);   /* (more than a list holds: the M92's first sprites - drawn last, in front - kept) */
 	for (int i = 0; i < n; i++, c += 16) {
@@ -556,15 +578,16 @@ static void vdp1_list(void)
 	if (n > cmax[t]) cmax[t] = n;
 	{ int k = dg_cmds(c); if (k) { c += 16 * k; if (cmax[t] > n) cmax[t] = n; } }   /* (docs/45: the slots after n no longer hold a sprite's words) */
 	c[0] = 0x8000;
-	vt_new = 1;
 }
 static inline void vdp1_flip(void)
 {
 	if (!(VDP1_REG(0x10) & 2)) dg_k++;             /* (EDSR's CEF: the list being drawn has not reached its end) */
-	if (!vt_new) return;
+	uint32_t r = NCW(gm_spr_ready);
+	if (r == NCW(gm_spr_done)) return;
 	int t = vt_cur ^ 1;
 	((volatile uint16_t *)VDP1_VRAM)[33] = VT_LINK(t);
-	vt_cur = (uint8_t)t; vt_new = 0;
+	vt_cur = (uint8_t)t; NCW(gm_spr_done) = r;
+	{ uint32_t n = NCW(gm_spr_nc); if (n > dg_v) dg_v = n; }
 }
 static void upload(void)
 {
@@ -844,6 +867,47 @@ static void take_sprites(const volatile struct gm_frame *fr, uint32_t nc)
 #ifndef GM_YIELD_T
 #define GM_YIELD_T 12300u                       /* (the slave's timer: 3,515 a frame) */
 #endif
+/* (docs/49) The sprites' list of frame f from in's sprites, by either CPU (who: 1 the master, 2 the slave): 0 if the
+   other one is at it, a list waits to be named, or f's list is made already */
+static int spr_make(struct sc_in *in, uint32_t f, uint32_t who)
+{
+	if (!spr_trylock()) return 0;
+	if (gm_spr_pending() || NCW(gm_spr_f) == f) { spr_unlock(); return 0; }
+	if (NCW(gm_spr_who) != who) gm_purge();     /* (the other CPU made the last: its writes are in memory, not in this cache) */
+	sc_sprites(&SC, in, 1);
+	vdp1_list();
+	NCW(gm_spr_who) = who; NCW(gm_spr_f) = f;
+	NCW(gm_spr_ready) = NCW(gm_spr_ready) + 1;   /* (last: the list whole) */
+	spr_unlock();
+	return 1;
+}
+/* the master, in its wait loop (glue.c v33_idle): the newest frame's list, from the copy of the sprite RAM commit made */
+static struct sc_in INM;
+int gm_spr_master(void)
+{
+	static int init;
+	if (!init) {
+		if (!NCW(gm_spr_go)) return 0;
+		gm_purge(); INM = IN; init = 1;           /* (the slave's set-up, read fresh) */
+	}
+	static uint32_t f_had;                        /* (the frame whose list is made: nothing more to look at until the next) */
+	uint32_t f = gm_frame_no;                     /* (the master's own word) */
+	if (!f || f == f_had) return 0;
+	if (NCW(gm_spr_f) == f) { f_had = f; return 0; }
+	if (gm_spr_pending()) return 0;
+	if (*(volatile uint32_t *)NC(&gm_where_m) >= 7) return 0;   /* (the menu, a disc read) */
+	uint32_t spr = ((const volatile struct gm_frame *)NC(&gm_frames[f & 1]))->spr;
+	if (!(spr & 1)) return 0;
+	uint16_t t0 = frt();
+	const uint16_t *sb = (const uint16_t *)(GM_SSNAP + 0x800u * (spr >> 1 & 1));
+	int got = (int)(spr >> 16);
+	SC_ROW_FRESH(sb, 2 * got + 16);               /* (the copy was written past this cache: its lines read fresh) */
+	INM.sbuf = sb; INM.sprite_list = got;
+	if (!spr_make(&INM, f, 1)) return 0;
+	f_had = f;
+	NCW(gm_spr_t) = NCW(gm_spr_t) + (uint16_t)(frt() - t0); NCW(gm_spr_n) = NCW(gm_spr_n) + 1;
+	return 1;
+}
 static uint32_t y_vbl, y_f, y_blanks, y_made, y_t; static uint16_t y_last; static uint8_t y_own, y_want;
 volatile uint32_t gm_ysp[4];                    /* (sprite pictures made in a pass, shown; blanks found too late; passes with any) */
 void gm_snd_service(void);
@@ -854,7 +918,7 @@ void gm_yield(int nbg)
 		y_vbl = vb; y_blanks++; y_want = 0;
 		if (*(volatile uint32_t *)NC(&gm_where_m) >= 7) return;          /* (the menu, a disc read: the picture stands) */
 		if (VDP2_TVSTAT & 8) {
-			if (y_made && vt_new) { vdp1_flip(); gm_ysp[1]++; }
+			if (y_made && gm_spr_pending()) { vdp1_flip(); gm_ysp[1]++; }
 			if (pv_on && vb != pv_vbl) { pv_write(); vdp2_rest(); }
 			else pal_apply();
 		} else gm_ysp[2]++;
@@ -870,14 +934,15 @@ void gm_yield(int nbg)
 		y_want = y_t > GM_YIELD_T;
 	}
 	if (!y_want) return;
-	/* (the game's frame comes some time into the blank - the master gives it when its program takes the vblank: asked
-	   for at each call until it is there) */
+	/* (docs/49: the sprites of the newest frame - the master's list if it has made one (named at the next blank, above),
+	   else made here as before when the master has not got to it) */
 	uint32_t f = *(volatile uint32_t *)NC(&gm_frame_no);
 	if (f == y_f) return;
 	y_want = 0; y_f = f;
-	take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f & 1]), 0x20000000u);
-	sc_sprites(&SC, &IN, !vt_new);
-	vdp1_list();
+	if (!gm_spr_pending() && NCW(gm_spr_f) != f) {
+		take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f & 1]), 0x20000000u);
+		if (!spr_make(&IN, f, 2)) return;
+	}
 	if (!y_made++) gm_ysp[3]++;
 	gm_ysp[0]++;
 }
@@ -923,6 +988,7 @@ static void slave_main(void)
 	   its cache; its purge each frame is for the V33's VRAM, these are written through) */
 	for (int n = 0; n < 4; n++) for (int m = 0; m < SC_MAPS; m++) SC.nbg[n].src[m] = (uint32_t *)GM_SRC(n, m);
 	sc_init(&SC);
+	gm_spr_go = 1;                                  /* (docs/49: the master may make the sprites' lists now - written through) */
 	uint32_t done = 0, seen_f = 0, f_vbl = 0, last_v = 0, v_t = 0, rep_t = 0; uint16_t t_last = frt();
 	for (;;) {
 		QUIET();
@@ -962,23 +1028,29 @@ static void slave_main(void)
 		{ uint32_t rs = fr->rs;                               /* (the frame's rowscroll tables, the master's copies - through the cache just purged: docs/33) */
 		  for (int L = 0; L < 2; L++) IN.rs[L] = rs >> L & 1 ? (const uint16_t *)(GM_RSNAP + 0x400u * (2 * L + (rs >> (4 + L) & 1))) : 0; }
 		uint16_t tsp = frt();
-		take_sprites(fr, 0);
+		uint32_t vb_take = *(volatile uint32_t *)NC(&gm_vbl);   /* (docs/49: the sprites are the master's - see below) */
 		uint16_t t0 = frt();
 		SWHERE(2);
 		y_vbl = *(volatile uint32_t *)NC(&gm_vbl); y_f = f; y_blanks = 0; y_made = 0; y_t = 0; y_last = t0; y_want = 0;
 		sc_layers(&SC, &IN);
-		/* (docs/40: sprite pictures were shown while the layers were made - gm_yield: the sprites of the newest frame go
-		   with them, not this frame's, which would be a step back; none if the last such list is the newest frame's) */
-		{ int own = 1;
-		  if (y_made) {
-			uint32_t f2 = *(volatile uint32_t *)NC(&gm_frame_no);
-			if (f2 == y_f) own = 0;
-			else take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f2 & 1]), 0x20000000u);
-		  }
-		  if (own) sc_sprites(&SC, &IN, !vt_new);
-		  y_own = (uint8_t)own; }
-		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = SC.smiss_pics; cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; cs[4] = (uint32_t)SC.vbad; cs[5] = SC.rderr << 16 | (SC.rdbad & 0xffff); }
-		if (y_own) vdp1_list();                                          /* (to the list VDP1 is not on, and that list named: docs/32) */
+		/* (docs/49) The sprites: the master's list of this frame or a newer one, made in its wait loop. Not made yet -
+		   the slave waits for it while there is time: it makes the list itself from line SPR_LINE on, in the blank or a
+		   frame late (the master's own time taken - a busy scene, the menu), as up to V28. The master at it: waited for.
+		   ts: the slave's own time making it (SCREEN DIAGS' S is the maker's, master or slave). */
+		uint16_t ts_own = 0;
+		{ uint32_t spins = 0;
+		  for (;;) {
+			if (gm_spr_pending() || NCW(gm_spr_f) - f < 0x80000000u) break;
+			uint16_t st = VDP2_TVSTAT; unsigned ln = (VDP2_VCNT >> 1) & 0x1ffu;
+			int late = *(volatile uint32_t *)NC(&gm_vbl) != vb_take || (st & 8) || ln >= SPR_LINE || ++spins > 400000u;
+			if (!late) continue;
+			uint32_t f2 = *(volatile uint32_t *)NC(&gm_frame_no);   /* (the newest frame's sprites, as gm_yield) */
+			take_sprites((const volatile struct gm_frame *)NC(&gm_frames[f2 & 1]), 0x20000000u);
+			uint16_t tm = frt();
+			if (spr_make(&IN, f2, 2)) { ts_own = (uint16_t)(frt() - tm); NCW(gm_spr_sn) = NCW(gm_spr_sn) + 1; break; }
+			if (spins > 400000u) break;       /* (the lock not let go: the picture without a new list) */
+		  } }
+		{ volatile uint32_t *cs = (volatile uint32_t *)NC(gm_cell_stat); cs[0] = SC.tmiss_pics; cs[1] = *(volatile int *)NC(&SC.smiss_pics); cs[2] = SC.tpurged; if ((uint32_t)SC.tnew > cs[3]) cs[3] = (uint32_t)SC.tnew; cs[4] = (uint32_t)SC.vbad; cs[5] = SC.rderr << 16 | (SC.rdbad & 0xffff); }
 		uint16_t t1 = frt();
 		SWHERE(3);
 		uint32_t v = *(volatile uint32_t *)NC(&gm_vbl);
@@ -1001,30 +1073,32 @@ static void slave_main(void)
 		   the last 64 pictures in thousands of cycles (a frame is 447): the CREDITS page's PIC line, opened in the scene) */
 		{ /* (docs/45: the second's figures for SCREEN DIAGS) */
 		  static uint32_t s_n, s_l, s_s, s_u, s_w, s_v, s_f0, s_g0, s_x, s_c, s_b, s_o, s_z; static uint16_t t3p;
-		  uint32_t tl = (uint16_t)(sc_prof[4] - sc_prof[0]), ts = (uint16_t)(t1 - sc_prof[4]), tu = (uint16_t)(t3 - t2), tw = (uint16_t)(t1 - tsp) + tu;
+		  uint32_t tl = (uint16_t)(sc_prof[4] - sc_prof[0]), ts = ts_own, tsw = (uint16_t)(t1 - sc_prof[4]) - ts_own, tu = (uint16_t)(t3 - t2), tw = (uint16_t)(t1 - tsp) + tu;
 		  s_n++; s_l += tl; s_s += ts; s_u += tu; if (tw > s_w) s_w = tw;
 		  /* (X: from the last upload's end to this frame taken, less O - waiting for the master's frame; C: the frame
 		     taken to the layers' start - the purge, the ports, the sprite copy; B: waiting for the blank; O: the sound,
 		     the colours, a kept VDP2 part between pictures; Z: uploads that ended outside the blank) */
 		  { uint32_t x = (uint16_t)(tgot - t3p), o = dg_ot; dg_ot = 0; s_x += x > o ? x - o : 0; s_o += o; }
-		  s_c += (uint16_t)(sc_prof[0] - tgot); s_b += (uint16_t)(t2 - t1); s_z += (uint32_t)dg_late; t3p = t3;
+		  s_c += (uint16_t)(sc_prof[0] - tgot); s_b += (uint16_t)(t2 - t1) + tsw; s_z += (uint32_t)dg_late; t3p = t3;
 		  uint32_t vb = *(volatile uint32_t *)NC(&gm_vbl);
 		  if (vb - s_v >= 60) {
 			uint32_t g = *(volatile uint32_t *)NC(&gm_frame_no), f = *(volatile uint32_t *)NC(&gm_fallbacks);
 			dg_val[0] = s_n * 60 / (vb - s_v); dg_val[1] = (g - s_g0) * 60 / (vb - s_v);
-			dg_val[2] = s_l * 128 / s_n / 1000; dg_val[3] = s_s * 128 / s_n / 1000; dg_val[4] = s_u * 128 / s_n / 1000; dg_val[5] = s_w * 128 / 1000;
+			dg_val[2] = s_l * 128 / s_n / 1000; { static uint32_t mt0, mn0, sn0; uint32_t mt = NCW(gm_spr_t), mn = NCW(gm_spr_n), sn = NCW(gm_spr_sn), k = (mn - mn0) + (sn - sn0);
+			  dg_val[3] = k ? (s_s + (mt - mt0)) * 128 / k / 1000 : 0;   /* (docs/49: S - a list's making, the master's or the slave's) */
+			  dg_val[17] = sn - sn0; mt0 = mt; mn0 = mn; sn0 = sn; } dg_val[4] = s_u * 128 / s_n / 1000; dg_val[5] = s_w * 128 / 1000;
 			dg_val[6] = f - s_f0;
 			dg_val[7] = s_x * 128 / s_n / 1000; dg_val[8] = s_c * 128 / s_n / 1000; dg_val[9] = s_b * 128 / s_n / 1000; dg_val[10] = s_o * 128 / s_n / 1000; dg_val[11] = s_z; dg_val[12] = dg_qn / s_n; dg_val[13] = dg_qt * 128 / s_n / 1000; dg_qn = dg_qt = 0; dg_val[14] = dg_v; dg_val[15] = dg_k; dg_v = dg_k = 0;
 			dg_text();
 			s_v = vb; s_g0 = g; s_f0 = f; s_n = s_l = s_s = s_u = s_w = s_x = s_c = s_b = s_o = s_z = 0;
 		  } }
 		{ static uint32_t pa[3], pn; extern volatile uint32_t gm_pavg[3];
-		  pa[0] += (uint16_t)(sc_prof[4] - sc_prof[0]); pa[1] += (uint16_t)(t1 - sc_prof[4]); pa[2] += (uint16_t)(t3 - t2);
+		  pa[0] += (uint16_t)(sc_prof[4] - sc_prof[0]); pa[1] += ts_own; pa[2] += (uint16_t)(t3 - t2);
 		  if (++pn == 64) { volatile uint32_t *g = (volatile uint32_t *)NC(gm_pavg); for (int i = 0; i < 3; i++) { g[i] = pa[i] * 2 / 1000; pa[i] = 0; } pn = 0; } }   /* (ticks of 128 cycles, 64 pictures: x 128 / 64 / 1000) */
 #ifdef SC_LPROF                                  /* (a test, docs/44: satconv's phases from LPROF_FROM on; pgrun.py) */
 		{ extern uint32_t sc_lprof[4][4], sc_lprof2[4][4], sc_lprof3[4][4]; if (*(volatile uint32_t *)NC(&gm_vbl) < LPROF_FROM) for (int i = 0; i < 16; i++) (&sc_lprof[0][0])[i] = (&sc_lprof2[0][0])[i] = (&sc_lprof3[0][0])[i] = 0;
 		  else { gm_lprof[0]++; gm_lprof[1] += (uint16_t)(t1 - t0); gm_lprof[2] += (uint16_t)(t3 - t2); gm_lprof[3] += (uint16_t)(sc_prof[4] - sc_prof[0]);
-		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp);
+		         gm_lprof[36] += (uint16_t)(sc_prof[5] - sc_prof[4]); gm_lprof[37] += (uint16_t)(sc_prof[6] - sc_prof[5]); gm_lprof[38] += (uint16_t)(t1 - sc_prof[6]); gm_lprof[39] += (uint32_t)SC.ncmd * 128; gm_lprof[40] += (uint16_t)(t0 - tsp); gm_lprof[41] += ts_own ? 1 : 0;
 #ifdef SC_DBGN
 		         for (int i = 0; i < 4; i++) gm_lprof[58 + i] += SC.dbgt[i];
 #endif

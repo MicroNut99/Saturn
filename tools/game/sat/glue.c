@@ -150,6 +150,7 @@ void v33_idle(void)
 	if (in_vbl) { in_vbl = 0; GATE_N(4); }       /* (the wait loops are the main program's: no handler runs) */
 	if (pub_pend) gm_commit();
 	{ uint16_t t = mfrt(); if (sp_in && gm_vbl >= GM_SPARE_FROM) gm_spare += (uint16_t)(t - sp_last); sp_last = t; sp_in = 1; }
+	{ extern int gm_spr_master(void); if (gm_spr_master()) sp_last = mfrt(); }   /* (docs/49: the sprites' list, in the time left - not counted as spare) */
 	WHERE(3);
 	if (v33.irq_pend) return;
 	uint16_t w32 = *(const uint16_t *)(v33_e + 0x32);           /* (the word at E0032: an even word is one load) */
@@ -234,8 +235,9 @@ static void commit(void)
 	   frame later, the builder at work: it kept its last copy, a frame old - the title's logo, a mask of sprites over
 	   PF2, a line apart from it while it moves. So when the slave is not waiting (its word: 1 or 5), the copy is made
 	   here, 2 KB, two places in turn. f->spr: bit 0 a copy, bit 1 which) */
-	{ static uint8_t ss_idx; uint32_t ws = *(volatile uint32_t *)((uint32_t)&gm_where_s | 0x20000000u), spr = 0;
-	  if (ws != 1 && ws != 5) {
+	/* (docs/49: every frame now - the master makes the sprites' list from this copy in its wait loop) */
+	{ static uint8_t ss_idx; uint32_t spr = 0;
+	  {
 	    /* (docs/44: only the entries with a row on the screen - the game parks the unused ones above or below it; the
 	       test satconv's list makes. Up to V23 all 2 KB, 512 writes past the cache to RAM-L each frame. The words
 	       copied: spr's high half) */

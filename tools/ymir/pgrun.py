@@ -9,7 +9,7 @@ nm = os.environ.get('NM', '/opt/toolchains/sega/sh-elf/bin/sh-elf-nm')
 sym = {}
 for l in subprocess.check_output([nm, '-S', out + '/game.elf']).decode().split('\n'):
     p = l.split()
-    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_disc_reads', '_gm_repair_bad', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof', '_gm_larea', '_gm_ltl', '_gm_ltl_ar'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
+    if len(p) == 4 and p[3] in ('_gm_stat', '_pg_stat', '_gm_speed_hist', '_gm_load_hist', '_gm_gc_hist', '_gm_speed_n', '_gm_logic', '_gm_speed_min', '_gm_repairs', '_gm_far_reads', '_gm_disc_reads', '_gm_repair_bad', '_gm_cell_stat', '_gm_fallbacks', '_gm_fb_long', '_gm_cheat_n', '_gm_conv_hist', '_gm_snd_log', '_gm_snd_logn', '_gm_snd_stat', '_gm_snd_hz', '_gm_slow_log', '_gm_slow_n', '_gm_ysp', '_gm_fbl', '_gm_lprof', '_gm_larea', '_gm_ltl', '_gm_ltl_ar', '_gm_spr_n', '_gm_spr_sn', '_gm_spr_t', '_gm_spr_ready'): sym[p[3]] = (int(p[0], 16), int(p[1], 16))
 lo = min(a for a, n in sym.values()); hi = max(a + n for a, n in sym.values())
 env = dict(os.environ); env.setdefault('YMIR_T', '6000000-7ffffff:9:1,200000-3fffff:59:1,2000000-4ffffff:106:1')
 st = 'stat_%s.txt' % name
@@ -39,6 +39,7 @@ if '_gm_fbl' in sym:      # (EXTRA=-DGM_FBLOG: where the fallback was entered - 
 if '_gm_lprof' in sym:    # (EXTRA="-DSC_LPROF -DLPROF_FROM=n": the slave's time a picture by part from blank n, cycles a picture)
     n = max(W('_gm_lprof', 0), 1); L = lambda i: W('_gm_lprof', i) * 128 // n
     print('slave a picture from LPROF_FROM (%d pictures): all %d k (convert to the list), upload %d k, layers %d k' % (n, L(1) // 1000, L(2) // 1000, L(3) // 1000))
+    print('  (docs/49) sprite lists the slave made itself: %d of %d pictures' % (W('_gm_lprof', 41), n))
     for l in range(4): print('  NBG%d changed entries %.1f a picture, new tile cells %.1f, %d k making them (to the next entry)' % (l, W('_gm_lprof', 42 + 4 * l) / n, W('_gm_lprof', 43 + 4 * l) / n, L(44 + 4 * l) // 1000))
     print('  before it (the sprite copy and the rest): %d k' % (L(40) // 1000))
     print('  sprites: the list %d k, cells and commands %d k, VDP1 list and the rest %d k; commands %d' % (L(36) // 1000, L(37) // 1000, L(38) // 1000, L(39)))
@@ -60,6 +61,8 @@ if '_gm_snd_log' in sym:
     n = W('_gm_snd_logn', 0); b = b''.join(W('_gm_snd_log', i).to_bytes(4, 'big') for i in range(512))[:min(n, 2048)]
     open('snd_%s.txt' % name, 'w').write(' '.join('%02x' % x for x in b) + '\n')
     print('sound: %d commands sent (snd_%s.txt); the slave took %d, effects played %d, songs started %d' % (n, name, W('_gm_snd_stat', 0), W('_gm_snd_stat', 1), W('_gm_snd_stat', 2)))
+if os.environ.get('SPARE_FROM'): print('the master in its wait loops from blank %s on: %d k cycles in all (gm_spare; build with -DGM_SPARE_FROM=)' % (os.environ['SPARE_FROM'], g(6) * 128 // 1000))
+if '_gm_spr_n' in sym: n = W('_gm_spr_n'); print('sprite lists (docs/49): %d made by the master (%d k cycles each), %d by the slave, %d in all' % (n, W('_gm_spr_t') * 128 // max(1, n) // 1000, W('_gm_spr_sn'), W('_gm_spr_ready')))
 if '_gm_snd_hz' in sym: print('sound clock: %d Hz at the load, the slave\'s last count %d, counts off by over a tenth %d, its least %d' % (W('_gm_snd_hz', 0), W('_gm_snd_hz', 1), W('_gm_snd_hz', 2), W('_gm_snd_hz', 3)))
 if '_gm_slow_n' in sym:
     n = W('_gm_slow_n', 0)

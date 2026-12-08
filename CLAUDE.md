@@ -65,6 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (7 Dec 2026, 16:30)
+
+- docs/49: **V29** (kit `work_claude\game_v29`): the owner chose docs/48's option 2 - the master makes the sprites'
+  list in its wait loop (`main.c gm_spr_master`, `spr_make`, the lock `spr_lk`, `gm_spr_ready / done`); the slave
+  makes it only if the master has not by line 176 (`SPR_LINE`). satconv's hash table in two halves (tiles / sprites).
+  SCREEN DIAGS `M`: lists the slave made itself. Watch on the console: G must stay 60 where V28 held it.
+
 ## Pick up here (7 Dec 2026, 15:40)
 
 - docs/48: the platforms stretch's PF2 changes are an animated strip (columns 23-25 of every row, a new tile each

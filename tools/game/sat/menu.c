@@ -228,6 +228,7 @@ COLD static void menu_run(void)
 	/* the slave done with the picture it has (its last upload stands; ours go after it) */
 	for (uint32_t t = 0; *NCV(&gm_stat[0]) != *NCV(&gm_frame_no) && t < 2000000; t++) { }
 	{ extern int gm_pv_on(void); for (uint32_t t = 0; gm_pv_on() && t < 2000000; t++) { } }   /* (and with that picture's colours: docs/31) */
+	{ extern int gm_spr_pending(void); for (uint32_t t = 0; gm_spr_pending() && t < 2000000; t++) { } }   /* (docs/49: and the sprites' list made for it named) */
 	extern volatile uint16_t *gm_vdp1_cur(void);
 	volatile uint16_t *c = gm_vdp1_cur();                   /* (the list VDP1 is on: main.c, docs/32) */
 	for (int i = 0; i < 1700 && !(c[0] & 0x8000); i++) c += 16;
