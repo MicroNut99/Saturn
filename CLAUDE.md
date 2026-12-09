@@ -65,6 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 17:15)
+
+- docs/54: **V36** (kit `work_claude\game_v36`) = V35 with a 612-byte first file (`tools/patch/boot0`: blue screen,
+  then reads `MAIN.BIN` = the program into 0x06004000). On the Fenrir's DirectBoot: blue = our code runs.
+
 ## Pick up here (8 Dec 2026, 16:45)
 
 - **The owner has no SAROO** - do not talk about it unless there are changes to show.
