@@ -65,6 +65,12 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 16:45)
+
+- **The owner has no SAROO** - do not talk about it unless there are changes to show.
+- docs/53: the 21-pin Fenrir's DirectBoot hangs at its LOADING before our program runs (V34 unchanged). V35 (kit
+  `work_claude\game_v35`) = V34 + product number `T-RTLEO01` in the header (a guess). Launch choice C / B works.
+
 ## Pick up here (8 Dec 2026, 16:20)
 
 - docs/52: **V31, V32, V33 are broken on the console (the CPU's cart load); V30's load is the one that works.** V34 (kit
