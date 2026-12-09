@@ -1141,46 +1141,6 @@ static void slave_main(void)
 }
 
 uint32_t gm_load_bad;                           /* (the blocks not as SUMS.BIN has them, at the load: << 16 | the first's address >> 16) */
-/* (docs/50) A file into the cart through work RAM: read from the disc a chunk at a time into tmp (64 KB of the V33's
-   page C, the slave's tables later), copied into the cart by the CPU and read back, written again if not the same (3
-   tries). Up to V30 the disc's sectors went straight from the CD block's port into the cart by the SH-2's DMA - on
-   SAROO, which answers for the CD block and the cart from one FPGA, 56 of the cart's 64 KB blocks were not as loaded.
-   The file's size, or -1. gm_cart_rewrites: chunks written again (the CREDITS page's CART line) */
-volatile uint32_t gm_cart_rewrites;
-uint32_t gm_saroo;                              /* (docs/51: SAROO found - its A-bus timing kept) */
-static uint32_t cl_why, cl_at;                  /* (docs/51: why a cart_load failed, for the loading screen) */
-static int cart_load(const char *name, uint32_t dst, uint32_t room, uint8_t *tmp, uint32_t tsz)
-{
-	jo_file f;
-	cl_why = 1; cl_at = 0;
-	if (!jo_fs_open(&f, name)) return -1;
-	uint32_t size = (uint32_t)f.size; int ok = size > 0 && size <= room;
-	if (!ok) { cl_why = 2; cl_at = size; }
-	for (uint32_t off = 0; ok && off < size; ) {
-		uint32_t n = size - off > tsz ? tsz : size - off, nw = (n + 3) >> 2;
-		if (jo_fs_read_next_bytes(&f, (char *)tmp, n) != (int)n) { ok = 0; cl_why = 3; cl_at = off; break; }
-		const uint32_t *s = (const uint32_t *)tmp; volatile uint32_t *d = (volatile uint32_t *)NC(dst + off);
-		for (int tries = 0; ; tries++) {
-			for (uint32_t i = 0; i < nw; i++) d[i] = s[i];
-			uint32_t i = 0; while (i < nw && d[i] == s[i]) i++;
-			if (i == nw) break;
-			gm_cart_rewrites++;
-			if (tries == 3) { ok = 0; cl_why = 4; cl_at = dst + off + i * 4; break; }
-		}
-		off += n;
-	}
-	jo_fs_close(&f);
-	return ok ? (int)size : -1;
-}
-/* (docs/51) what failed: 1 not on the disc, 2 its size (bytes), 3 the disc's read (at byte), 4 the cart does not keep
-   what is written (at address); and whether SAROO was found. Held: the program stops there. */
-static void cart_fail(const char *name)
-{
-	static const char *const why[5] = { "", "NOT ON THE DISC", "SIZE", "DISC READ FAILED AT", "CART NOT KEEPING DATA AT" };
-	jo_printf(2, 4, "%s: %s %08X", name, why[cl_why < 5 ? cl_why : 0], (unsigned)cl_at);
-	jo_printf(2, 5, "CART WRITES REDONE %d%s", (int)gm_cart_rewrites, gm_saroo ? "  SAROO" : "");
-	jo_core_run();
-}
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 /* (the pad and the menu, the high scores: as each of the program's frames starts - glue.c; menu.c, save.c) */
 void gm_frame_hook(void) { static uint32_t n;
@@ -1208,13 +1168,7 @@ void jo_main(void)
 	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); for (uint32_t a = GM_STACK_LOW; a + 256 < sp && a < 0x060FFC00u; a += 4) *(volatile uint32_t *)a = 0x5AA55AA5u; }
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	(void)*(volatile uint32_t *)0x22400000;                   /* (the SCU's precaution 11: the A-bus registers written after a read of the A-bus has ended) */
-	/* (docs/51) The A-bus timing Sega gives for the 4 MB cart - but not on SAROO: its firmware sets 0x38803880 (more waits
-	   for its FPGA, CS0 and CS1) and NOPs this very write in every cart game it knows (game_patch.c: KOF97, Real Bout,
-	   Marvel Super Heroes ...). Ours it does not know (no product number), so with 0x23301ff0 its cart and its own program
-	   at 0x02000000 were read and written too fast: V30's LOAD BAD 56 and the address error in its save, V31's NO COLD.BIN.
-	   SAROO answers "SR" (0x5253) at 0x25807000 (its FPGA, SSMaster.v). */
-	gm_saroo = *(volatile uint16_t *)0x25807000 == 0x5253;
-	if (!gm_saroo) *(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
+	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
@@ -1257,11 +1211,10 @@ void jo_main(void)
 	int g2_len = 0;
 	if (!jo_fs_read_file_ptr("G2.BIN", v + 0xe0000, &g2_len) || g2_len > 0x80000 - 0x65000) { jo_printf(2, 4, "NO G2.BIN"); jo_core_run(); return; }
 	jo_printf(2, 3, "READING COLD.BIN");
-	if ((len = cart_load("COLD.BIN", 0x02400000u, GM_G_AT - 0x02400000u, v + 0xc0000, 0x10000)) < 0) { cart_fail("COLD.BIN"); return; }
+	if (!jo_fs_read_file_ptr("COLD.BIN", (void *)NC(0x02400000), &len) || (uint32_t)len > GM_G_AT - 0x02400000u) { jo_printf(2, 4, "NO COLD.BIN, OR TOO BIG"); jo_core_run(); return; }
 	int cold_len = len;
 	jo_printf(2, 3, "READING G.BIN   ");
-	if ((len = cart_load("G.BIN", GM_G_AT, GM_G_END - GM_G_AT, v + 0xc0000, 0x10000)) < 0) { cart_fail("G.BIN"); return; }
-	if (be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732) { jo_printf(2, 4, "G.BIN NOT RTG2"); jo_core_run(); return; }
+	if (!jo_fs_read_file_ptr("G.BIN", (void *)NC(GM_G_AT), &len) || be32((const uint8_t *)NC(GM_G_AT)) != 0x52544732 || (uint32_t)len > GM_G_END - GM_G_AT) { jo_printf(2, 4, "NO G.BIN"); jo_core_run(); return; }
 	int g_len = len;
 	jo_printf(2, 4, "FILES READ");
 	/* (the memory's sums, docs/31: kept, and held against the build's - SUMS.BIN, for the ROM and the cart's two files) */

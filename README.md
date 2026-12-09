@@ -6,6 +6,18 @@ owner's Saturn with a Fenrir and the 4 MB RAM cart. Ymir is the emulator.
 
 No game data is in this repository: you need your own R-Type Leo (World) ROM set.
 
+## The final build: V30
+
+**V30 is the final build** ([docs/55](docs/55_FINAL_V30.md)); this repository's source is V30's. V31-V36 (docs/50-54) are
+withdrawn. It needs the **4 MB RAM cart**.
+
+| on | how |
+|---|---|
+| Fenrir, 20-pin | works |
+| Fenrir, 21-pin | launch with **Z** (full boot) or **C** (boot the cartridge). **A** (DirectBoot) does not start it: the Fenrir's loader stops at LOADING ("...failed at retry") before the game's code runs |
+| CD-R | reported working |
+| SAROO | not known |
+
 | round | what |
 |---|---|
 | [docs/01](docs/01_PLAN.md), 3 Dec 2026 | the plan: the arcade against the Saturn, the way, the steps |
@@ -62,3 +74,4 @@ No game data is in this repository: you need your own R-Type Leo (World) ROM set
 | [docs/52](docs/52_V31_V33_BROKEN_V34_IS_V30_PATCHED.md), 8 Dec 2026 | **V31-V33 withdrawn (their cart load fails on the console); V34 = V30 patched.** The 21-pin Fenrir: its DirectBoot does not start the game; booted through the BIOS (the cart's Pseudo Saturn Kai) V30 plays. V34 is V30's disc with SAROO's timing kept (docs/51), SCREEN DIAGS off, the version 34 (`tools/patch/v34_saroo.py`: the build workspace is gone). Kit `work_claude\\game_v34`. |
 | [docs/53](docs/53_FENRIR_DIRECTBOOT_V35.md), 8 Dec 2026 | **The 21-pin Fenrir's DirectBoot; V35.** DirectBoot never starts the program (V34 as V30); through the BIOS it runs. V35 = V34 + a product number in the header (`T-RTLEO01`, was blank) - a guess at what the loader keys on. Kit `work_claude\\game_v35`. |
 | [docs/54](docs/54_A_SMALL_FIRST_FILE_V36.md), 8 Dec 2026 | **A small first file; V36.** The first file is a 612-byte reader (`tools/patch/boot0`) that turns the screen blue (the sign our code runs), then reads the program (`MAIN.BIN`) from the CD and jumps to it - most discs start this way; the 443 KB first file may be what DirectBoot trips on. Kit `work_claude\\game_v36`. |
+| [docs/55](docs/55_FINAL_V30.md), 8 Dec 2026 | **The final build: V30.** The source is V30's again; V31-V36 withdrawn (V31-V33 stopped at the load, V34-V36 were V30 patched and V36 has audio faults; `tools/patch` removed). What runs it: both Fenrirs (the 21-pin with Z or C, not A), a CD-R (reported); SAROO not known. |

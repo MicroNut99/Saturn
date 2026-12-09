@@ -60,38 +60,7 @@ int gm_cart_repair(uint32_t off, uint32_t n)
 #ifdef REPAIR_TEST_NOFIX                         /* (a test, docs/45: the repair said done and nothing written - the pieces from the disc into RAM) */
 	gm_repairs++; (void)n; (void)off; return 1;
 #endif
-	/* (docs/50: through a buffer on the master's stack, a KB at a time, each written by the CPU and read back - not the
-	   CD block's port straight into the cart, which SAROO did not keep. The file opened once, as disc_read) */
-	int ok = 0;
-	jo_file f;
-	extern volatile uint32_t gm_where_m; uint32_t was = gm_where_m;
-	gm_where_m = 8;
-	*(volatile uint32_t *)NC(&gm_cd_hold) = 1;
-	for (uint32_t v0 = *(volatile uint32_t *)NC(&gm_vbl); !*(volatile uint32_t *)NC(&gm_cd_ack) && *(volatile uint32_t *)NC(&gm_vbl) - v0 < 30; ) { }
-	gm_abus_lock();                              /* (the cart and the CD block: never together - above) */
-	if (jo_fs_open(&f, "COLD.BIN")) {
-		if (!off || jo_fs_seek_forward(&f, off)) {
-			ok = 1;
-			for (uint32_t done = 0; ok && done < n; ) {
-				uint32_t b[256], k = n - done > sizeof b ? sizeof b : n - done, at = 0x02400000u + off + done;
-				if (jo_fs_read_next_bytes(&f, (char *)b, k) != (int)k) { ok = 0; break; }
-				const uint8_t *bb = (const uint8_t *)b;
-				for (int tries = 0; ; tries++) {
-					uint32_t i = 0, same = 1;
-					if (!(at & 3)) for (; i + 4 <= k; i += 4) *(volatile uint32_t *)NC(at + i) = b[i >> 2];   /* (longs where it can, the rest by bytes) */
-					for (uint32_t m = i; m < k; m++) *(volatile uint8_t *)NC(at + m) = bb[m];
-					for (uint32_t m = 0; m < k && same; m++) same = *(volatile uint8_t *)NC(at + m) == bb[m];
-					if (same) break;
-					if (tries == 3) { ok = 0; break; }
-				}
-				done += k;
-			}
-		}
-		jo_fs_close(&f);
-	}
-	gm_abus_unlock();
-	*(volatile uint32_t *)NC(&gm_cd_hold) = 2;
-	gm_where_m = was;
+	int ok = disc_read("COLD.BIN", off, n, (void *)NC(0x02400000u + off), 0, 0);
 	/* (the master's cache may hold lines of the old bytes - pg.c's first read of a piece goes through it: thrown away) */
 	for (uint32_t c = (0x02400000u + off) & ~15u, e = 0x02400000u + off + n; c < e; c += 16) *(volatile uint32_t *)(0x40000000u | c) = 0;
 	gm_repairs++; if (!ok) gm_repair_bad++;

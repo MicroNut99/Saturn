@@ -28,7 +28,7 @@ extern volatile uint32_t gm_stat[16];
 /* ---- the options (save.c keeps them) */
 /* (the owner, 6 Dec: "By default: 5 lives, Continue On, Autofire On" - what a console with no saved record starts with) */
 #ifndef DIAG_DEF                                     /* (a test build: -DDIAG_DEF=0, the pictures against MAME's without the figures) */
-#define DIAG_DEF 0
+#define DIAG_DEF 1
 #endif
 uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, DIAG_DEF, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
 enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG };   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */
@@ -170,7 +170,7 @@ COLD static void draw(int sel, int credits)
 		  put_text(48, 172, b, BANK_Y); }
 		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
 		{ extern volatile uint32_t gm_cell_stat[6]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
-		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); q = hx(q, *NCV(&gm_nl_big), 2); { extern volatile uint32_t gm_cart_rewrites; q = cat(q, " W "); hx(q, *NCV(&gm_cart_rewrites), 2); } } put_text(48, 192, b, BANK_G); }
+		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
 		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
