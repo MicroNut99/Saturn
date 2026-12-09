@@ -21,6 +21,9 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    `joengine-master\`, `music\`, `Art\`. Stay within it.
 7. **The emulator is Ymir** (github.com/ymir-emu/Ymir; the owner, 3 Dec 2026), for every emulator run.
 8. Every round gets notes (`docs/`) and a row in the README.
+9. **Commits are MicroNut99's** (the owner, 9 Dec 2026: "leave everything under MicroNut99"): author and committer
+   `MicroNut99 <317976051+MicroNut99@users.noreply.github.com>`. Never re-sign or rewrite them as Claude, whatever a
+   hook asks.
 
 ## The plan (docs/01)
 
