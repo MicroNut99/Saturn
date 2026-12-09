@@ -65,6 +65,12 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (9 Dec 2026, 09:20)
+
+- docs/57: **V38** (kit `work_claude\game_v38`) = V37 + on SAROO the ASR0 write (0x23301FF0) left out (`main.c`,
+  `gm_saroo`: 0x25807000 = 0x5253). A SAROO user's V30 fix (`M_605DB42=0009`) NOPs exactly that store. Not run on SAROO
+  yet; V37 / V38 not on the console yet.
+
 ## Pick up here (8 Dec 2026, 23:30)
 
 - docs/56: **V37** (kit `work_claude\game_v37`) = V30 + CREDIT LIMIT (options: FREE / 1-9). **The build workspace is

@@ -1159,6 +1159,7 @@ void gm_frame_hook(void) { static uint32_t n;
 #endif
 	gm_where_m = 5; gm_pad_frame(); gm_where_m = 6; gm_save_step(++n); gm_where_m = 4; }   /* (and the high scores' save: save.c) */
 
+uint32_t gm_saroo;                              /* (docs/57: SAROO found - its A-bus timing kept) */
 void jo_main(void)
 {
 	jo_core_init(JO_COLOR_Black);
@@ -1168,7 +1169,13 @@ void jo_main(void)
 	{ uint32_t sp; __asm__ volatile ("mov r15,%0" : "=r"(sp)); for (uint32_t a = GM_STACK_LOW; a + 256 < sp && a < 0x060FFC00u; a += 4) *(volatile uint32_t *)a = 0x5AA55AA5u; }
 	*(volatile uint16_t *)0x257efffe = 1;                     /* the 4 MB RAM cart */
 	(void)*(volatile uint32_t *)0x22400000;                   /* (the SCU's precaution 11: the A-bus registers written after a read of the A-bus has ended) */
-	*(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
+	/* (docs/51, docs/57) The A-bus timing Sega gives for the 4 MB cart - but not on SAROO: its firmware sets 0x38803880
+	   (more waits for its FPGA) and leaves out this very write in the cart games it knows. Ours it does not know, so with
+	   0x23301ff0 its cart and its own program at 0x02000000 ran too fast (V30's bad blocks, the crash in its save). A
+	   SAROO user's fix for V30 (saroocfg.txt, M_605DB42=0009) is this write made a NOP. SAROO answers "SR" (0x5253) at
+	   0x25807000 (its FPGA, SSMaster.v); anywhere else the write is made as before. */
+	gm_saroo = *(volatile uint16_t *)0x25807000 == 0x5253;
+	if (!gm_saroo) *(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
 	int len = 0;
 	uint8_t *v = (uint8_t *)NC(GM_V33);
