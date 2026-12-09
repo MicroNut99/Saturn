@@ -69,6 +69,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 
 - docs/54: **V36** (kit `work_claude\game_v36`) = V35 with a 612-byte first file (`tools/patch/boot0`: blue screen,
   then reads `MAIN.BIN` = the program into 0x06004000). On the Fenrir's DirectBoot: blue = our code runs.
+  **The owner's video (17:20): no blue - the 21-pin Fenrir never hands over; our code never runs there. The same disc
+  starts with A on the 20-pin Fenrir: the cause is that console's setup (Fenrir firmware, the Pseudo Saturn Kai cart).**
 
 ## Pick up here (8 Dec 2026, 16:45)
 

@@ -32,3 +32,10 @@ timeline as V35 to the frame (pictures at 600-4,800 equal). Kit `work_claude\gam
 
 **What it tells / will not do:** on DirectBoot, a blue screen = our code ran and the hang is after it (in the game's
 own start); no blue = the Fenrir's loader never handed over. Whether the small first file is the cure: not known.
+
+## 3. V36 on the 21-pin Fenrir's A (the owner's video `2026-12-08_17-20-15.mp4`)
+
+5.4 s of the Fenrir's LOADING, the disc spinning, then still, then spinning: **no blue**. The Fenrir never hands over to
+the disc - none of our code runs, so no change to the program can reach this. The same disc starts with A on the
+20-pin Fenrir: what differs is that console's setup - its Fenrir (firmware), its console, the Pseudo Saturn Kai cart in
+its slot (docs/53: a Fenrir hang at "now loading" cured by taking Pseudo Saturn Kai out of the slot).
