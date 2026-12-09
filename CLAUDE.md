@@ -68,7 +68,8 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 ## Pick up here (9 Dec 2026, 09:40)
 
 - docs/57 section 3: **V39** (kit `work_claude\game_v39`) = V38 with SAROO's ID read only when 0x06000358 is 0x02xxxxxx
-  (V34's guard): other consoles start exactly as V30. V38 replaced, never run.
+  (V34's guard): other consoles start exactly as V30. V38 replaced, never run. The owner (10:02): V39 on the 21-pin
+  Fenrir still needs C - expected (DirectBoot is the Fenrir's, docs/54).
 
 ## Pick up here (9 Dec 2026, 09:20)
 

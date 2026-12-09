@@ -34,3 +34,9 @@ CS2 read is made and the start is V30's to the instruction. V39 does that, too (
 
 Ymir: boots, the title, two coins = CREDIT 2 (page E is at `_v33_e` = 0x0609AC30 in this build).
 Kit `work_claude\game_v39`.
+
+## 4. V39 on the console (the owner, 9 Dec 10:02)
+
+"tested v39 and it still requires c to restart and boot": as expected, since nothing in V38 / V39 touches the Fenrir's
+DirectBoot (docs/54: the 21-pin unit's loader never hands over to the disc). Launch choice C (or Z) stays the way on
+that unit.
