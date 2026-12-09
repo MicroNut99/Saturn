@@ -35,3 +35,9 @@ The game's own songs are unchanged.
 
 `GM_VER` 41. Kit `work_claude\game_v41`. Not on the console yet; what to listen for there: each position's own track,
 straight away.
+
+## 3. V42: the SAROO credit's four names
+
+The owner (15:20): "SAROO fix by @yzbyu76, Analog Memories TV, Giufa_Online and TrekkiesUnite118". The page now reads,
+under PORTED BY MICRONUT99, in four lines: SAROO FIX BY @YZBYU76, / ANALOG MEMORIES TV, / GIUFA_ONLINE AND /
+TREKKIESUNITE118. VERSION moves down a line. Nothing else changed; `GM_VER` 42. Kit `work_claude\game_v42`.

@@ -146,10 +146,11 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 98, "PORTED BY MICRONUT99", BANK_Y);
 		/* (docs/58, the owner: "SAROO fix by @yzbyu76, Analog MemoriesTV and Giufa_Online" - the run's figures that were
 		   here gone: "I dont think the diags there help much any more") */
-		put_text(48, 116, "SAROO FIX BY @YZBYU76,", BANK_W);
-		put_text(48, 128, "ANALOG MEMORIESTV AND", BANK_W);
-		put_text(48, 140, "GIUFA_ONLINE", BANK_W);
-		put_text(48, 160, "VERSION " GM_VER, BANK_G);
+		put_text(48, 116, "SAROO FIX BY @YZBYU76,", BANK_W);   /* (the owner, 9 Dec 15:20: "...Analog Memories TV, Giufa_Online and TrekkiesUnite118") */
+		put_text(48, 128, "ANALOG MEMORIES TV,", BANK_W);
+		put_text(48, 140, "GIUFA_ONLINE AND", BANK_W);
+		put_text(48, 152, "TREKKIESUNITE118", BANK_W);
+		put_text(48, 172, "VERSION " GM_VER, BANK_G);
 		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
