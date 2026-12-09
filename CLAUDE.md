@@ -65,6 +65,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (9 Dec 2026, 09:40)
+
+- docs/57 section 3: **V39** (kit `work_claude\game_v39`) = V38 with SAROO's ID read only when 0x06000358 is 0x02xxxxxx
+  (V34's guard): other consoles start exactly as V30. V38 replaced, never run.
+
 ## Pick up here (9 Dec 2026, 09:20)
 
 - docs/57: **V38** (kit `work_claude\game_v38`) = V37 + on SAROO the ASR0 write (0x23301FF0) left out (`main.c`,

@@ -1173,8 +1173,11 @@ void jo_main(void)
 	   (more waits for its FPGA) and leaves out this very write in the cart games it knows. Ours it does not know, so with
 	   0x23301ff0 its cart and its own program at 0x02000000 ran too fast (V30's bad blocks, the crash in its save). A
 	   SAROO user's fix for V30 (saroocfg.txt, M_605DB42=0009) is this write made a NOP. SAROO answers "SR" (0x5253) at
-	   0x25807000 (its FPGA, SSMaster.v); anywhere else the write is made as before. */
-	gm_saroo = *(volatile uint16_t *)0x25807000 == 0x5253;
+	   0x25807000 (its FPGA, SSMaster.v) - read only when the BIOS's backup library pointer (0x06000358) is already
+	   SAROO's (its program at 0x02xxxxxx, CS0), as V34 did: on any other console no CS2 read is made and the write is
+	   V30's. */
+	{ uint32_t bup = *(volatile uint32_t *)0x06000358;
+	  gm_saroo = (bup >> 24) == 0x02 && *(volatile uint16_t *)0x25807000 == 0x5253; }
 	if (!gm_saroo) *(volatile uint32_t *)0x25fe00b0 = 0x23301ff0;
 	*(volatile uint32_t *)0x25fe00b8 = 0x00000013;
 	int len = 0;

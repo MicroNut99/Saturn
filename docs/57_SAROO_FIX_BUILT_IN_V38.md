@@ -24,3 +24,13 @@ Ymir (no SAROO there, the write made): boots, the title, coins - as V37. SAROO: 
 decides. **With V38 the `saroocfg.txt` lines are not needed and must not be used** (they are for V30's address).
 
 Kit `work_claude\game_v38`.
+
+## 3. V39: SAROO's register read only on SAROO (use V39, not V38)
+
+V38 read SAROO's ID register (0x25807000, on the A-bus's CS2) on every console. V34 had read it only when the BIOS's
+backup library pointer (0x06000358) already pointed at SAROO's program (0x02xxxxxx), so that on any other console no
+CS2 read is made and the start is V30's to the instruction. V39 does that, too (`main.c`). Nothing else changed;
+`GM_VER` 39. V38 was never run; V39 replaces it.
+
+Ymir: boots, the title, two coins = CREDIT 2 (page E is at `_v33_e` = 0x0609AC30 in this build).
+Kit `work_claude\game_v39`.
