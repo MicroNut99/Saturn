@@ -48,12 +48,15 @@ static const struct cheat cheats[] = {
 #define GAME_STATE 0xE229Du
 #define CREDITS 0xE003Du                       /* (the game's credits: MAME, 0 before a coin, 1 after - docs/29) */
 #define AREA 0xE21D7u
-#define NE_PHASE 0xE3822u                      /* (state 5: 50h GAME OVER written, 60h the name's entry - MAME, docs/47) */
-#define NE_TAKEN 0xE3899u                      /* (the entry: pilot 1's letters taken, the third ends it) */                          /* (the area byte, docs/34) */
+/* (docs/58: the name entry's own bytes are an object's record, in whichever slot the game gave it - E3822 / E3899 were
+   one MAME run's slot, not the entry's address. The entry is followed by the game's state alone, and the letters by
+   the presses sent: five letters end it, the board's rule - MAME, five presses of button 1) */
+#define NE_GUARD 360                           /* (state 5's first frames: GAME OVER written, ENTER YOUR NAME typed out) */
+#define NE_LETTERS 5                          /* (the area byte, docs/34) */
 static const uint8_t area_song[] = { 0x01, 0x02, 0x03, 0x04, 0x09, 0x0A };   /* (the song a player's game sends at each area byte's start: MAME, play_end.lua; the demos show bytes 1-5) */
 
 /* ---- the font: 5 x 7, our own */
-static const char fchars[] COLDD = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-.:/!()";
+static const char fchars[] COLDD = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>-.:/!()@_,";
 static const char *const fbits[] COLDD = {
 	".....|.....|.....|.....|.....|.....|.....",
 	".###.|#...#|#..##|#.#.#|##..#|#...#|.###.", "..#..|.##..|..#..|..#..|..#..|..#..|.###.", ".###.|#...#|....#|..##.|.#...|#....|#####",
@@ -72,6 +75,7 @@ static const char *const fbits[] COLDD = {
 	"...#.|..#..|.#...|#....|.#...|..#..|...#.", ".#...|..#..|...#.|....#|...#.|..#..|.#...", ".....|.....|.....|#####|.....|.....|.....",
 	".....|.....|.....|.....|.....|.##..|.##..", ".....|.##..|.##..|.....|.##..|.##..|.....", "....#|...#.|...#.|..#..|.#...|.#...|#....",
 	"..#..|..#..|..#..|..#..|..#..|.....|..#..", "...#.|..#..|.#...|.#...|.#...|..#..|...#.", ".#...|..#..|...#.|...#.|...#.|..#..|.#...",
+	".###.|#...#|#.###|#.#.#|#.###|#....|.###.", ".....|.....|.....|.....|.....|.....|#####", ".....|.....|.....|.....|.##..|..#..|.#...",   /* (@ _ , - docs/58) */
 };
 COLD static void font_init(void)
 {
@@ -139,38 +143,14 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 60, "IREM 1992 - THE ARCADE GAME", BANK_W);
 		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
 		put_text(48, 86, "THE SATURN SH-2", BANK_W);
-		put_text(48, 96, "PORTED BY MICRONUT99", BANK_Y);
-		put_text(48, 126, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
-		/* (docs/43: the slave's time a picture, the last 64 - layers, sprites, upload, thousands of cycles; a frame is 447) */
-		{ extern volatile uint32_t gm_pavg[3]; char *q = cat(b, "PIC L "); q = dc(q, *NCV(&gm_pavg[0])); q = cat(q, " S "); q = dc(q, *NCV(&gm_pavg[1])); q = cat(q, " U "); q = dc(q, *NCV(&gm_pavg[2])); put_text(48, 116, b, BANK_G); }
-		/* (docs/38: the SCSP's sample clock in Hz - at the load, the slave's last count, its counts off by over a tenth) */
-		{ extern volatile uint32_t gm_snd_hz[4]; char *q = cat(b, "SND "); q = dc(q, *NCV(&gm_snd_hz[0])); q = cat(q, " NOW "); q = dc(q, *NCV(&gm_snd_hz[1])); q = cat(q, " BAD "); q = hx(q, *NCV(&gm_snd_hz[2]), 2); put_text(48, 106, b, BANK_G); }
-		/* (docs/35, the paged code: pieces brought into RAM, their KB, the times the cache was gone through, reads of
-		   the cart made again, pieces read again from the CD - bad ones after the slash) */
-		{ extern struct pg_stat pg_stat; extern volatile uint32_t gm_repairs, gm_repair_bad; const volatile struct pg_stat *ps = (const volatile struct pg_stat *)NCV(&pg_stat);
-		  char *q = cat(b, "PG "); q = hx(q, ps->loads, 5); *q++ = ' '; q = hx(q, ps->bytes >> 10, 4); q = cat(q, " G "); q = hx(q, ps->gc, 3);
-		  q = cat(q, " R "); q = hx(q, ps->reread, 2); q = cat(q, " CD "); q = hx(q, *NCV(&gm_repairs), 2); *q++ = '/'; q = hx(q, *NCV(&gm_repair_bad), 1); put_text(48, 140, b, BANK_G); }
-		/* (the run's counts, for a photograph - docs/29: the program's frames, the pictures, the blanks; the
-		   instructions the fallback ran and its longest run. docs/32: SPEED - the program's frames a second over the
-		   last 64 blanks of play, LOW the least since the start, H the interrupts held back from a running handler, R the
-		   times the blanks stopped and came back) */
-		{ extern volatile uint32_t gm_frame_no, gm_vbl, gm_fallbacks, gm_fb_long, gm_speed, gm_speed_min, gm_irq_held, gm_revive;
-		  char *q = b; *q++ = 'F'; *q++ = ' '; q = hx(q, *NCV(&gm_frame_no), 6); *q++ = ' '; *q++ = 'P'; *q++ = ' '; q = hx(q, *NCV(&gm_stat[1]), 6);
-		  *q++ = ' '; *q++ = 'V'; *q++ = ' '; q = hx(q, *NCV(&gm_vbl), 6);
-		  /* (docs/40: Y - the sprite pictures shown while a long picture's layers were made; Z, below - the blanks such a pass found too late) */
-		  { extern volatile uint32_t gm_ysp[4]; q = cat(q, " Y "); q = hx(q, *NCV(&gm_ysp[1]), 4); }
-		  put_text(48, 152, b, BANK_G);
-		  /* (docs/39: S - the pictures the slave took over 491,000 cycles to convert, a frame and a tenth, and its longest in ms) */
-		  { extern volatile uint32_t gm_conv_hist[18]; q = b; *q++ = 'F'; *q++ = 'B'; *q++ = ' '; q = hx(q, *NCV(&gm_fallbacks), 8); *q++ = ' '; *q++ = 'L'; *q++ = ' '; q = hx(q, *NCV(&gm_fb_long), 6);
-		    q = cat(q, " S "); q = hx(q, *NCV(&gm_conv_hist[15]), 4); *q++ = ' '; q = dc(q, *NCV(&gm_conv_hist[17]) / 26874); put_text(48, 162, b, BANK_G); }
-		  uint32_t sp = *NCV(&gm_speed), lo = *NCV(&gm_speed_min); if (sp > 99) sp = 99; if (lo > 99) lo = 99;
-		  q = cat(b, "SPEED "); *q++ = (char)('0' + sp / 10); *q++ = (char)('0' + sp % 10); q = cat(q, " LOW "); *q++ = (char)('0' + lo / 10); *q++ = (char)('0' + lo % 10);
-		  q = cat(q, " H "); q = hx(q, *NCV(&gm_irq_held), 4); q = cat(q, " R "); q = hx(q, *NCV(&gm_revive), 2);
-		  { extern volatile uint32_t gm_ysp[4]; uint32_t z = *NCV(&gm_ysp[2]); q = cat(q, " Z "); q = hx(q, z > 255 ? 255 : z, 2); }
-		  put_text(48, 172, b, BANK_Y); }
-		/* (docs/37: T, S - the pictures that found no cell for a tile, for a sprite) */
-		{ extern volatile uint32_t gm_cell_stat[6]; char *q = cat(b, "M "); if (credits == 1) cat(q, "..."); else { q = hx(q, (uint32_t)credits & 0x7fffffffu, 8); *q++ = ' '; q = hx(q, gm_cell_errs(), 8); q = cat(q, " T "); q = hx(q, *NCV(&gm_cell_stat[0]), 4); q = cat(q, " S "); q = hx(q, *NCV(&gm_cell_stat[1]), 2); } put_text(48, 182, b, BANK_G); }
-		{ extern uint32_t gm_cart_bad[2]; char *q = cat(b, "CART "); if (credits == 1) cat(q, "..."); else { extern volatile uint32_t gm_spr_kept, gm_nl_big; q = hx(q, gm_cart_bad[0], 4); *q++ = ' '; q = hx(q, gm_cart_bad[1], 8); q = cat(q, " K "); q = hx(q, *NCV(&gm_spr_kept), 4); q = cat(q, " N "); hx(q, *NCV(&gm_nl_big), 2); } put_text(48, 192, b, BANK_G); }
+		put_text(48, 98, "PORTED BY MICRONUT99", BANK_Y);
+		/* (docs/58, the owner: "SAROO fix by @yzbyu76, Analog Memories and Giufa_Online" - the run's figures that were
+		   here gone: "I dont think the diags there help much any more") */
+		put_text(48, 116, "SAROO FIX BY @YZBYU76,", BANK_W);
+		put_text(48, 128, "ANALOG MEMORIES AND", BANK_W);
+		put_text(48, 140, "GIUFA_ONLINE", BANK_W);
+		put_text(48, 160, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
+		put_text(48, 178, "VERSION " GM_VER, BANK_G);
 		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);
@@ -268,8 +248,7 @@ COLD static void menu_run(void)
 		if (d || go) {
 			redraw = 1;
 			if (sel == M_RESUME && go) break;
-			if (sel == M_CREDITS && go) { credits = 1; draw(sel, credits); credits = (int)(gm_mem_check(0) | 0x80000000u);
-			                              { extern int gm_fine_check(uint32_t *, int); uint32_t e[3] = { 0, 0, 0 }; gm_cart_bad[0] = (uint32_t)gm_fine_check(e, 1); gm_cart_bad[1] = e[0]; } }   /* (the page, then the memory's sums on it: a second - docs/31) */
+			if (sel == M_CREDITS && go) credits = 1;   /* (docs/58: no memory sums for the page any more - its figures are gone) */
 			if (d) switch (sel) {
 			case M_LIVES: gm_opt[O_LIVES] = (uint8_t)((gm_opt[O_LIVES] + 4 + d) & 3); break;
 			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
@@ -298,7 +277,7 @@ COLD static void menu_run(void)
 }
 
 /* ---- each of the program's frames (main.c's hook) */
-static int st_held, st_send, real_game, af;
+static int st_held, st_send, real_game, af, ne_frames;
 /* (docs/56, the owner: "Add a limited credit count as an option in the pause menu". CREDIT LIMIT 1-9: the coins START
    (and X / Y / Z, and pad 2's) can put in, both pads together, until the board's credits are spent and the game is
    back at its title - then a new allotment. FREE: every tap a coin, as before) */
@@ -333,25 +312,52 @@ void gm_pad_frame(void)
 	   GAME OVER being written (E3822 50h), then the entry (E3822 60h); E3899 is pilot 1's letters taken - and the third
 	   ends the entry, the board's own rule. So on pad 1: A / B / C take a letter only on the entry and only the first
 	   two (a press while GAME OVER is written, or the fire held from the play, took letters before); START takes the
-	   rest, one at a time, until three are taken. Pad 2 as before.) */
+	   rest, one at a time, until three are taken. Pad 2 as before. Superseded by docs/58: those two bytes were one run's
+   object slot, and the entry takes five letters.) */
+	{ static int s5; if (!(gm_save_ready() && gm_peek(GAME_STATE) == 5)) s5 = 0; else if (s5 < 1000000) s5++; ne_frames = s5; }
 	if (gm_save_ready() && gm_peek(GAME_STATE) == 5) {
-		static int b_send[2], fin[2]; static uint32_t was2;
+		/* (docs/58, the owner: "when entering initials only the first letter can be entered. After that A, B and C all
+		   exit". A / B / C: a letter, one press of button 1 (4 frames) for each press of the key. START (a tap): the
+		   cursor is walked to END and END is taken - the entry's characters are A-Z, two marks, RUB, END and SPACE, and
+		   five letters end it too, the board's rules (MAME and Ymir). Nothing in state 5's first NE_GUARD frames (a
+		   press there took a letter before the entry showed, docs/47). Up = right, down = left. Pad 2: A / B / C a
+		   letter each, as pad 1.
+		   The entry's own record - its letters taken (+29h) and its cursor (+3Eh: A = 1 ... END = 30) - is an object in
+		   whichever slot the game gave it: found by its fixed bytes, not by an address.) */
+		static int b_send[2], sent[2], fin, rec = -1, nav, hold, wait_, steps, dir; static uint32_t was2;
 		uint32_t k2 = read_keys2(), kk[2] = { keys, k2 }, ww[2] = { keys_was, was2 };
-		int on = gm_peek(NE_PHASE) == 0x60, taken = gm_peek(NE_TAKEN);
+		int ready = ne_frames >= NE_GUARD;
+		if (ne_frames == 1) { sent[0] = sent[1] = fin = b_send[0] = b_send[1] = 0; rec = -1; nav = hold = wait_ = steps = 0; }
+		if (ready && rec < 0)
+			for (uint32_t o = 0; o < 0xFFC0u; o += 0x10) {
+				uint32_t r = 0xE0000u + o;
+				if (gm_peek(r + 0x22) == 0x03 && gm_peek(r + 0x24) == 0x3f && gm_peek(r + 0x2a) == 0x50 && gm_peek(r + 0x2b) == 0x14 &&
+				    gm_peek(r + 0x2d) == 0x14 && gm_peek(r + 0x2f) == 0x20) { rec = (int)o; break; }
+			}
+		int pos = rec >= 0 ? gm_peek(0xE0000u + (uint32_t)rec + 0x29) : sent[0], idx = rec >= 0 ? gm_peek(0xE0000u + (uint32_t)rec + 0x3E) : 0;
+		if (rec >= 0 && (pos > 5 || idx < 1 || idx > 31)) { rec = -1; pos = sent[0]; idx = 0; }
+		int busy0 = b_send[0] || fin || nav;
 		for (int j = 0; j < 2; j++) {
 			uint32_t k = kk[j], w = ww[j]; int sh = 8 * j;
-			if (k & (K_RIGHT | K_UP)) p &= (uint16_t)~(0x01 << sh);
-			if (k & (K_LEFT | K_DOWN)) p &= (uint16_t)~(0x02 << sh);
-			if ((k & (K_A | K_B | K_C)) && !(w & (K_A | K_B | K_C)) && (j == 1 || (on && taken < 2 && !b_send[0]))) { b_send[j] = 4; fin[j] = 0; }
-			if (j == 1 && (k & K_START) && !(w & K_START)) fin[j] = 6 * 12;
-			if (j == 0 && (!on || taken >= 3)) fin[0] = 0;
-			if (fin[j]) { if (fin[j]-- % 12 >= 8) p &= (uint16_t)~(0x80 << sh); }
+			if (!(j == 0 && nav)) {
+				if (k & (K_RIGHT | K_UP)) p &= (uint16_t)~(0x01 << sh);
+				if (k & (K_LEFT | K_DOWN)) p &= (uint16_t)~(0x02 << sh);
+			}
+			if ((k & (K_A | K_B | K_C)) && !(w & (K_A | K_B | K_C)) && ready && !b_send[j] && (j == 1 || !busy0) && (j == 0 ? pos : sent[1]) < NE_LETTERS) { b_send[j] = 4; sent[j]++; }
 			if (b_send[j]) { b_send[j]--; p &= (uint16_t)~(0x80 << sh); }
+		}
+		if (fin) { int ph = --fin % 12; if (ph >= 8) p &= (uint16_t)~0x80; }        /* (START with no record found: the rest as presses) */
+		if (nav && !b_send[0]) {                                                       /* (START: the cursor to END, then END) */
+			if (hold) { hold--; p &= (uint16_t)~dir; }
+			else if (wait_) wait_--;
+			else if (idx == 30) { b_send[0] = 4; nav = 0; }
+			else if (++steps > 40 || rec < 0) nav = 0;
+			else { dir = (30 - idx + 31) % 31 <= 15 ? 0x01 : 0x02; hold = 6; wait_ = 14; p &= (uint16_t)~dir; }
 		}
 		if (keys & K_START) {
 			if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
 		} else {
-			if (st_held > 0 && st_held < 30) fin[0] = 6 * 12;
+			if (st_held > 0 && st_held < 30 && ready && !busy0 && pos < NE_LETTERS) { if (rec >= 0) { nav = 1; steps = 0; hold = wait_ = 0; } else fin = (NE_LETTERS - pos) * 12; }
 			st_held = 0;
 		}
 		gm_pad1 = p; gm_coins = c; keys_was = keys; was2 = k2;

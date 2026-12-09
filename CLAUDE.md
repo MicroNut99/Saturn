@@ -68,6 +68,14 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (9 Dec 2026, 12:30)
+
+- docs/58: **V40** (kit `work_claude\game_v40`) = V39 + the name entry (A / B / C a letter, START walks to END; the
+  entry's record is found by its bytes, never by a MAME address - object slots move) + CREDITS: the SAROO credit in
+  place of the run's figures. `ymir_run` has `YMIR_POKE` / `YMIR_WATCH` (build: this Ymir checkout needs `-flto
+  -fuse-ld=lld` and no `override` on `InstructionCycles`). A table score in Ymir: E2259-E225B = score / 10 in BCD,
+  E229A = lives. Not on the console yet.
+
 ## Pick up here (9 Dec 2026, 09:40)
 
 - docs/57 section 3: **V39** (kit `work_claude\game_v39`) = V38 with SAROO's ID read only when 0x06000358 is 0x02xxxxxx

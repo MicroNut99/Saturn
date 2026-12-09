@@ -1,3 +1,4 @@
+#include <tuple>
 // ymir_run.cpp - Ymir (ymir-core) without a window: boots a disc with the owner's BIOS, runs it a number of frames,
 // writes the last picture (PPM) and, if asked, words of the Saturn's memory. R-Type Leo Saturn, docs/07.
 //
@@ -117,10 +118,17 @@ int main(int argc, char **argv) {
     // zero, the picture is written to <prefix>_<value in hex>.ppm (the picture replay disc, docs/16, asks so)
     uint32_t snap_at = 0, snap_last = 0; std::string snap_pre;
     if (const char *t = getenv("YMIR_SNAP")) { const char *c = strchr(t, ','); snap_at = strtoul(t, 0, 0); snap_pre = c ? c + 1 : "snap"; }
+    // YMIR_POKE="<frame>:<addr>=<byte>,...": a byte written on the main bus after that frame (tests: a score, the lives)
+    // YMIR_WATCH="<addr>,...": those bytes after every frame, a line a frame, to watch.txt
+    std::vector<std::tuple<long, uint32_t, uint8_t>> pokes; std::vector<uint32_t> watch; FILE *wf = nullptr;
+    if (const char *t = getenv("YMIR_POKE")) { const char *p = t; while (*p) { long f = strtol(p, (char **)&p, 10); if (*p == ':') p++; uint32_t ad = strtoul(p, (char **)&p, 0); if (*p == '=') p++; uint8_t v = (uint8_t)strtoul(p, (char **)&p, 0); pokes.emplace_back(f, ad, v); if (*p == ',') p++; else break; } }
+    if (const char *t = getenv("YMIR_WATCH")) { const char *p = t; while (*p) { watch.push_back(strtoul(p, (char **)&p, 0)); if (*p == ',') p++; else break; } wf = fopen("watch.txt", "w"); }
     for (long i = 0; i < frames; i++) {
         cur_frame = i;
         if (!prof_file.empty()) prof.on = i >= prof_from && i < prof_to;
         sat->RunFrame();
+        for (auto &pk : pokes) if (std::get<0>(pk) == i) sat->mainBus.Poke<uint8>(std::get<1>(pk), std::get<2>(pk));
+        if (wf) { fprintf(wf, "%ld", i); for (uint32_t ad : watch) fprintf(wf, " %02x", sat->mainBus.Peek<uint8>(ad)); fprintf(wf, "\n"); }
         if (!shots.empty() && shots.count(i) && !last.empty()) {   // (YMIR_SHOT=<frame>,...: the picture at those frames)
             char nm[512]; snprintf(nm, sizeof nm, "shot_%ld.ppm", i);
             FILE *o = fopen(nm, "wb"); fprintf(o, "P6\n%u %u\n255\n", lw, lh);
