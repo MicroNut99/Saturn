@@ -79,6 +79,7 @@ static const struct song songs[] = {
 static const struct song *cur;              /* the song playing, 0 none */
 volatile uint32_t gm_snd_cur;               /* (its command, 0 none: menu.c's music in the demo, docs/47) */
 static const struct song *pl_keep; static int pl_on;   /* (the menu's player: the game's song to start again after it) */
+static int pl_pend = -1, pl_chk; static uint32_t pl_t;   /* (docs/59: the player's track to start, when it was asked for, checked yet) */
 static int cd_played, cd_poll, cd_volume = 7, fade_at;
 static void cd_level(int lv)
 {
@@ -231,13 +232,16 @@ void gm_snd_service(void)
 		gm_snd_stat[0]++; gm_snd_stat[3] = c;
 		if (c == 0xFE) { cd_level(0); fx_stop_all(); continue; }      /* (the menu: paused - menu.c) */
 		if (c == 0xFF) {                                              /* (the menu left: the game's song again if the player played) */
+			pl_pend = -1;
 			if (pl_on) { pl_on = 0; if (pl_keep && pl_keep->mode) song_start(pl_keep); else song_stop(); }
 			cd_level(cd_volume); continue; }
 		/* (docs/47: the menu's MUSIC PLAYER - E0h + n songs[n], EFh its stop; at the menu's level, the effects off) */
 		if (c >= 0xE0 && c <= 0xEF) {
 			if (!pl_on) { pl_on = 1; pl_keep = fade_at ? 0 : cur; }
-			if (c == 0xEF || c - 0xE0u >= sizeof songs / sizeof songs[0]) song_stop();
-			else { song_start(&songs[c - 0xE0]); cd_level(7); }
+			/* (docs/59: the drive stopped first and the new track asked for 8 blanks later, then checked once after 1.5 s -
+			   on the console the player played no track or the one asked for before; in Ymir every track was right) */
+			song_stop(); pl_pend = -1;
+			if (c != 0xEF && c - 0xE0u < sizeof songs / sizeof songs[0]) { pl_pend = c - 0xE0; pl_t = *NCV(&gm_vbl); pl_chk = 0; }
 			continue; }
 		if (c == 0x20) { song_stop(); fx_stop_all(); continue; }      /* (stop: the song and the effects - MAME) */
 		if (c == 0x21) { if (cur) fade_at = (int)*NCV(&gm_vbl); continue; }   /* (the song fades out over ~7 s) */
@@ -252,6 +256,10 @@ void gm_snd_service(void)
 	{ static int st; static const uint16_t at[] = { 600, 1500, 2400, 3300 }; static const uint8_t cm[] = { 0x01, 0x05, 0x21, 0x0B };
 	  if (st < 4 && now >= at[st]) gm_snd_push(cm[st++]); }
 #endif
+	if (pl_pend >= 0 && pl_on) {                 /* (docs/59: the player's track, 8 blanks after the drive was stopped) */
+		if (!pl_chk && now - pl_t >= 8) { song_start(&songs[pl_pend]); cd_level(7); pl_chk = 1; pl_t = now; }
+		else if (pl_chk == 1 && now - pl_t >= 90) { pl_chk = 2; if (cd_status() != JO_CD_DRIVE_PLAY && cur == &songs[pl_pend]) { song_start(cur); cd_level(7); } pl_pend = -1; }
+	} else pl_pend = -1;
 	if (fade_at) {
 		int lv = 7 - (int)(now - (uint32_t)fade_at) / 60;
 		if (lv < 0) { song_stop(); cd_volume = 0; }

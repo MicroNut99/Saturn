@@ -142,15 +142,14 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 40, "R-TYPE LEO SATURN", BANK_Y);
 		put_text(48, 60, "IREM 1992 - THE ARCADE GAME", BANK_W);
 		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
-		put_text(48, 86, "THE SATURN SH-2", BANK_W);
+		put_text(48, 86, "THE SH-2 BY FABLE", BANK_W);                 /* (the owner, 9 Dec: "translated to the SH-2 by Fable") */
 		put_text(48, 98, "PORTED BY MICRONUT99", BANK_Y);
 		/* (docs/58, the owner: "SAROO fix by @yzbyu76, Analog MemoriesTV and Giufa_Online" - the run's figures that were
 		   here gone: "I dont think the diags there help much any more") */
 		put_text(48, 116, "SAROO FIX BY @YZBYU76,", BANK_W);
 		put_text(48, 128, "ANALOG MEMORIESTV AND", BANK_W);
 		put_text(48, 140, "GIUFA_ONLINE", BANK_W);
-		put_text(48, 160, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
-		put_text(48, 178, "VERSION " GM_VER, BANK_G);
+		put_text(48, 160, "VERSION " GM_VER, BANK_G);
 		put_text(48, 204, "B - BACK", BANK_G);
 	} else {
 		put_text(40, 32, "OPTIONS", BANK_Y);

@@ -68,6 +68,12 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (9 Dec 2026, 13:20)
+
+- docs/59: **V41** (kit `work_claude\game_v41`) = V40 + the music player stops the drive and asks for the track 8
+  blanks later, rechecking after 1.5 s (the owner: wrong / no tracks on the console; right in Ymir with test tones -
+  `TRACKS=/home/claude/rtwork/tones`, `YMIR_WAV`); CREDITS: THE SH-2 BY FABLE, no MUSIC / FX line. Not on the console.
+
 ## Pick up here (9 Dec 2026, 12:30)
 
 - docs/58: **V40** (kit `work_claude\game_v40`) = V39 + the name entry (A / B / C a letter, START walks to END; the
