@@ -144,10 +144,10 @@ COLD static void draw(int sel, int credits)
 		put_text(48, 74, "ITS PROGRAM TRANSLATED TO", BANK_W);
 		put_text(48, 86, "THE SATURN SH-2", BANK_W);
 		put_text(48, 98, "PORTED BY MICRONUT99", BANK_Y);
-		/* (docs/58, the owner: "SAROO fix by @yzbyu76, Analog Memories and Giufa_Online" - the run's figures that were
+		/* (docs/58, the owner: "SAROO fix by @yzbyu76, Analog MemoriesTV and Giufa_Online" - the run's figures that were
 		   here gone: "I dont think the diags there help much any more") */
 		put_text(48, 116, "SAROO FIX BY @YZBYU76,", BANK_W);
-		put_text(48, 128, "ANALOG MEMORIES AND", BANK_W);
+		put_text(48, 128, "ANALOG MEMORIESTV AND", BANK_W);
 		put_text(48, 140, "GIUFA_ONLINE", BANK_W);
 		put_text(48, 160, "MUSIC: SOUNDTRACK  FX: MAME", BANK_W);
 		put_text(48, 178, "VERSION " GM_VER, BANK_G);

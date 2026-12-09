@@ -2,7 +2,7 @@
 
 9 Dec 2026. The owner, on V39:
 - "when entering initials only the first letter can be entered. After that A, B and C all exit";
-- "Add this to the Credits after the line: Ported By MicroNut99 - SAROO fix by @yzbyu76, Analog Memories and
+- "Add this to the Credits after the line: Ported By MicroNut99 - SAROO fix by @yzbyu76, Analog MemoriesTV and
   Giufa_Online. You'll have to make room. I dont think the diags there help much any more."
 
 ## 1. Why the entry was wrong
@@ -48,7 +48,7 @@ A first form of V40, with START pressing button 1 for the rest, gave ABCCC (copi
 
 ## 3. The CREDITS page
 
-- Added after PORTED BY MICRONUT99: **SAROO FIX BY @YZBYU76, / ANALOG MEMORIES AND / GIUFA_ONLINE**.
+- Added after PORTED BY MICRONUT99: **SAROO FIX BY @YZBYU76, / ANALOG MEMORIESTV AND / GIUFA_ONLINE**.
 - The run's figures (PIC, SND, PG, F/P/V/Y, FB/L/S, SPEED, M, CART) are gone, and so is the memory check the page ran
   when it opened.
 - A line VERSION 40 is added.
