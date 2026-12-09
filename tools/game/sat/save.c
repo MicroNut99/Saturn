@@ -56,6 +56,7 @@ void gm_save_init(void)
 		rec_ok = 1; gm_save_stat |= 0x20;
 		for (int i = 0; i < 8; i++) gm_opt[i] = rec[REC_OPT + i];
 		gm_opt[5] = gm_opt[5] != 0; gm_opt[6] = gm_opt[6] != 0;
+		{ uint8_t v = gm_opt[7]; gm_opt[7] = (v & 0xF0) == 0xC0 && (v & 15) <= 9 ? (uint8_t)(v & 15) : 0; }   /* (docs/56: CREDIT LIMIT kept as C0h + n; the byte V18's SHIP FLASH left is FREE) */
 	}
 	jo_free(c);
 }
@@ -64,6 +65,7 @@ static void save_write(void)
 	rec[0] = 'R'; rec[1] = 'T'; rec[2] = 'L'; rec[3] = '1'; rec[4] = 2; rec[5] = (uint8_t)(hs_state ? 1 : (rec[5] & 1));
 	if (hs_state) for (int i = 0; i < HS_N; i++) rec[6 + i] = hs_last[i];
 	for (int i = 0; i < 8; i++) rec[REC_OPT + i] = gm_opt[i];
+	rec[REC_OPT + 7] = (uint8_t)(0xC0 | (gm_opt[7] % 10));
 	uint16_t s = sum(rec); rec[REC_N - 2] = (uint8_t)(s >> 8); rec[REC_N - 1] = (uint8_t)s;
 	jo_backup f; jo_backup_init_file(&f);
 	f.backup_device = JoInternalMemoryBackup; f.fname = fname; f.comment = comment; f.contents = rec; f.content_size = REC_N;

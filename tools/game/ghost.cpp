@@ -136,17 +136,20 @@ static std::set<u32> callees;
 static struct CalleesOut { ~CalleesOut() { if (const char *f = getenv("CALLEES")) if (FILE *o = fopen(f, "w")) { for (u32 k : callees) fprintf(o, "%04x:%04x\n", k >> 16, k & 0xffff); fclose(o); } } } callees_out;
 static u32 *fb_next;
 void v33_fallback(uint32_t linear) {
+	static const bool noopen_e = getenv("NOOPEN") != nullptr;
 	(void)linear; n_fallback++;
 	u16 cps = (u16)v33.s[PS], cip = v33.ip, fcps = cps, fcip = cip;
 
 	// (FBFROM=<file>, docs/37: where each run on the core began - an instruction not reached from the one before it here)
 	{ static std::map<u32, long> from; static u32 next = 0xffffffffu; static bool reg;
-	  if (getenv("FBFROM")) { u32 k = (u32)cps << 16 | cip; if (k != next) from[k]++;
+	  static const char *fbfrom_e = getenv("FBFROM");   // (docs/56: each getenv() read the whole environment - per instruction on the core)
+	  if (fbfrom_e) { u32 k = (u32)cps << 16 | cip; if (k != next) from[k]++;
 	    if (!reg) { reg = true; static struct O { std::map<u32, long> *m; ~O() { if (FILE *o = fopen(getenv("FBFROM"), "w")) { for (auto &e : *m) fprintf(o, "%04x:%04x %ld\n", e.first >> 16, e.first & 0xffff, e.second); fclose(o); } } } out{&from}; }
 	    fb_next = &next; } }
 	static std::set<u32> fb_seen;
 	if (fb_seen.insert(linear).second && fb_seen.size() <= 40) fprintf(stderr, "ghost: on MAME's core: %05x (vblank %zu)\n", linear, n8);
-	if (getenv("STOPFB") && (long)n8 > atol(getenv("STOPFB"))) { fprintf(stderr, "ghost: stopped at %05x\n", linear); done = 1; v33_unwind = 1; return; }
+	static const long stopfb_e = getenv("STOPFB") ? atol(getenv("STOPFB")) : -1;
+	if (stopfb_e >= 0 && (long)n8 > stopfb_e) { fprintf(stderr, "ghost: stopped at %05x\n", linear); done = 1; v33_unwind = 1; return; }
 	// a call made here runs on the core to its return: the subroutine's translation stores at its return only the
 	// flags its known callers read, and this caller is not one of them (rt.h's rule for the Saturn too: v33c_step)
 	// (docs/29) one instruction on the core; a call: into a subroutine the translation keeps every flag of at its
@@ -168,7 +171,7 @@ void v33_fallback(uint32_t linear) {
 		n++; cov_note(cps, cip, (u16)v33.s[PS], v33.ip); if (fb_count_on) fb_count[(u32)cps << 16 | cip]++;
 		cps = (u16)v33.s[PS]; cip = v33.ip;
 		if (call && n == 1) { callees.insert((u32)cps << 16 | cip);
-		                      whole = getenv("NOOPEN") || (v33_has_fn(cps, cip) && !v33_is_open(cps, cip)); }
+		                      whole = noopen_e || (v33_has_fn(cps, cip) && !v33_is_open(cps, cip)); }
 	} while (whole && (int16_t)((u16)v33.w[SP] - sp0) < 0 && n < 2000000);
 	if (n >= 100000) fprintf(stderr, "ghost: a call from %04x:%04x ran %ld instructions on MAME's core (vblank %zu)\n", fcps, fcip, n, n8);
 	if (fb_next) *fb_next = (u32)(u16)v33.s[PS] << 16 | v33.ip;
@@ -230,6 +233,8 @@ static void snapshot(void)
 static void pokes(u32 fr)
 {
 	if (fr <= 1200 || getenv("NOPOKE")) return;   // (NOPOKE=1: a log of another play, without play_inputs' cheats)
+	{ static long pf = getenv("POKE_FROM") ? atol(getenv("POKE_FROM")) : 0; if ((long)fr <= pf) return; }   // (POKE_FROM=<frame>: play_late.lua's cheats begin after it - docs/56)
+	if (getenv("ODDINV")) { bus.mem[0xe0000] |= 0x80; bus.mem[0xe2855] = 0x38; return; }   // (ODDINV=1: play_odd.lua ODD_INV=1's two pokes - docs/56)
 	{ static long from = getenv("NOPOKE_FROM") ? atol(getenv("NOPOKE_FROM")) : 0; if (from && (long)fr >= from) return; }   // (NOPOKE_FROM=<frame>: the play's pokes end there - docs/37's logs)
 	bus.mem[0xe229a] = 6; bus.mem[0xe286a] = 0x60; bus.mem[0xe27fd] = 0x80; if (!getenv("NOPOWER")) bus.mem[0xe2855] = 0x38;
 	if (getenv("TWOPLAYER")) { bus.mem[0xe229b] = 6; bus.mem[0xe28ea] = 0x60; bus.mem[0xe287d] = 0x80; }   // (TWOPLAYER=1 with NOPOWER=1: g2p/play_2p.lua's pokes, docs/25)   // (NOPOWER=1: the run without MAXIMUM POWER, docs/25)

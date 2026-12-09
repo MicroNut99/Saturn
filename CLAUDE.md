@@ -65,6 +65,15 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 23:30)
+
+- docs/56: **V37** (kit `work_claude\game_v37`) = V30 + CREDIT LIMIT (options: FREE / 1-9). **The build workspace is
+  rebuilt** (`rtwork`, backed up to `work_claude\rtwork_backup\rtwork_v37.tgz` - unpack into `/home/claude` first in a
+  new container): coverage `rtwork/cov/v30f`, `rtwork/sat/open.txt` (315), core `rtwork/sat/core_v30_296.txt`, pack
+  `rtwork/gamecd10`, HEAP 36864; the build command in docs/56 section 3. Same blocks / functions / resume list as V30,
+  not byte for byte. **Not on the console yet.** Next (the owner, when he has the machine): SAROO's boot, V33's timing
+  fix into this source (docs/51) - not V31-V33's CPU cart load.
+
 ## Pick up here (8 Dec 2026, 17:30) - FINAL
 
 - **V30 is the final build (the owner, docs/55).** The source is V30's (`7b7099d`); V31-V36 withdrawn, `tools/patch`

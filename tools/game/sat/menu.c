@@ -31,7 +31,7 @@ extern volatile uint32_t gm_stat[16];
 #define DIAG_DEF 1
 #endif
 uint8_t gm_opt[8] = { 0, 0, 0, 0, 0, 1, DIAG_DEF, 0 };   /* (the owner, later: "3 lives default to start then. Just like the arcade") lives (0 = "3"), difficulty, no continue, demo sounds off, cheats (bits), autofire, no white ship */
-enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG };   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */
+enum { O_LIVES, O_DIFF, O_NOCONT, O_NODEMO, O_CHEATS, O_AUTO, O_DIAG, O_CREDLIM };   /* (docs/56: O_CREDLIM in the unused SHIP FLASH byte - 0 FREE, 1-9) */   /* (docs/45: O_DIAG in V18's SHIP FLASH byte) */
 /* the DIP switches as port 04h reads them: MAME's default (FFBFh) with the options' bits flipped (as MiSTer's .mra) */
 uint16_t gm_dsw(void)
 {
@@ -107,7 +107,7 @@ COLD static void put_text(int x, int y, const char *s, int bank)
 }
 
 /* ---- the menu */
-enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_DIAG, M_MUSIC, M_CREDITS, M_N };
+enum { M_RESUME, M_LIVES, M_DIFF, M_CONT, M_CREDLIM, M_DEMO, M_CHEAT, M_AUTO = M_CHEAT + N_CHEAT, M_DIAG, M_MUSIC, M_CREDITS, M_N };
 /* (docs/47, the owner: "a simple CDDA audio player just for the built in music" - the disc's tracks 2-11, snd.c's
    songs[] in that order; the titles the owner's soundtrack's, R-Type Leo 32X MD+FX docs/03) */
 #define N_SONG 10
@@ -181,6 +181,7 @@ COLD static void draw(int sel, int credits)
 			case M_LIVES: nm = "LIVES"; v = lives_name[gm_opt[O_LIVES] & 3]; break;
 			case M_DIFF: nm = "DIFFICULTY"; v = diff_name[gm_opt[O_DIFF] & 3]; break;
 			case M_CONT: nm = "CONTINUE"; v = gm_opt[O_NOCONT] ? "OFF" : "ON"; break;
+			case M_CREDLIM: { static char cn[2]; nm = "CREDIT LIMIT"; cn[0] = (char)('0' + (gm_opt[O_CREDLIM] % 10)); cn[1] = 0; v = gm_opt[O_CREDLIM] ? cn : "FREE"; break; }   /* (docs/56) */
 			case M_DEMO: nm = "DEMO SOUNDS"; v = gm_opt[O_NODEMO] ? "OFF" : "ON"; break;
 			case M_AUTO: nm = "AUTOFIRE"; v = gm_opt[O_AUTO] ? "ON" : "OFF"; break;
 			case M_DIAG: nm = "SCREEN DIAGS"; v = gm_opt[O_DIAG] ? "ON" : "OFF"; break;   /* (docs/45: the slave's figures over the picture) */
@@ -190,7 +191,7 @@ COLD static void draw(int sel, int credits)
 			}
 			char *p = cat(b, i == sel ? "> " : "  ");
 			line(p, nm, v);
-			put_text(40, 52 + i * 11, b, i == sel ? BANK_Y : BANK_W);
+			put_text(40, 50 + i * 10, b, i == sel ? BANK_Y : BANK_W);   /* (docs/56: 10 lines apart - 13 rows) */
 		}
 		if (sel == M_MUSIC) {                   /* (the track's title; A plays it, A again stops it) */
 			char *p = cat(b, pl_play == pl_sel ? "PLAYING " : "A - PLAY ");
@@ -273,6 +274,7 @@ COLD static void menu_run(void)
 			case M_LIVES: gm_opt[O_LIVES] = (uint8_t)((gm_opt[O_LIVES] + 4 + d) & 3); break;
 			case M_DIFF: gm_opt[O_DIFF] = (uint8_t)((gm_opt[O_DIFF] + 4 + d) & 3); break;
 			case M_CONT: gm_opt[O_NOCONT] ^= 1; break;
+			case M_CREDLIM: gm_opt[O_CREDLIM] = (uint8_t)((gm_opt[O_CREDLIM] % 10 + 10 + d) % 10); break;
 			case M_DEMO: gm_opt[O_NODEMO] ^= 1; break;
 			case M_AUTO: gm_opt[O_AUTO] = !gm_opt[O_AUTO]; break;
 			case M_DIAG: gm_opt[O_DIAG] ^= 1; break;
@@ -297,6 +299,16 @@ COLD static void menu_run(void)
 
 /* ---- each of the program's frames (main.c's hook) */
 static int st_held, st_send, real_game, af;
+/* (docs/56, the owner: "Add a limited credit count as an option in the pause menu". CREDIT LIMIT 1-9: the coins START
+   (and X / Y / Z, and pad 2's) can put in, both pads together, until the board's credits are spent and the game is
+   back at its title - then a new allotment. FREE: every tap a coin, as before) */
+static int coins_used;
+static int coin_ok(void)
+{
+	if (!gm_opt[O_CREDLIM]) return 1;
+	if (coins_used >= (gm_opt[O_CREDLIM] % 10)) return 0;
+	coins_used++; return 1;
+}
 volatile uint32_t gm_cheat_n;               /* (the frames the cheats were poked in: tools/ymir/pgrun.py) */
 void gm_menu_init(void) { font_init(); }
 void gm_pad_frame(void)
@@ -358,12 +370,12 @@ void gm_pad_frame(void)
 	   A, B or C is player 1's start as well as what the button does in play - the board takes a start only with a credit
 	   and no game of that player's running, MAME. Up to V20 a tap of START was the coin and then the start.) */
 	static int coin_send;
-	if (PRESSED(K_X | K_Y | K_Z)) coin_send = 6;
+	if (PRESSED(K_X | K_Y | K_Z) && coin_ok()) coin_send = 6;
 	if (PRESSED(K_A | K_B | K_C)) st_send = 6;
 	if (keys & K_START) {
 		if (++st_held == 30) { extern volatile uint32_t gm_where_m; gm_where_m = 7; menu_run(); gm_where_m = 5; st_held = -1000000; keys_was = 0; return; }
 	} else {
-		if (st_held > 0 && st_held < 30) coin_send = 6;      /* (a tap: a coin, six frames) */
+		if (st_held > 0 && st_held < 30 && coin_ok()) coin_send = 6;      /* (a tap: a coin, six frames) */
 		st_held = 0;
 	}
 	if (coin_send) { coin_send--; c &= ~0x04; }
@@ -378,7 +390,7 @@ void gm_pad_frame(void)
 	  if (k2 & K_B) p &= ~0x4000;
 	  if ((k2 & (K_A | K_C)) && (!gm_opt[O_AUTO] || af < 4)) p &= ~0x8000;
 	  static int coin2_send;
-	  if ((k2 & (K_X | K_Y | K_Z | K_START)) && !(k2_was & (K_X | K_Y | K_Z | K_START))) coin2_send = 6;   /* (pad 2: START a coin too) */
+	  if ((k2 & (K_X | K_Y | K_Z | K_START)) && !(k2_was & (K_X | K_Y | K_Z | K_START)) && coin_ok()) coin2_send = 6;   /* (pad 2: START a coin too) */
 	  if ((k2 & (K_A | K_B | K_C)) && !(k2_was & (K_A | K_B | K_C))) st2_send = 6;
 	  if (coin2_send) { coin2_send--; c &= ~0x08; }
 	  if (st2_send) { st2_send--; c &= ~0x02; }
@@ -390,7 +402,9 @@ void gm_pad_frame(void)
 	   nothing until the next game's launch) */
 	if (!gm_save_ready()) return;
 	int st = gm_peek(GAME_STATE);
-	if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
+	{ int was = real_game;
+	  if (st == 9) real_game = 1; else if (st == 0) real_game = 0;
+	  if (was && !real_game && gm_peek(CREDITS) == 0) coins_used = 0; }   /* (docs/56: a player's game over and no credit left - the next coins are a new allotment; not between a coin and its start, where the credits are 0 before the game's state is) */
 	/* (docs/47, the owner: "music should also play with the demo sound". The board sends no song in its demos (MAME,
 	   24,000 frames, DEMO SOUNDS on: only 20h at each demo's end); with DEMO SOUNDS on, the area's song is started here
 	   while a demo plays (state 1, no player's game) - the song the game sends for that area byte in a player's game.

@@ -75,6 +75,9 @@ withdrawn. It needs the **4 MB RAM cart**.
 | CD-R | reported working |
 | SAROO | not working |
 
+**V37** ([docs/56](docs/56_CREDIT_LIMIT_V37_THE_WORKSPACE_REBUILT.md)) is V30 with one addition: **CREDIT LIMIT** in the
+options (FREE or 1-9 coins until the game is over and the credits are spent). It is not on the console yet.
+
 ## Build notes
 
 Each round of the work, in order; the notes are in `docs/`.
@@ -136,3 +139,4 @@ Each round of the work, in order; the notes are in `docs/`.
 | [docs/53](docs/53_FENRIR_DIRECTBOOT_V35.md), 8 Dec 2026 | **The 21-pin Fenrir's DirectBoot; V35.** DirectBoot never starts the program (V34 as V30); through the BIOS it runs. V35 = V34 + a product number in the header (`T-RTLEO01`, was blank) - a guess at what the loader keys on. Kit `work_claude\\game_v35`. |
 | [docs/54](docs/54_A_SMALL_FIRST_FILE_V36.md), 8 Dec 2026 | **A small first file; V36.** The first file is a 612-byte reader (`tools/patch/boot0`) that turns the screen blue (the sign our code runs), then reads the program (`MAIN.BIN`) from the CD and jumps to it - most discs start this way; the 443 KB first file may be what DirectBoot trips on. Kit `work_claude\\game_v36`. |
 | [docs/55](docs/55_FINAL_V30.md), 8 Dec 2026 | **The final build: V30.** The source is V30's again; V31-V36 withdrawn (V31-V33 stopped at the load, V34-V36 were V30 patched and V36 has audio faults; `tools/patch` removed). What runs it: both Fenrirs (the 21-pin with Z or C, not A), a CD-R (reported); SAROO not known. |
+| [docs/56](docs/56_CREDIT_LIMIT_V37_THE_WORKSPACE_REBUILT.md), 8 Dec 2026 | **CREDIT LIMIT; V37; the build workspace rebuilt.** The option (FREE, 1-9: the coins counted until a game is over with no credit left), saved in the unused SHIP FLASH byte. The lost workspace made again from the V30 disc (data, core list, its 12,858 blocks and 2,242 functions read out of the store) and from MAME (every play's log run with every instruction on MAME's core: `ghost FORCECORE`, `covfrom.py`, `flowfit.py`): the same blocks, functions and resume list as V30, 1,749 of 1,946 pieces the same size, COLD.BIN +0.6 %; the PC check as before. Ymir: the limit holds, a new allotment after GAME OVER, 56.5 game frames a second. Kit `work_claude\\game_v37`. |
