@@ -6,6 +6,63 @@ owner's Saturn with a Fenrir and the 4 MB RAM cart. Ymir is the emulator.
 
 No game data is in this repository: you need your own R-Type Leo (World) ROM set.
 
+## How the Saturn plays it
+
+The arcade board and the Saturn share little: the M92 has a NEC V33 (an 8086-class CPU) running the game, a tile chip
+(GA23) with three scrolling layers and a sprite list, and a sound board of its own (a V35 with a YM2151 and a GA20 PCM
+chip). The Saturn has two Hitachi SH-2s, VDP1 (sprites into a frame buffer) and VDP2 (scrolling planes), and the SCSP
+for sound. Nothing is emulated chip for chip: the game's own program runs, and each thing it asks of the arcade
+hardware is done the Saturn's way. MAME is the reference for every part; each was made equal to it on the PC before it
+went on the Saturn (docs/01-17).
+
+**The two CPUs**
+- **The master SH-2 runs the game.** The V33 program (747 KB of ROM) is translated ahead of time into SH-2 assembly by
+  our own code generator (`tools/v33/shgen.py`): each V33 subroutine becomes one SH-2 function, the V33's registers live
+  in SH-2 registers, flags are computed only where something reads them. The translation covers the code that MAME's
+  traces of whole plays ran; anything else falls back to MAME's V33 core rewritten in C (`nec_c.py`). The arcade's
+  interrupts are given at the game's own wait loops, so the program sees them where the board would have
+  (docs/03-13, 17).
+- **The slave SH-2 draws.** Each frame it reads what the game wrote to the arcade's video memory and turns it into
+  Saturn video data (`tools/pic/satconv.c`), then uploads it in the vertical blank. The master, while it waits for its
+  next frame, builds the VDP1 sprite list itself when it has time (docs/49).
+
+**Memory**
+- Work RAM high (1 MB, fast): the program's core - the translated functions that run all the time - its cache of the
+  others, the stacks, and the V33's stack and work page (page E).
+- Work RAM low (1 MB): the V33's whole address space (`0x00200000`): the ROM image, its RAM, and copies of the
+  palette, the sprite list and the line-scroll tables as each frame ended, for the slave to read.
+- **The 4 MB RAM cart** holds two stores, both checked: `COLD.BIN` (1.6 MB), every translated function not in the core,
+  copied into work RAM in small pieces when first called and checked by a sum each time - **no code runs from the
+  cart**; and `G.BIN` (2.4 MB), the game's graphics packed for the slave. A piece found wrong is read again from the CD
+  (docs/34-35). Cart reads and CD commands are never made at the same time (an A-bus lock).
+- VDP2 VRAM also keeps the sprites' index and a packed part of the graphics (`G2.BIN`, `G4.BIN`).
+
+**The picture**
+- The arcade's three tile layers become VDP2's four planes NBG0-NBG3: one layer is split in two by its priority
+  (its back and front parts), the middle layer keeps its per-pixel priority (VDP2's special priority), the far layer
+  is opaque behind them all. The arcade's raster effects (rows scrolled line by line, the parallax bands) become VDP2
+  line-scroll tables; the status bar's split is made by the SCU's timer at its line (docs/14-16).
+- The arcade's sprites become VDP1 commands, drawn back to front; two command lists take turns, so VDP1 never draws a
+  list being written (docs/32).
+- Tiles are not kept whole in VRAM: VDP1 and VDP2 hold a cache of the tile and sprite cells on screen, made from
+  `G.BIN` when first seen and given back when no picture shows them. Only what changed since the last frame is
+  converted - map rows by checksum, names by the entry they came from (docs/19, 37).
+- Colours go to the colour RAM only during the blank, and only those that changed (docs/36, 46).
+
+**The sound**
+- The sound board is not emulated. The game's sound commands are answered by the Saturn: **the songs are CD audio
+  tracks** on the disc (the owner's soundtrack, tracks 2-11; songs that loop are played from a loop point) and **the
+  effects are PCM samples** recorded from MAME one command at a time and played by the SCSP (98 effects, 472 KB;
+  long ones at 7,350 Hz) (docs/20).
+
+**Around the game**
+- START opens a menu: lives, difficulty, continue, autofire, demo sounds, cheats, the music player, SCREEN DIAGS
+  (the figures of each frame's work), credits. The options and the high scores are saved by the Saturn's backup
+  memory (docs/21, 47).
+- At the load the program sums its memory against the build's own sums (`SUMS.BIN`) and says so; if the master
+  stops, the slave draws a report of where (docs/31-32).
+
+
 ## The final build: V30
 
 **V30 is the final build** ([docs/55](docs/55_FINAL_V30.md)); this repository's source is V30's. V31-V36 (docs/50-54) are
@@ -17,6 +74,10 @@ withdrawn. It needs the **4 MB RAM cart**.
 | Fenrir, 21-pin | launch with **Z** (full boot) or **C** (boot the cartridge). **A** (DirectBoot) does not start it: the Fenrir's loader stops at LOADING ("...failed at retry") before the game's code runs |
 | CD-R | reported working |
 | SAROO | not working |
+
+## Build notes
+
+Each round of the work, in order; the notes are in `docs/`.
 
 | round | what |
 |---|---|
