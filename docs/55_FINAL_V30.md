@@ -21,6 +21,6 @@ Commit up to v30 as the final and note the work arounds in the readme."
 | Fenrir, 20-pin | works |
 | Fenrir, 21-pin | works with **Z** (full boot) or **C** (boot the cartridge); **A** (DirectBoot) does not start it - the Fenrir's loader stops with "...failed at retry" before the disc's code runs (docs/53-54) |
 | CD-R | reported working |
-| SAROO | not known; the owner will build a Saturn for it. V30 on SAROO (someone else's photographs, docs/50-51): the cart's data bad at the load and a crash in SAROO's save - V30 writes the Sega 4 MB cart's A-bus timing, which SAROO's own program avoids |
+| SAROO | not working (the owner, 8 Dec); he will build a Saturn for it. V30 on SAROO (someone else's photographs, docs/50-51): the cart's data bad at the load and a crash in SAROO's save - V30 writes the Sega 4 MB cart's A-bus timing, which SAROO's own program avoids |
 
 Needed with every one: the **4 MB RAM cart** (the owner's: an Action Replay with Pseudo Saturn Kai).

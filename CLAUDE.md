@@ -69,7 +69,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
 
 - **V30 is the final build (the owner, docs/55).** The source is V30's (`7b7099d`); V31-V36 withdrawn, `tools/patch`
   removed. The README's "final build" table: Fenrir 20-pin works, 21-pin with Z or C (not A), CD-R reported, SAROO not
-  known (the owner will build a Saturn for it).
+  working (the owner's README edit; he will build a Saturn for it).
 
 ## Pick up here (8 Dec 2026, 17:15)
 
