@@ -65,6 +65,13 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (8 Dec 2026, 16:20)
+
+- docs/52: **V31, V32, V33 are broken on the console (the CPU's cart load); V30's load is the one that works.** V34 (kit
+  `work_claude\game_v34`) = V30's disc patched (`tools/patch/v34_saroo.py`): SAROO's timing, diags off, version 34.
+  **The build workspace (`rtwork`: coverage game2k, pack gamecd10, core list, kits) is gone with the old container** -
+  a source build needs it remade first. The 21-pin Fenrir: its DirectBoot hangs at LOADING; through the BIOS V30 runs.
+
 ## Pick up here (8 Dec 2026, 05:10)
 
 - docs/51: **V33** (kit `work_claude\game_v33`): on SAROO the A-bus timing is SAROO's own (0x38803880) - found by
