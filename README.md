@@ -16,7 +16,7 @@ withdrawn. It needs the **4 MB RAM cart**.
 | Fenrir, 20-pin | works |
 | Fenrir, 21-pin | launch with **Z** (full boot) or **C** (boot the cartridge). **A** (DirectBoot) does not start it: the Fenrir's loader stops at LOADING ("...failed at retry") before the game's code runs |
 | CD-R | reported working |
-| SAROO | not known |
+| SAROO | not working |
 
 | round | what |
 |---|---|
