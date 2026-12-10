@@ -68,6 +68,11 @@ the sound commands, MAME as the reference) are useful; its code is not used.
    owner's PC). Kit `work_claude\game_v3`. docs/21: game V4, the menu and the save (`menu.c`, `save.c`; ymir_run's
    `YMIR_PAD`, `YMIR_SHOT`, `YMIR_BUP`). Kit `work_claude\game_v4`. RAM-H and the cart's cold area are full (docs/21).
 
+## Pick up here (9 Dec 2026, 19:40) - FINAL
+
+- **V42 is the final build (the owner, 19:31: "V.30 isnt the final build anymore. V.42 is"; docs/60).** The source is
+  V42's. The README's "final build" section lists what V42 adds to V30 and what runs it.
+
 ## Pick up here (9 Dec 2026, 15:30)
 
 - docs/59 section 3: **V42** (kit `work_claude\game_v42`) = V41 + the SAROO credit's four names (+ TrekkiesUnite118).
@@ -107,7 +112,7 @@ the sound commands, MAME as the reference) are useful; its code is not used.
   not byte for byte. **Not on the console yet.** Next (the owner, when he has the machine): SAROO's boot, V33's timing
   fix into this source (docs/51) - not V31-V33's CPU cart load.
 
-## Pick up here (8 Dec 2026, 17:30) - FINAL
+## Pick up here (8 Dec 2026, 17:30) - FINAL then, superseded by V42 (docs/60)
 
 - **V30 is the final build (the owner, docs/55).** The source is V30's (`7b7099d`); V31-V36 withdrawn, `tools/patch`
   removed. The README's "final build" table: Fenrir 20-pin works, 21-pin with Z or C (not A), CD-R reported, SAROO not

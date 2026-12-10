@@ -63,23 +63,27 @@ went on the Saturn (docs/01-17).
   stops, the slave draws a report of where (docs/31-32).
 
 
-## The final build: V30
+## The final build: V42
 
-**V30 is the final build** ([docs/55](docs/55_FINAL_V30.md)); this repository's source is V30's. V31-V36 (docs/50-54) are
-withdrawn. It needs the **4 MB RAM cart**.
+**V42 is the final build** (the owner, 9 Dec 2026; [docs/60](docs/60_FINAL_V42.md)); this repository's source is V42's.
+It needs the **4 MB RAM cart**. V42 is V30 with:
+- **CREDIT LIMIT** in the options: FREE, or 1-9 coins until the game is over and the credits are spent (V37, docs/56);
+- **SAROO's fix built in**: on a SAROO the game leaves SAROO's own cart timing alone; on every other console it starts as
+  V30 does (V39, docs/57);
+- **the initials entry fixed**: A / B / C take a letter, START ends the name (V40, docs/58);
+- **the music player** asking for each track with the drive stopped (V41, docs/59);
+- **the CREDITS page**: translated to the SH-2 by Fable; the SAROO fix by @yzbyu76, Analog Memories TV, Giufa_Online
+  and TrekkiesUnite118 (V40-V42).
 
 | on | how |
 |---|---|
 | Fenrir, 20-pin | works |
 | Fenrir, 21-pin | launch with **Z** (full boot) or **C** (boot the cartridge). **A** (DirectBoot) does not start it: the Fenrir's loader stops at LOADING ("...failed at retry") before the game's code runs |
-| CD-R | reported working |
-| SAROO | not working |
+| CD-R | reported working (V30) |
+| SAROO | the fix is built in (V39 on); no `saroocfg.txt` lines needed |
 
-**V37** ([docs/56](docs/56_CREDIT_LIMIT_V37_THE_WORKSPACE_REBUILT.md)) is V30 with one addition: **CREDIT LIMIT** in the
-options (FREE or 1-9 coins until the game is over and the credits are spent). It is not on the console yet.
-**V42** ([docs/59](docs/59_THE_MUSIC_PLAYER_THE_CREDITS_V41.md)) is V40 with the music player's tracks asked for one at a time and the SAROO credit's four names. **V40** ([docs/58](docs/58_THE_NAME_ENTRY_AND_THE_CREDITS_V40.md)) fixes the initials entry (A / B / C a letter, START ends it) and credits the SAROO fix. **V39** ([docs/57](docs/57_SAROO_FIX_BUILT_IN_V38.md)) is V37 with SAROO's fix built in: on SAROO the game leaves SAROO's
-cart timing alone (the same thing a SAROO user's `saroocfg.txt` line did for V30); on every other console it starts as
-V30 does. Not run on SAROO yet (V38, the first form of it, is replaced by V39).
+V30 ([docs/55](docs/55_FINAL_V30.md)) was the final build before this. V31-V36 (docs/50-54) are withdrawn; V38 was
+replaced by V39 unrun.
 
 ## Build notes
 
@@ -146,3 +150,4 @@ Each round of the work, in order; the notes are in `docs/`.
 | [docs/57](docs/57_SAROO_FIX_BUILT_IN_V38.md), 9 Dec 2026 | **SAROO's fix built in; V38.** A SAROO user's fix for V30 (`saroocfg.txt`: `M_605DB42=0009`) is a NOP over the program's write of the 4 MB cart's A-bus timing (0x23301FF0 into ASR0) - docs/51's cause. V38 = V37 + that write left out when SAROO answers at 0x25807000; no config lines needed. Kit `work_claude\\game_v38`. Section 3: **V39** - SAROO's register read only when the BIOS's save pointer is already SAROO's (as V34), so other consoles start as V30. Kit `work_claude\\game_v39`. |
 | [docs/58](docs/58_THE_NAME_ENTRY_AND_THE_CREDITS_V40.md), 9 Dec 2026 | **The name entry fixed; the SAROO credit; V40.** The entry's bytes docs/47 used were one MAME run's object slot (the record moves; Ymir had it at E4E00), and the entry takes five letters, not three. V40: A / B / C a letter each; START walks the cursor to END and takes it (the characters A-Z, two marks, RUB, END, SPACE); nothing in state 5's first 6 s. CREDITS: SAROO FIX BY @YZBYU76, ANALOG MEMORIESTV AND GIUFA_ONLINE in place of the run's figures. Ymir: BEST PILOTS 1ST 438500 AB. Kit `work_claude\\game_v40`. |
 | [docs/59](docs/59_THE_MUSIC_PLAYER_THE_CREDITS_V41.md), 9 Dec 2026 | **The music player; the credits' wording; V41.** The player and the sound code are V30's, and in Ymir every position plays its own track (ten test tones). On the console it played no track or the wrong one: likely the drive not taking a new play while one is playing. V41: the drive stopped first, the track asked for 8 blanks later and checked after 1.5 s. CREDITS: THE SH-2 BY FABLE; the MUSIC / FX line gone. Kit `work_claude\\game_v41`. Section 3: **V42** - the SAROO credit with four names (+ TrekkiesUnite118). Kit `work_claude\\game_v42`. |
+| [docs/60](docs/60_FINAL_V42.md), 9 Dec 2026 | **The final build: V42** (the owner: "V.30 isnt the final build anymore. V.42 is"). V30 + CREDIT LIMIT, SAROO's fix, the initials entry, the music player, the CREDITS page. Kit `work_claude\\game_v42`. |
