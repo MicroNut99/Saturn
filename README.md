@@ -79,8 +79,8 @@ It needs the **4 MB RAM cart**. V42 is V30 with:
 |---|---|
 | Fenrir, 20-pin | works |
 | Fenrir, 21-pin | launch with **Z** (full boot) or **C** (boot the cartridge). **A** (DirectBoot) does not start it: the Fenrir's loader stops at LOADING ("...failed at retry") before the game's code runs |
-| CD-R | reported working (V30) |
-| SAROO | the fix is built in (V39 on); no `saroocfg.txt` lines needed |
+| CD-R | V30 reported working; V42 not reported yet |
+| SAROO | the fix is built in (V39 on; no `saroocfg.txt` lines needed); not reported yet. A pull request to SAROO is up to make its 4 MB cart take Sega's own timing |
 
 V30 ([docs/55](docs/55_FINAL_V30.md)) was the final build before this. V31-V36 (docs/50-54) are withdrawn; V38 was
 replaced by V39 unrun.

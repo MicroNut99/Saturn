@@ -16,7 +16,8 @@ source is V42's. It is V30 (docs/55) with:
 What runs it (README):
 - Fenrir 20-pin: works.
 - Fenrir 21-pin: start with Z or C (DirectBoot, A, is the Fenrir's and never hands over, docs/54).
-- CD-R: reported for V30.
-- SAROO: the fix is built in.
+- CD-R: V30 reported working; V42 not reported yet.
+- SAROO: the fix is built in; not reported yet (the owner, 19:32: "nothing except the PR from saroo has been
+  reported yet" - a pull request to SAROO to make its 4 MB cart take Sega's own A-bus timing).
 
 The build: docs/56 section 3 (`rtwork`, backed up in `work_claude\rtwork_backup`).
